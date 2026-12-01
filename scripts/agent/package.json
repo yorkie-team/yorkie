@@ -10,7 +10,7 @@
     "check:upstream": "node manifest.mjs upstream"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.217",
+    "@anthropic-ai/claude-agent-sdk": "0.3.332",
     "zod": "4.6.7"
   },
   "comment": "This project has its own npm lockfile and sits outside any workspace; nothing in the product's build reaches it. Repository-specific values live in .github/agent-harness, read through config.mjs. Transitive security pins are duplicated here on purpose.",
