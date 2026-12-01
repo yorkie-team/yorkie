@@ -847,7 +847,7 @@ jobs:
         # Pinned to the v1 release commit (immutable) for supply-chain safety.
         # Re-check input names against https://code.claude.com/docs/en/github-actions
         # when bumping.
-        uses: anthropics/claude-code-action@af0559ee4f514d1ef21826982bed13f7edc3c35e # v1
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
         with:
           # ONE NAMED SECRET PER SLOT, never a lookup by a computed name. A
           # computed name cannot be resolved before the job starts, so the
