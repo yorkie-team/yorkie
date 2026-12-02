@@ -108,6 +108,10 @@ type Step struct {
 	XML   []string `json:"xml,omitempty"`
 	Label string   `json:"label,omitempty"`
 
+	// near: the marker rune and what to do next to it
+	Find string `json:"find,omitempty"`
+	Do   string `json:"do,omitempty"`
+
 	// gen
 	K   string  `json:"k,omitempty"`
 	F   float64 `json:"f,omitempty"`
@@ -146,7 +150,16 @@ const (
 	opSnapshot    = "snapshot"
 	opExpect      = "expect"
 	opGen         = "gen"
+	// opNear edits next to a marker rune found in the replica's view when
+	// the step runs, so a script can keep editing where an earlier op typed
+	// after concurrent changes moved it (the test space's follow-up tails).
+	opNear = "near"
 )
+
+// nearDos are the actions a near step may take: type its text right after
+// the marker, split there (enter: level 1, enter2: level 2), or style the
+// element holding the marker.
+var nearDos = map[string]bool{nearType: true, nearEnter: true, nearEnter2: true, nearStyle: true}
 
 // textType is the type of a text node.
 const textType = "text"
@@ -167,11 +180,12 @@ var opFields = map[string]map[string]bool{
 	opSnapshot:    {},
 	opExpect:      {"xml": true, "label": false},
 	opGen:         {"k": true, "f": true, "g": true, "h": true, "v": true},
+	opNear:        {"find": true, "do": true, "text": false, "attrs": false},
 }
 
 // v2Ops are the ops, and v2Fields the fields, that format v1 does not have.
 var (
-	v2Ops    = map[string]bool{opUpdate: true, opExchange: true, opExpect: true}
+	v2Ops    = map[string]bool{opUpdate: true, opExchange: true, opExpect: true, opNear: true}
 	v2Fields = map[string]bool{"contents": true}
 )
 
@@ -394,6 +408,8 @@ func checkValues(s *Script, st *Step, raw map[string]json.RawMessage) error {
 		}
 	case opExpect:
 		return checkXML(raw["xml"], s.Replicas)
+	case opNear:
+		return checkNear(st)
 	case opGen:
 		if !genKinds[st.K] && !spanGenKinds[st.K] {
 			return fmt.Errorf("unknown gen kind %q", st.K)
@@ -403,6 +419,24 @@ func checkValues(s *Script, st *Step, raw map[string]json.RawMessage) error {
 				return fmt.Errorf("%s %v is not in [0, 1)", k, v)
 			}
 		}
+	}
+	return nil
+}
+
+// checkNear validates a near step: a known action, one marker rune, text
+// for type only and attrs for style only.
+func checkNear(st *Step) error {
+	if !nearDos[st.Do] {
+		return fmt.Errorf("unknown near action %q", st.Do)
+	}
+	if len([]rune(st.Find)) != 1 {
+		return fmt.Errorf("find must be one rune")
+	}
+	if (st.Do == nearType) != (st.Text != "") {
+		return fmt.Errorf("near %q: text is required for type only", st.Do)
+	}
+	if (st.Do == nearStyle) != (len(st.Attrs) > 0) {
+		return fmt.Errorf("near %q: attrs is required for style only", st.Do)
 	}
 	return nil
 }

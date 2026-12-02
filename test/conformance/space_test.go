@@ -53,15 +53,19 @@ type SpaceRecord struct {
 	L0     bool   `json:"L0"`
 	// ShapeOnly is a divergence of the internal shape (tombstones, node
 	// splits) while every replica shows the same XML. It is kept out of L0.
-	ShapeOnly bool     `json:"shapeOnly,omitempty"`
-	L1        bool     `json:"L1"`
-	L2        *bool    `json:"L2"`
-	L2Detail  string   `json:"L2detail,omitempty"`
-	L3        SpaceL3  `json:"L3"`
-	XML       []string `json:"xml"`
-	Vis       string   `json:"vis"`
-	Internal  string   `json:"internal"`
-	Err       string   `json:"err,omitempty"`
+	ShapeOnly bool    `json:"shapeOnly,omitempty"`
+	L1        bool    `json:"L1"`
+	L2        *bool   `json:"L2"`
+	L2Detail  string  `json:"L2detail,omitempty"`
+	L3        SpaceL3 `json:"L3"`
+	// L3s is L3 judged against the context's schema (a/ scripts only).
+	L3s      *SpaceSchemaL3 `json:"L3s,omitempty"`
+	L4       *bool          `json:"L4,omitempty"`
+	L4Detail string         `json:"L4detail,omitempty"`
+	XML      []string       `json:"xml"`
+	Vis      string         `json:"vis"`
+	Internal string         `json:"internal"`
+	Err      string         `json:"err,omitempty"`
 }
 
 // SpaceL3 is the shape of the final tree.
@@ -132,8 +136,16 @@ func runSpace(file, engine string) SpaceRecord {
 	rec.Internal = r.Digest
 	if len(r.XML) > 0 {
 		rec.L3 = shapeOf(r.XML[0])
-		if ok, detail, applies := preserved(s, r.XML[0]); applies {
+		if ok, detail, applies := preservedScript(s, r.XML[0]); applies {
 			rec.L2, rec.L2Detail = &ok, detail
+		}
+		if sc := contextSchema(s.ID); sc != nil {
+			l3 := judgeSchema(sc, r.XML[0])
+			rec.L3s = &l3
+		}
+		if r.Result != ResultError && !hasHistory(s) && os.Getenv("SPACE_NO_L4") == "" {
+			ok, detail := snapContinues(s, r.XML)
+			rec.L4, rec.L4Detail = &ok, detail
 		}
 	}
 	h := sha256.New()
@@ -181,70 +193,6 @@ func textOfNodes(ns []*yjson.TreeNode) string {
 		walk(n)
 	}
 	return sb.String()
-}
-
-// preserved checks L2 for scripts whose replicas each make at most one op on
-// the initial tree before one exchange: the final text must be the initial
-// characters no op removed plus every inserted text, nothing more or less.
-func preserved(s *Script, finalXML string) (ok bool, detail string, applies bool) {
-	if s.Init.Node == nil || len(s.Steps) == 0 || s.Steps[len(s.Steps)-1].Op != opExchange {
-		return false, "", false
-	}
-	var toks []rune
-	tokensOf(s.Init.Node, &toks, true)
-	removed := make([]bool, len(toks))
-	var inserted strings.Builder
-	seen := map[int]bool{}
-	for _, st := range s.Steps[:len(s.Steps)-1] {
-		if seen[st.R] {
-			return false, "", false
-		}
-		seen[st.R] = true
-		switch st.Op {
-		case opEdit:
-			if st.From < 0 || st.To > len(toks) || st.From > st.To {
-				return false, "", false
-			}
-			for i := st.From; i < st.To; i++ {
-				removed[i] = true
-			}
-			inserted.WriteString(st.Text)
-			inserted.WriteString(textOfNodes(st.nodes))
-		case opStyle, opRemoveStyle:
-		default:
-			return false, "", false
-		}
-	}
-	want := map[rune]int{}
-	for i, c := range toks {
-		if c != 0 && !removed[i] {
-			want[c]++
-		}
-	}
-	for _, c := range inserted.String() {
-		want[c]++
-	}
-	got := map[rune]int{}
-	for _, c := range tagRe.ReplaceAllString(finalXML, "") {
-		got[c]++
-	}
-	var lost, extra []string
-	for c, n := range want {
-		if got[c] < n {
-			lost = append(lost, strings.Repeat(string(c), n-got[c]))
-		}
-	}
-	for c, n := range got {
-		if want[c] < n {
-			extra = append(extra, strings.Repeat(string(c), n-want[c]))
-		}
-	}
-	sort.Strings(lost)
-	sort.Strings(extra)
-	if len(lost) == 0 && len(extra) == 0 {
-		return true, "", true
-	}
-	return false, "lost=" + strings.Join(lost, "") + " extra=" + strings.Join(extra, ""), true
 }
 
 var tokRe = regexp.MustCompile(`<(/?)([a-zA-Z0-9_-]+)[^>]*?(/?)>|[^<]+`)

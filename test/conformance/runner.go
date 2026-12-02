@@ -98,6 +98,12 @@ type Options struct {
 	// which the protocol contract forbids and the race produces. Off mode
 	// and every check are unchanged.
 	LaggingMinVV bool
+
+	// SnapEveryExchange replaces every replica that holds no unexchanged
+	// change by its rebuild from its own snapshot after every exchange (and
+	// after every pull), so the rest of the script runs on documents loaded
+	// from snapshots.
+	SnapEveryExchange bool
 }
 
 // run is one replay of a script in one GC mode.
@@ -105,6 +111,7 @@ type run struct {
 	minVVMode    bool
 	lagging      bool
 	exchangeMode bool
+	snapEvery    bool
 	actors       []time.ActorID
 	docs         []*document.Document
 	clientSeq    []uint32
@@ -226,7 +233,10 @@ func replay(s *Script, minVVMode bool) (rn *run, err error) {
 
 // replayWith is replay with options.
 func replayWith(s *Script, minVVMode bool, opts Options) (rn *run, err error) {
-	rn = &run{minVVMode: minVVMode, lagging: minVVMode && opts.LaggingMinVV, snapshotOK: true}
+	rn = &run{
+		minVVMode: minVVMode, lagging: minVVMode && opts.LaggingMinVV,
+		snapshotOK: true, snapEvery: opts.SnapEveryExchange,
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("panic: %v", p)
@@ -407,15 +417,18 @@ func (rn *run) step(st Step) {
 		} else {
 			rn.lines = append(rn.lines, fmt.Sprintf("pull %s -", d))
 		}
+		rn.snapAll()
 	case opSync:
 		for idx := rn.pull(st.R); idx >= 0; idx = rn.pull(st.R) {
 			rn.lines = append(rn.lines, fmt.Sprintf("pull %s <- #%d", d, idx))
 		}
+		rn.snapAll()
 	case opSnapshot:
 		rn.snapshot(st.R)
 		rn.lines = append(rn.lines, d+".snapshot")
 	case opExchange:
 		rn.lines = append(rn.lines, rn.exchange(st.Orders))
+		rn.snapAll()
 	case opExpect:
 		rn.expect(st)
 		rn.lines = append(rn.lines, opExpect)
@@ -466,6 +479,13 @@ func (rn *run) local(st Step) string {
 		return "redo"
 	case opGen:
 		return rn.gen(st)
+	case opNear:
+		op, ok := nearStep(treeXML(doc), st)
+		if !ok {
+			return ""
+		}
+		rn.update(st.R, func(t *json.Tree) { treeOp(t, op) })
+		return "near(" + st.Find + ")." + describeOp(op)
 	}
 	panic(fmt.Sprintf("unknown op %q", st.Op))
 }
@@ -632,6 +652,24 @@ func describeStyle(from, to int, attrs map[string]string) string {
 		kv[i] = k + "=" + attrs[k]
 	}
 	return fmt.Sprintf("style(%d,%d,%s)", from, to, strings.Join(kv, ","))
+}
+
+// snapAll is SnapEveryExchange: it rebuilds every replica with nothing left
+// to exchange from its own snapshot.
+func (rn *run) snapAll() {
+	if !rn.snapEvery {
+		return
+	}
+	for r := range rn.docs {
+		if !rn.docs[r].HasLocalChanges() {
+			rn.docs[r] = rn.rebuild(r)
+		}
+	}
+}
+
+// treeXML is the XML of doc's tree as a replica shows it.
+func treeXML(doc *document.Document) string {
+	return tree(doc).ToXML()
 }
 
 // rebuild returns a fresh replica r restored from its own snapshot bytes,
