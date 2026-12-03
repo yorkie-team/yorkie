@@ -486,6 +486,13 @@ func (rn *run) local(st Step) string {
 		}
 		rn.update(st.R, func(t *json.Tree) { treeOp(t, op) })
 		return "near(" + st.Find + ")." + describeOp(op)
+	case opPick:
+		op, ok := pickStep(treeXML(doc), st)
+		if !ok {
+			return ""
+		}
+		rn.update(st.R, func(t *json.Tree) { treeOp(t, op) })
+		return fmt.Sprintf("pick(%d).%s", st.Seed, describeOp(op))
 	}
 	panic(fmt.Sprintf("unknown op %q", st.Op))
 }

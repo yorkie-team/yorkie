@@ -112,6 +112,9 @@ type Step struct {
 	Find string `json:"find,omitempty"`
 	Do   string `json:"do,omitempty"`
 
+	// pick: the seed that takes one of the edits the view offers
+	Seed uint32 `json:"seed,omitempty"`
+
 	// gen
 	K   string  `json:"k,omitempty"`
 	F   float64 `json:"f,omitempty"`
@@ -154,6 +157,9 @@ const (
 	// the step runs, so a script can keep editing where an earlier op typed
 	// after concurrent changes moved it (the test space's follow-up tails).
 	opNear = "near"
+	// opPick makes one edit an editor user could make on the replica's view
+	// when the step runs, taken by its seed (the structured fuzz set).
+	opPick = "pick"
 )
 
 // nearDos are the actions a near step may take: type its text right after
@@ -181,11 +187,12 @@ var opFields = map[string]map[string]bool{
 	opExpect:      {"xml": true, "label": false},
 	opGen:         {"k": true, "f": true, "g": true, "h": true, "v": true},
 	opNear:        {"find": true, "do": true, "text": false, "attrs": false},
+	opPick:        {"seed": true},
 }
 
 // v2Ops are the ops, and v2Fields the fields, that format v1 does not have.
 var (
-	v2Ops    = map[string]bool{opUpdate: true, opExchange: true, opExpect: true, opNear: true}
+	v2Ops    = map[string]bool{opUpdate: true, opExchange: true, opExpect: true, opNear: true, opPick: true}
 	v2Fields = map[string]bool{"contents": true}
 )
 

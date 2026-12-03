@@ -71,7 +71,7 @@ var spaceDocSchemas = map[string]*docSchema{
 // (a/<context>/...), nil outside the contexts.
 func contextSchema(id string) *docSchema {
 	parts := strings.Split(id, "/")
-	if len(parts) < 2 || parts[0] != "a" {
+	if len(parts) < 2 || (parts[0] != "a" && parts[0] != "fz") {
 		return nil
 	}
 	switch parts[1] {

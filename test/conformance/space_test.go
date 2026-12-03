@@ -65,7 +65,10 @@ type SpaceRecord struct {
 	XML      []string       `json:"xml"`
 	Vis      string         `json:"vis"`
 	Internal string         `json:"internal"`
-	Err      string         `json:"err,omitempty"`
+	// Steps are the step lines of the run (SPACE_STEPS=1): what each near
+	// or pick step resolved to.
+	Steps []string `json:"steps,omitempty"`
+	Err   string   `json:"err,omitempty"`
 }
 
 // SpaceL3 is the shape of the final tree.
@@ -134,6 +137,9 @@ func runSpace(file, engine string) SpaceRecord {
 	rec.ShapeOnly = xmlSame && !r.Checks.I1
 	rec.L1 = r.Checks.I2
 	rec.Internal = r.Digest
+	if os.Getenv("SPACE_STEPS") == "1" {
+		rec.Steps = r.Steps
+	}
 	if len(r.XML) > 0 {
 		rec.L3 = shapeOf(r.XML[0])
 		if ok, detail, applies := preservedScript(s, r.XML[0]); applies {
