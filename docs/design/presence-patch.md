@@ -69,6 +69,11 @@ full presence as a `PUT` right away. That stops further patches but does not
 repair the one the old node already stored. From this version on, the converter refuses a
 presence change type it does not define with
 `ErrUnsupportedPresenceChangeType`, so a later type cannot hit the same trap.
+The two defined types no SDK sends, `CHANGE_TYPE_UNSPECIFIED` and
+`CHANGE_TYPE_DELETE`, still decode as an empty change so stored rows stay
+readable, but the server refuses them on a client request with the same error
+(`converter.CheckRequestPresenceChanges`), since storing that empty change
+would wipe the sender's presence.
 
 ### Fold
 

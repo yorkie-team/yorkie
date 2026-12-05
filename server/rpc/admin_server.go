@@ -369,13 +369,30 @@ func (s *adminServer) UpdateMemberRole(
 ) (*connect.Response[api.UpdateMemberRoleResponse], error) {
 	user := users.From(ctx)
 
-	project, _, err := projects.ProjectAndRole(ctx, s.backend, user.ID, req.Msg.ProjectName)
+	project, callerRole, err := projects.ProjectAndRole(ctx, s.backend, user.ID, req.Msg.ProjectName)
 	if err != nil {
 		return nil, err
 	}
 
-	// Only owner and admin can update member roles
-	if err := authz.CheckPermission(ctx, s.backend, user.ID, project.ID, database.Admin); err != nil {
+	// Only owner and admin can update member roles. Both checks below use
+	// the one role read above, so a caller demoted in between cannot pass the
+	// first with their new role and the second with their old one.
+	if !callerRole.IsAtLeast(database.Admin) {
+		return nil, fmt.Errorf(
+			"user has '%s' but '%s' required: %w",
+			callerRole,
+			database.Admin,
+			authz.ErrInsufficientPermission,
+		)
+	}
+
+	// A caller may grant only a role at or below their own, so an admin
+	// cannot promote anyone, including themselves, to owner.
+	role, err := database.NewMemberRole(req.Msg.Role)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CheckGrantableRole(callerRole, role); err != nil {
 		return nil, err
 	}
 

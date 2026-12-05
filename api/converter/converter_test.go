@@ -375,6 +375,28 @@ func TestConverter(t *testing.T) {
 		}
 	})
 
+	// A request is not a stored row: no SDK sends those types, and decoding
+	// one into an empty change would wipe the sender's presence.
+	t.Run("defined but unused presence change type on a request test", func(t *testing.T) {
+		for _, changeType := range []api.PresenceChange_ChangeType{
+			api.PresenceChange_CHANGE_TYPE_UNSPECIFIED,
+			api.PresenceChange_CHANGE_TYPE_DELETE,
+		} {
+			err := converter.CheckRequestPresenceChanges([]*api.Change{
+				{},
+				{PresenceChange: &api.PresenceChange{Type: changeType}},
+			})
+			assert.ErrorIs(t, err, converter.ErrUnsupportedPresenceChangeType)
+		}
+
+		assert.NoError(t, converter.CheckRequestPresenceChanges([]*api.Change{
+			{},
+			{PresenceChange: &api.PresenceChange{Type: api.PresenceChange_CHANGE_TYPE_CLEAR}},
+			{PresenceChange: &api.PresenceChange{Type: api.PresenceChange_CHANGE_TYPE_PUT}},
+			{PresenceChange: &api.PresenceChange{Type: api.PresenceChange_CHANGE_TYPE_PATCH}},
+		}))
+	})
+
 	t.Run("properly encode and decode tree test", func(t *testing.T) {
 		doc := document.New(helper.TestKey(t))
 		assert.NoError(t, doc.Update(func(root *json.Object, p *presence.Presence) error {

@@ -206,9 +206,11 @@ Key details:
 - Newer RPCs (`CompactDocument`, `PurgeDocument`, `RevalidateAccess`,
   `ListChannels`, …) take a plain `string project_id` and are the shape to
   copy. `DetachDocument` and `GetDocument` still carry a whole `Project`
-  message, including `SecretKey`, for wire compatibility; their handlers read
-  nothing from it but `id`, and the field is to be narrowed to `project_id` in
-  a future proto change.
+  message for wire compatibility; their handlers read nothing from it but
+  `id`, and the field is to be narrowed to `project_id` in a future proto
+  change. The client clears `SecretKey` before sending (`toWireProject` in
+  `cluster/client.go`): the key authenticates project-scoped admin RPCs, and
+  inter-node traffic defaults to cleartext h2c.
 
 ### Risks and Mitigation
 

@@ -619,6 +619,28 @@ func presenceEncodeGrowth(value string) int {
 	return growth
 }
 
+// CheckRequestPresenceChanges refuses a presence change that a client must
+// not send: CHANGE_TYPE_UNSPECIFIED or CHANGE_TYPE_DELETE. FromPresenceChange
+// decodes both into an empty change, because stored rows written by older
+// servers carry UNSPECIFIED, and executing an empty change replaces the
+// sender's presence with nil. No SDK sends either type, so on a request it
+// could only wipe the sender's presence. Check only packs a client sent.
+func CheckRequestPresenceChanges(pbChanges []*api.Change) error {
+	for _, pbChange := range pbChanges {
+		pbPresenceChange := pbChange.GetPresenceChange()
+		if pbPresenceChange == nil {
+			continue
+		}
+
+		switch pbPresenceChange.Type {
+		case api.PresenceChange_CHANGE_TYPE_UNSPECIFIED, api.PresenceChange_CHANGE_TYPE_DELETE:
+			return fmt.Errorf("%s: %w", pbPresenceChange.Type, ErrUnsupportedPresenceChangeType)
+		}
+	}
+
+	return nil
+}
+
 // FromPresenceChange converts the given Protobuf formats to model format.
 //
 // A presence value peers cannot parse is repaired rather than rejected; see
@@ -660,7 +682,9 @@ func FromPresenceChange(pbPresenceChange *api.PresenceChange) (*presence.Change,
 		// into an empty change that Execute would store as a nil presence: a
 		// client that negotiated a newer type must not wipe its presence on a
 		// server that predates it. Defined but unused types (UNSPECIFIED,
-		// DELETE) keep decoding as before, since stored rows go through here.
+		// DELETE) keep decoding as before, since stored rows go through here;
+		// the server refuses them on a client request with
+		// CheckRequestPresenceChanges instead.
 		if _, ok := api.PresenceChange_ChangeType_name[int32(pbPresenceChange.Type)]; !ok {
 			return nil, fmt.Errorf("%d: %w", pbPresenceChange.Type, ErrUnsupportedPresenceChangeType)
 		}
