@@ -35,6 +35,10 @@ var (
 	// guards the server-executed restore path against forged identities.
 	ErrUnknownRestoreIdentity = errors.New("restore span identity is not causally known")
 
+	// ErrInvalidRestoreSpanOffset occurs when a restore/retombstone span names
+	// a node identity with a negative offset, which no node ever holds.
+	ErrInvalidRestoreSpanOffset = errors.New("restore span offset is out of range")
+
 	// ErrOperationSkipped signals that an operation declined to execute
 	// because its target no longer exists -- a concurrently removed element
 	// during undo/redo. It is not a failure: the caller must drop the
