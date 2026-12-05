@@ -1157,7 +1157,14 @@ func (e *TreeEdit) ReconcileOperation(remoteFrom, remoteTo, contentSize int) {
 
 // validateTreeRestoreIdentities rejects any restore span whose node identity
 // the acting change could not causally have observed (shared rule with the
-// Text restore path).
+// Text restore path), or whose offset no node can hold.
+//
+// A span's ID becomes a node's ID when Restore recreates it, so a negative
+// offset would register a node under an identity no insertion ever
+// produced, and no replica ever captures such a span. The decoder lets it
+// through because stored changes share that path, so it is refused here:
+// the whole change is rejected, never applied with the span skipped, which
+// a replica without the same rule would apply differently (#2180).
 func validateTreeRestoreIdentities(
 	spans []*crdt.TreeRestoreSpan,
 	versionVector time.VersionVector,
@@ -1167,6 +1174,9 @@ func validateTreeRestoreIdentities(
 	}
 	createdAts := make([]*time.Ticket, 0, len(spans))
 	for _, span := range spans {
+		if span.ID.Offset < 0 {
+			return ErrInvalidRestoreSpanOffset
+		}
 		createdAts = append(createdAts, span.ID.CreatedAt)
 	}
 	return validateRestoreTickets(createdAts, versionVector)

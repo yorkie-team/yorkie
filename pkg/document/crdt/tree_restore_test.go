@@ -489,6 +489,51 @@ func TestTreeRestoreRejectsUnseenExecutedAt(t *testing.T) {
 	assert.Equal(t, "<r><p></p></r>", tree.ToXML())
 }
 
+// TestTreeRestoreRejectsNegativeSpanOffset verifies that TreeEdit.Execute
+// rejects a change whose restore or retombstone span names a negative offset
+// (#2180). Restore would register the span's ID as a node's ID, and no
+// insertion ever produces such an identity. The whole change is refused, on
+// the trusted path too, rather than applied with the span skipped.
+func TestTreeRestoreRejectsNegativeSpanOffset(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode crdt.RestoreMode
+		vv   time.VersionVector
+	}{
+		{"restore span, remote", crdt.RestoreModeRestore,
+			helper.VersionVectorOf(map[time.ActorID]int64{restoreActor: 100})},
+		{"retombstone-mode revive, remote", crdt.RestoreModeRetombstone,
+			helper.VersionVectorOf(map[time.ActorID]int64{restoreActor: 100})},
+		{"restore span, trusted local", crdt.RestoreModeRestore, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := helper.TextChangeContext(helper.TestRoot())
+			root := helper.TestRoot()
+			tree := createHelloTree(t, ctx) // <r><p>hello</p></r>
+			root.RegisterElement(tree, root.Object())
+			p := tree.Root().Children()[0]
+			text := p.Children()[0]
+
+			crafted := textSpan(text, p)
+			crafted.ID = crdt.NewTreeNodeID(text.ID().CreatedAt, -1)
+			crafted.Value, crafted.Length = "X", 1
+			spans := []*crdt.TreeRestoreSpan{crafted}
+
+			var restoreSpans, retombstoneSpans []*crdt.TreeRestoreSpan
+			if tc.mode == crdt.RestoreModeRetombstone {
+				retombstoneSpans = spans
+			} else {
+				restoreSpans = spans
+			}
+			op := operations.NewRestoreTreeEdit(tree.CreatedAt(), nil, nil,
+				time.NewTicket(100, 0, restoreActor), restoreSpans, tc.mode, retombstoneSpans)
+			_, err := op.Execute(root, operations.OpSourceRemote, tc.vv)
+			assert.ErrorIs(t, err, operations.ErrInvalidRestoreSpanOffset)
+			assert.Equal(t, "<r><p>hello</p></r>", tree.ToXML(), "state untouched on rejection")
+		})
+	}
+}
+
 // treeRestoreActorA/B are two actors distinct from InitialActorID (which
 // createHelloTree uses to create nodes), so a version vector that knows only
 // InitialActorID sees both actors' operations as concurrent.
