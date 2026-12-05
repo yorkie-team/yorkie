@@ -203,10 +203,7 @@ func (e *TreeEdit) Execute(
 		// sets carry client-supplied identities materialized into authoritative
 		// state, so reject any the acting change could not causally observe.
 		if len(e.restoreSpans) > 0 || len(e.retombstoneSpans) > 0 {
-			if err := validateTreeRestoreIdentities(e.restoreSpans, versionVector); err != nil {
-				return ExecutionResult{}, err
-			}
-			if err := validateTreeRestoreIdentities(e.retombstoneSpans, versionVector); err != nil {
+			if err := e.ValidateRestore(versionVector); err != nil {
 				return ExecutionResult{}, err
 			}
 
@@ -1148,9 +1145,36 @@ func (e *TreeEdit) ReconcileOperation(remoteFrom, remoteTo, contentSize int) {
 	}
 }
 
+// ValidateRestore checks the identity-preserving half of this edit against
+// the version vector of the change carrying it, without executing it: the
+// identities and offsets of both span sets, and executedAt, which becomes
+// the removedAt of every node the edit re-removes and decides how long GC
+// holds it (parity with Edit). Execute runs it before mutating anything, and
+// the push path runs it before storing a change, so a change Execute would
+// refuse is never stored to fail every later rebuild of the document.
+func (e *TreeEdit) ValidateRestore(versionVector time.VersionVector) error {
+	if len(e.restoreSpans) == 0 && len(e.retombstoneSpans) == 0 {
+		return nil
+	}
+	if err := validateTreeRestoreIdentities(e.restoreSpans, versionVector); err != nil {
+		return err
+	}
+	if err := validateTreeRestoreIdentities(e.retombstoneSpans, versionVector); err != nil {
+		return err
+	}
+	return validateRestoreTickets([]*time.Ticket{e.executedAt}, versionVector)
+}
+
 // validateTreeRestoreIdentities rejects any restore span whose node identity
 // the acting change could not causally have observed (shared rule with the
-// Text restore path).
+// Text restore path), or whose offset no node can hold.
+//
+// A span's ID becomes a node's ID when Restore recreates it, so a negative
+// offset would register a node under an identity no insertion ever
+// produced, and no replica ever captures such a span. The decoder lets it
+// through because stored changes share that path, so it is refused here:
+// the whole change is rejected, never applied with the span skipped, which
+// a replica without the same rule would apply differently (#2180).
 func validateTreeRestoreIdentities(
 	spans []*crdt.TreeRestoreSpan,
 	versionVector time.VersionVector,
@@ -1160,6 +1184,9 @@ func validateTreeRestoreIdentities(
 	}
 	createdAts := make([]*time.Ticket, 0, len(spans))
 	for _, span := range spans {
+		if span.ID.Offset < 0 {
+			return ErrInvalidRestoreSpanOffset
+		}
 		createdAts = append(createdAts, span.ID.CreatedAt)
 	}
 	return validateRestoreTickets(createdAts, versionVector)

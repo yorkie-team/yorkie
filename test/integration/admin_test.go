@@ -38,6 +38,7 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
+	"github.com/yorkie-team/yorkie/pkg/key"
 	"github.com/yorkie-team/yorkie/server"
 	"github.com/yorkie-team/yorkie/test/helper"
 )
@@ -123,6 +124,34 @@ func TestAdmin(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NoError(t, cli.Sync(ctx))
 		assert.Equal(t, int32(0), doc.Root().GetCounter("counter").Value())
+	})
+
+	t.Run("admin rejects a root the apply path cannot build test", func(t *testing.T) {
+		// A tree whose text node carries no value decodes, but building it
+		// panics, so the server must refuse it as an invalid argument.
+		invalidRoot := yson.Object{
+			"t": yson.Tree{Root: yson.TreeNode{
+				Type:     yson.DefaultRootNodeType,
+				Children: []yson.TreeNode{{Type: yson.TextNodeType}},
+			}},
+		}
+		marshalled, err := invalidRoot.Marshal()
+		assert.NoError(t, err)
+
+		docKey := helper.TestKey(t).String()
+		_, err = adminCli.CreateDocument(ctx, "default", docKey, invalidRoot)
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+		// The rejected request must not leave the document behind.
+		_, err = adminCli.CreateDocument(ctx, "default", docKey, yson.Object{"s": "a"})
+		assert.NoError(t, err)
+
+		_, err = adminCli.UpdateDocument(ctx, "default", key.Key(docKey), marshalled, "")
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+		_, err = adminCli.UpdateDocument(ctx, "default", key.Key(docKey),
+			`{"t":Tree({"type":"text","value":"a","children":[{"type":"text","value":"b"}]})}`, "")
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	})
 
 	t.Run("admin and client document deletion sync test", func(t *testing.T) {
@@ -440,6 +469,21 @@ func TestAdminMember(t *testing.T) {
 		// 05. Updating role for a non-existent user should fail with NotFound.
 		_, err = adminCli.UpdateMemberRole(ctx, projectName, "nonexistentuser123", "admin")
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+
+		// 06. An admin must not grant the owner role, not even to themselves.
+		_, err = userCli.UpdateMemberRole(ctx, projectName, username, "owner")
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+		memberList, err = adminCli.ListMembers(ctx, projectName)
+		assert.NoError(t, err)
+		invited, ok = findByUsername(memberList, username)
+		assert.True(t, ok)
+		assert.Equal(t, "admin", invited.Role)
+
+		// 07. An admin may still grant a role at or below their own.
+		updated, err = userCli.UpdateMemberRole(ctx, projectName, username, "admin")
+		assert.NoError(t, err)
+		assert.Equal(t, "admin", updated.Role)
 	})
 
 	t.Run("UpdateProject role-based access control test", func(t *testing.T) {

@@ -31,6 +31,7 @@ import (
 	"github.com/yorkie-team/yorkie/api/types/events"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/errors"
 	"github.com/yorkie-team/yorkie/pkg/key"
@@ -120,6 +121,10 @@ func PushPull(
 		return nil, err
 	}
 	if err := validateChangeActors(ctx, clientInfo, clientInfo.Checkpoint(docKey.DocID), docKey, reqPack); err != nil {
+		be.Metrics.AddPushPullErrors(hostname, project, 1)
+		return nil, err
+	}
+	if err := validateRestoreOps(clientInfo.Checkpoint(docKey.DocID), reqPack); err != nil {
 		be.Metrics.AddPushPullErrors(hostname, project, 1)
 		return nil, err
 	}
@@ -279,6 +284,36 @@ func validateClientSeqContinuity(cpBeforePush change.Checkpoint, reqPack *change
 		}
 
 		expectedClientSeq++
+	}
+
+	return nil
+}
+
+// validateRestoreOps refuses a pushed change whose Tree identity-preserving
+// edit TreeEdit.Execute would refuse. The push path stores changes without
+// executing them, so a change that fails only at replay would be stored and
+// then fail every later rebuild of the document: snapshots, compaction and
+// pulls that build from the store. Running the same check here keeps it out.
+func validateRestoreOps(cpBeforePush change.Checkpoint, reqPack *change.Pack) error {
+	for _, cn := range reqPack.Changes {
+		if cn.ID().ClientSeq() <= cpBeforePush.ClientSeq {
+			continue
+		}
+
+		for _, op := range cn.Operations() {
+			treeEdit, ok := op.(*operations.TreeEdit)
+			if !ok {
+				continue
+			}
+			if err := treeEdit.ValidateRestore(cn.ID().VersionVector()); err != nil {
+				return connect.NewError(
+					connect.CodeInvalidArgument,
+					errors.InvalidArgument(
+						fmt.Sprintf("invalid restore span: %v", err),
+					).WithCode("ErrInvalidRestoreSpan"),
+				)
+			}
+		}
 	}
 
 	return nil

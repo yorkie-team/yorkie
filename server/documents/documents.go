@@ -87,6 +87,13 @@ func CreateDocument(
 	docKey key.Key,
 	initialRoot yson.Object,
 ) (*types.DocumentSummary, error) {
+	// SetYSON panics rather than returns on a root it cannot build, such as
+	// a tree with an empty text node, and the YSON text decoder does not
+	// reject every such root. Validate it before the document is created.
+	if err := initialRoot.Validate(); err != nil {
+		return nil, fmt.Errorf("create document: %w", err)
+	}
+
 	docInfo, err := be.DB.FindOrCreateDocInfo(
 		ctx,
 		types.ClientRefKey{
@@ -448,6 +455,14 @@ func UpdateDocument(
 	schema *types.Schema,
 	updateMode string,
 ) (*types.DocumentSummary, error) {
+	// As in CreateDocument, reject a root SetYSON would panic on before
+	// building the document.
+	if updateMode == UpdateModeRootOnly || updateMode == UpdateModeBoth {
+		if err := root.Validate(); err != nil {
+			return nil, fmt.Errorf("update document: %w", err)
+		}
+	}
+
 	doc, err := packs.BuildDocForCheckpoint(ctx, be, docInfo, change.Checkpoint{
 		ServerSeq: docInfo.ServerSeq,
 		ClientSeq: 0,
