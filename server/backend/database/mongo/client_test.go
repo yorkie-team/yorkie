@@ -489,7 +489,15 @@ func TestClient_DocCacheUnderReadRacingRemoval(t *testing.T) {
 		defer close(readDone)
 		_, readErr = cli.FindDocInfoByRefKey(ctx, refKey)
 	}()
-	<-fetched
+	// A read that fails never reaches the hook, so do not wait on it alone.
+	select {
+	case <-fetched:
+	case <-readDone:
+		require.NoError(t, readErr)
+		t.Fatal("the read finished without reaching the hook")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read did not reach the hook")
+	}
 
 	removeDone := make(chan error, 1)
 	go func() { removeDone <- cli.UpdateDocInfoStatusToRemoved(ctx, refKey) }()
