@@ -117,6 +117,9 @@ test-complex: ## runs complex tests that take a long time
 	go clean -testcache
 	go test -tags complex -race -v ./test/complex/...
 
+fuzz: ## runs the fuzz targets against their seed corpus, without fuzzing
+	go test -tags fuzz ./test/fuzz/
+
 bench: ## runs benchmark tests
 	go clean -testcache
 	rm -f pipe output.txt mem.prof cpu.prof bench.test
@@ -157,4 +160,4 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "    %-20s %s\n", $$1, $$2}'
 	@echo
 
-.PHONY: tools proto build build-binaries fmt lint verify verify-license verify-modernize modernize test test-complex coverage bench docker docker-latest start stop swagger help
+.PHONY: tools proto build build-binaries fmt lint verify verify-license verify-modernize modernize test test-complex coverage fuzz bench docker docker-latest start stop swagger help

@@ -1,0 +1,118 @@
+# Continuous fuzzing of the targets in test/fuzz/.
+#
+# ci.yml's `fuzz-seeds` job runs every target over its seed corpus on each pull
+# request, which only proves known inputs stay fixed. This workflow is the half
+# that looks for new ones: each target fuzzes for a bounded time, in parallel.
+# A crash fails that target's job, and the input Go wrote under
+# test/fuzz/testdata/fuzz/<Target>/ is uploaded as an artifact. To keep it as a
+# regression test, commit that file with the fix; `fuzz-seeds` then runs it on
+# every pull request.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 18 * * *" # 03:17 KST
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Fuzzing time per target, as -fuzztime takes it (e.g. 10m, 1h)"
+        required: false
+        default: "10m"
+
+# Nothing by default: each job below names the token scopes it needs.
+permissions: {}
+
+env:
+  GO_VERSION: "1.26"
+
+jobs:
+  targets:
+    name: targets
+    # Forks inherit the schedule; nightly fuzzing there spends someone else's
+    # minutes on findings nobody reads.
+    if: ${{ github.repository == 'yorkie-team/yorkie' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+
+    steps:
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # Read off the package rather than listed here, so a new target is
+      # fuzzed without anyone remembering to edit this file.
+      - name: List the fuzz targets
+        id: list
+        run: |
+          targets=$(go test -tags fuzz -list '^Fuzz' ./test/fuzz/ | grep '^Fuzz' | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          if [ "$targets" = "[]" ]; then
+            echo "::error::No Fuzz targets found in ./test/fuzz/"
+            exit 1
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    needs: targets
+    runs-on: ubuntu-latest
+    # The fuzz time plus build and minimisation. A dispatch with a longer
+    # -fuzztime than this allows is cut off here.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.targets) }}
+
+    steps:
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Fuzz ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+          FUZZTIME: ${{ inputs.fuzztime || '10m' }}
+        run: |
+          if ! [[ "$FUZZTIME" =~ ^[0-9]+[smh]$ ]]; then
+            echo "::error::fuzztime must look like 30s, 10m or 1h, got: $FUZZTIME"
+            exit 1
+          fi
+          go test -tags fuzz -run '^$' -fuzz "^${TARGET}\$" -fuzztime "$FUZZTIME" ./test/fuzz/
+
+      # Only inputs this run wrote: the committed corpus is tracked by git.
+      - name: Collect new failing inputs
+        if: failure()
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p fuzz-failures
+          git ls-files --others --exclude-standard -z -- "test/fuzz/testdata/fuzz/$TARGET" |
+            xargs -0 -r cp -t fuzz-failures/
+          ls -l fuzz-failures/
+
+      - name: Upload new failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures-${{ matrix.target }}
+          path: fuzz-failures/
+          if-no-files-found: warn
+          retention-days: 30
