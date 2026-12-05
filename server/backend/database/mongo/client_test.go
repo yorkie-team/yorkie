@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -444,6 +445,77 @@ func TestClient_DocCacheUnderReadRacingPurge(t *testing.T) {
 		_, err = cli.FindDocInfoByRefKey(ctx, refKey)
 		require.ErrorIs(t, err, database.ErrDocumentNotFound, "iteration %d", i)
 	}
+}
+
+// TestClient_DocCacheUnderReadRacingRemoval checks that a read racing
+// UpdateDocInfoStatusToRemoved cannot leave the not-removed row in the cache.
+// The read is paused after it fetched the row and before it fills the cache,
+// and the removal runs meanwhile. If the removal drops the entry without
+// waiting for that read, the read then caches the copy without removed_at,
+// and since the cache has no TTL, the purge path keeps reading the document
+// as not removed and refuses to purge it.
+func TestClient_DocCacheUnderReadRacingRemoval(t *testing.T) {
+	ctx := context.Background()
+	cli := setupTestWithDummyData(t)
+
+	info, err := cli.ActivateClient(ctx, dummyProjectID, t.Name(), nil)
+	require.NoError(t, err)
+	docInfo, err := cli.FindOrCreateDocInfo(
+		ctx, info.RefKey(), key.Key(fmt.Sprintf("tests$%s-%s", t.Name(), info.ID)), false,
+	)
+	require.NoError(t, err)
+	refKey := docInfo.RefKey()
+
+	// Creating the document cached it. Drop that entry so the read below is
+	// the miss that reads MongoDB and fills the cache.
+	cli.InvalidateCache(types.CacheTypeDocument, refKey.CacheKey())
+
+	fetched := make(chan struct{})
+	resume := make(chan struct{})
+	var once sync.Once
+	cli.SetAfterDocRead(func(k types.DocRefKey) {
+		if k != refKey {
+			return
+		}
+		once.Do(func() {
+			close(fetched)
+			<-resume
+		})
+	})
+
+	var readErr error
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		_, readErr = cli.FindDocInfoByRefKey(ctx, refKey)
+	}()
+	<-fetched
+
+	removeDone := make(chan error, 1)
+	go func() { removeDone <- cli.UpdateDocInfoStatusToRemoved(ctx, refKey) }()
+
+	// A removal that drops the entry without the document's cache lock
+	// returns while the read is still paused. One that takes the lock waits
+	// for the read, so it cannot return here; the timeout then lets the read
+	// go, and the removal finishes after it.
+	var removeErr error
+	removed := false
+	select {
+	case removeErr = <-removeDone:
+		removed = true
+	case <-time.After(2 * time.Second):
+	}
+	close(resume)
+	<-readDone
+	require.NoError(t, readErr)
+	if !removed {
+		removeErr = <-removeDone
+	}
+	require.NoError(t, removeErr)
+
+	got, err := cli.FindDocInfoByRefKey(ctx, refKey)
+	require.NoError(t, err)
+	assert.True(t, got.IsRemoved(), "the cache holds a copy of the row without removed_at")
 }
 
 func TestClient_CompactChangeInfosAcrossNodes(t *testing.T) {

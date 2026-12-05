@@ -92,6 +92,13 @@ type Client struct {
 	// and since docCache has no TTL, the purged document reads back as
 	// present for good.
 	docLocks *locker.Locker
+
+	// afterDocRead, when set, runs in FindDocInfoByRefKey between the
+	// MongoDB read of a cache miss and the cache fill that follows it, while
+	// the document's cache lock is held. It is a test seam that lets a test
+	// pause a read there and interleave a write; production code never sets
+	// it.
+	afterDocRead func(refKey types.DocRefKey)
 }
 
 // Dial creates an instance of Client and dials the given MongoDB.
@@ -1909,6 +1916,9 @@ func (c *Client) FindDocInfoByRefKey(
 		return nil, fmt.Errorf("find document of %s: %w", refKey, err)
 	}
 
+	if c.afterDocRead != nil {
+		c.afterDocRead(refKey)
+	}
 	c.docCache.Add(refKey, info.DeepCopy())
 
 	return info, nil
@@ -1919,7 +1929,6 @@ func (c *Client) UpdateDocInfoStatusToRemoved(
 	ctx context.Context,
 	refKey types.DocRefKey,
 ) error {
-	c.docCache.Remove(refKey)
 	result := c.collection(ColDocuments).FindOneAndUpdate(ctx, bson.M{
 		"project_id": refKey.ProjectID,
 		"_id":        refKey.DocID,
@@ -1928,6 +1937,25 @@ func (c *Client) UpdateDocInfoStatusToRemoved(
 			"removed_at": gotime.Now(),
 		},
 	}, options.FindOneAndUpdate().SetReturnDocument(options.After))
+
+	// The cached copy predates removed_at, so it has to go, and the purge
+	// path depends on that: it reads the row through FindDocInfoByRefKey and
+	// refuses to purge a document whose copy is not marked removed.
+	//
+	// The drop runs after the update and under the document's cache lock,
+	// the same rule PurgeDocument follows. A read holds that lock across its
+	// FindOne and the Add that follows, so a read that fetched the row before
+	// the update has filled the cache by the time this Remove gets the lock,
+	// and the Remove drops that copy; a read that gets the lock after the
+	// Remove fetches the removed row. Dropping first and without the lock let
+	// a read Add the not-removed copy right after the Remove, and since
+	// docCache has no TTL, it stayed for good.
+	//
+	// The drop also runs when the update failed: an error does not prove the
+	// update did not land, and an extra miss only costs a read.
+	unlock := c.lockDocCache(refKey)
+	c.docCache.Remove(refKey)
+	unlock()
 
 	if result.Err() == mongo.ErrNoDocuments {
 		return fmt.Errorf("update %s to removed: %w", refKey, database.ErrDocumentNotFound)
