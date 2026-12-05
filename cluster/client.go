@@ -192,6 +192,18 @@ func (c *Client) Close() {
 	c.conn.CloseIdleConnections()
 }
 
+// toWireProject converts the project for a ClusterService request without its
+// SecretKey. The receiving handlers read only the project ID and load the rest
+// from the database, while the key authenticates project-scoped admin RPCs and
+// inter-node traffic defaults to cleartext h2c. The other fields stay so that a
+// node still on a version that builds the project from the message keeps
+// working during a rolling upgrade; none of those versions read the key.
+func toWireProject(project *types.Project) *api.Project {
+	pbProject := converter.ToProject(project)
+	pbProject.SecretKey = ""
+	return pbProject
+}
+
 // DetachDocument detaches the given document from the client.
 func (c *Client) DetachDocument(
 	ctx context.Context,
@@ -206,7 +218,7 @@ func (c *Client) DetachDocument(
 	_, err := c.client.DetachDocument(
 		ctx,
 		withShardKey(connect.NewRequest(&api.ClusterServiceDetachDocumentRequest{
-			Project:     converter.ToProject(project),
+			Project:     toWireProject(project),
 			ClientId:    clientID.String(),
 			DocumentId:  docID.String(),
 			DocumentKey: docKey.String(),
@@ -281,7 +293,7 @@ func (c *Client) GetDocument(
 	response, err := c.client.GetDocument(
 		ctx,
 		withShardKey(connect.NewRequest(&api.ClusterServiceGetDocumentRequest{
-			Project:          converter.ToProject(project),
+			Project:          toWireProject(project),
 			DocumentKey:      documentKey,
 			IncludeRoot:      includeRoot,
 			IncludePresences: includePresences,
