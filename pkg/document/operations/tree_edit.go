@@ -203,17 +203,7 @@ func (e *TreeEdit) Execute(
 		// sets carry client-supplied identities materialized into authoritative
 		// state, so reject any the acting change could not causally observe.
 		if len(e.restoreSpans) > 0 || len(e.retombstoneSpans) > 0 {
-			if err := validateTreeRestoreIdentities(e.restoreSpans, versionVector); err != nil {
-				return ExecutionResult{}, err
-			}
-			if err := validateTreeRestoreIdentities(e.retombstoneSpans, versionVector); err != nil {
-				return ExecutionResult{}, err
-			}
-			// executedAt becomes the removedAt of every node re-removed here
-			// and decides how long GC holds it, so it is held to the same
-			// causality bound as the span identities (parity with Edit).
-			if err := validateRestoreTickets(
-				[]*time.Ticket{e.executedAt}, versionVector); err != nil {
+			if err := e.ValidateRestore(versionVector); err != nil {
 				return ExecutionResult{}, err
 			}
 
@@ -1153,6 +1143,26 @@ func (e *TreeEdit) ReconcileOperation(remoteFrom, remoteTo, contentSize int) {
 	if localFrom < remoteFrom && remoteFrom < localTo && localTo < remoteTo {
 		apply(localFrom, remoteFrom)
 	}
+}
+
+// ValidateRestore checks the identity-preserving half of this edit against
+// the version vector of the change carrying it, without executing it: the
+// identities and offsets of both span sets, and executedAt, which becomes
+// the removedAt of every node the edit re-removes and decides how long GC
+// holds it (parity with Edit). Execute runs it before mutating anything, and
+// the push path runs it before storing a change, so a change Execute would
+// refuse is never stored to fail every later rebuild of the document.
+func (e *TreeEdit) ValidateRestore(versionVector time.VersionVector) error {
+	if len(e.restoreSpans) == 0 && len(e.retombstoneSpans) == 0 {
+		return nil
+	}
+	if err := validateTreeRestoreIdentities(e.restoreSpans, versionVector); err != nil {
+		return err
+	}
+	if err := validateTreeRestoreIdentities(e.retombstoneSpans, versionVector); err != nil {
+		return err
+	}
+	return validateRestoreTickets([]*time.Ticket{e.executedAt}, versionVector)
 }
 
 // validateTreeRestoreIdentities rejects any restore span whose node identity
