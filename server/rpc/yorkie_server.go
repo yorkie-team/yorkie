@@ -1832,9 +1832,15 @@ func (s *yorkieServer) PushPullChanges(
 // that gates only RemoveDocument, and would let a RemoveDocument without it be
 // asked as a read while it still removes. A server-side removal, such as
 // RemoveOnDetach, sets the flag later, after the webhook has been asked.
+//
+// It also refuses a presence change type a client must not send; see
+// converter.CheckRequestPresenceChanges.
 func fromChangePack(pbPack *api.ChangePack, removes bool) (*change.Pack, error) {
 	pack, err := converter.FromChangePack(pbPack)
 	if err != nil {
+		return nil, err
+	}
+	if err := converter.CheckRequestPresenceChanges(pbPack.Changes); err != nil {
 		return nil, err
 	}
 	pack.IsRemoved = removes
