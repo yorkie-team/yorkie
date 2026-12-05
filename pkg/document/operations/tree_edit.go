@@ -209,6 +209,13 @@ func (e *TreeEdit) Execute(
 			if err := validateTreeRestoreIdentities(e.retombstoneSpans, versionVector); err != nil {
 				return ExecutionResult{}, err
 			}
+			// executedAt becomes the removedAt of every node re-removed here
+			// and decides how long GC holds it, so it is held to the same
+			// causality bound as the span identities (parity with Edit).
+			if err := validateRestoreTickets(
+				[]*time.Ticket{e.executedAt}, versionVector); err != nil {
+				return ExecutionResult{}, err
+			}
 
 			// This op is already an identity-preserving reverse being
 			// (re-)executed -- e.g. a redo of an earlier undo. Its own

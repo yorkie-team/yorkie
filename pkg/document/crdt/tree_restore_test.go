@@ -457,6 +457,38 @@ func TestTreeRestoreRejectsForgedIdentity(t *testing.T) {
 	assert.Equal(t, "<r><p>hello</p></r>", tree.ToXML(), "state untouched on rejection")
 }
 
+// TestTreeRestoreRejectsUnseenExecutedAt verifies that TreeEdit.Execute holds
+// an identity op's own executedAt to the causality bound its spans already
+// meet (#2311). executedAt becomes the removedAt of every node the op
+// re-removes, so a far-future lamport or an unknown actor would pin the
+// tombstone in GC under a clock the change never observed. Parity with
+// TestEditIdentityOpRefusesUnseenClock on the Text path.
+func TestTreeRestoreRejectsUnseenExecutedAt(t *testing.T) {
+	ctx := helper.TextChangeContext(helper.TestRoot())
+	root := helper.TestRoot()
+	tree := createHelloTree(t, ctx) // <r><p>hello</p></r>
+	root.RegisterElement(tree, root.Object())
+	p := tree.Root().Children()[0]
+	span := textSpan(p.Children()[0], p)
+	vv := helper.VersionVectorOf(map[time.ActorID]int64{restoreActor: 100})
+
+	reRemove := func(executedAt *time.Ticket) error {
+		op := operations.NewRestoreTreeEdit(tree.CreatedAt(), nil, nil, executedAt,
+			nil, crdt.RestoreModeRestore, []*crdt.TreeRestoreSpan{span})
+		_, err := op.Execute(root, operations.OpSourceRemote, vv)
+		return err
+	}
+
+	err := reRemove(time.NewTicket(101, 0, restoreActor))
+	assert.ErrorIs(t, err, operations.ErrUnknownRestoreIdentity, "lamport beyond the vector")
+	err = reRemove(time.NewTicket(50, 0, victimActor))
+	assert.ErrorIs(t, err, operations.ErrUnknownRestoreIdentity, "actor absent from the vector")
+	assert.Equal(t, "<r><p>hello</p></r>", tree.ToXML(), "state untouched on rejection")
+
+	assert.NoError(t, reRemove(time.NewTicket(100, 0, restoreActor)))
+	assert.Equal(t, "<r><p></p></r>", tree.ToXML())
+}
+
 // treeRestoreActorA/B are two actors distinct from InitialActorID (which
 // createHelloTree uses to create nodes), so a version vector that knows only
 // InitialActorID sees both actors' operations as concurrent.
