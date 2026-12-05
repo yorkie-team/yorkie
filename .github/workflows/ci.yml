@@ -400,6 +400,35 @@ jobs:
           files: ./coverage.txt
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  fuzz-seeds:
+    name: fuzz-seeds
+    runs-on: ubuntu-latest
+    # Seconds when healthy. The bound is for a decoder that hangs on a seed.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    needs: ci-target-check
+    if: ${{ github.ref == 'refs/heads/main' || needs.ci-target-check.outputs.build == 'true' }}
+
+    steps:
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false # see the build job: no cache restore on main
+
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # Plain `go test` runs each Fuzz target over its `f.Add` seeds and the
+      # committed corpus in test/fuzz/testdata/fuzz/ without fuzzing, so a
+      # crash that was found and fixed stays fixed. The `fuzz` build tag keeps
+      # these files out of the build job's `go test ./...`. Continuous fuzzing
+      # runs nightly in fuzz.yml.
+      - name: Run the fuzz seed corpus
+        run: make fuzz
+
   bench:
     name: bench
     runs-on: ubuntu-22.04 # MongoDB and the kernel: see the build job
