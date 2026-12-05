@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "Fuzzing time per target, as -fuzztime takes it (e.g. 10m, 1h)"
+        description: "Fuzzing time per target: a duration like 30s, 10m or 1h30m, or an iteration count like 100000x"
         required: false
         default: "10m"
 
@@ -29,8 +29,8 @@ jobs:
   targets:
     name: targets
     # Forks inherit the schedule; nightly fuzzing there spends someone else's
-    # minutes on findings nobody reads.
-    if: ${{ github.repository == 'yorkie-team/yorkie' }}
+    # minutes on findings nobody reads. A manual dispatch runs anywhere.
+    if: ${{ github.event_name != 'schedule' || github.repository == 'yorkie-team/yorkie' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -91,8 +91,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           FUZZTIME: ${{ inputs.fuzztime || '10m' }}
         run: |
-          if ! [[ "$FUZZTIME" =~ ^[0-9]+[smh]$ ]]; then
-            echo "::error::fuzztime must look like 30s, 10m or 1h, got: $FUZZTIME"
+          if ! [[ "$FUZZTIME" =~ ^(([0-9]+[smh])+|[0-9]+x)$ ]]; then
+            echo "::error::fuzztime must look like 30s, 1h30m or 100000x, got: $FUZZTIME"
             exit 1
           fi
           go test -tags fuzz -run '^$' -fuzz "^${TARGET}\$" -fuzztime "$FUZZTIME" ./test/fuzz/
