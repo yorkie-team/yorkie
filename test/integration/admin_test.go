@@ -440,6 +440,21 @@ func TestAdminMember(t *testing.T) {
 		// 05. Updating role for a non-existent user should fail with NotFound.
 		_, err = adminCli.UpdateMemberRole(ctx, projectName, "nonexistentuser123", "admin")
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+
+		// 06. An admin must not grant the owner role, not even to themselves.
+		_, err = userCli.UpdateMemberRole(ctx, projectName, username, "owner")
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+		memberList, err = adminCli.ListMembers(ctx, projectName)
+		assert.NoError(t, err)
+		invited, ok = findByUsername(memberList, username)
+		assert.True(t, ok)
+		assert.Equal(t, "admin", invited.Role)
+
+		// 07. An admin may still grant a role at or below their own.
+		updated, err = userCli.UpdateMemberRole(ctx, projectName, username, "admin")
+		assert.NoError(t, err)
+		assert.Equal(t, "admin", updated.Role)
 	})
 
 	t.Run("UpdateProject role-based access control test", func(t *testing.T) {

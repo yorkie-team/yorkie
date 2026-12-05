@@ -139,3 +139,22 @@ func CheckPermissionByName(
 
 	return projectID, nil
 }
+
+// CheckGrantableRole checks that a user holding the granter role may grant
+// the granted role to a project member. A user may grant only a role at or
+// below their own, so an Admin cannot hand out Owner, even to themselves.
+//
+// The comparison uses MemberRole.IsAtLeast, which answers false for a role
+// outside the hierarchy, so an unknown granter or granted role fails closed.
+func CheckGrantableRole(granter, granted database.MemberRole) error {
+	if !granter.IsAtLeast(granted) {
+		return fmt.Errorf(
+			"user has '%s' and cannot grant '%s': %w",
+			granter,
+			granted,
+			ErrInsufficientPermission,
+		)
+	}
+
+	return nil
+}
