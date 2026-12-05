@@ -374,9 +374,16 @@ func (s *adminServer) UpdateMemberRole(
 		return nil, err
 	}
 
-	// Only owner and admin can update member roles
-	if err := authz.CheckPermission(ctx, s.backend, user.ID, project.ID, database.Admin); err != nil {
-		return nil, err
+	// Only owner and admin can update member roles. Both checks below use
+	// the one role read above, so a caller demoted in between cannot pass the
+	// first with their new role and the second with their old one.
+	if !callerRole.IsAtLeast(database.Admin) {
+		return nil, fmt.Errorf(
+			"user has '%s' but '%s' required: %w",
+			callerRole,
+			database.Admin,
+			authz.ErrInsufficientPermission,
+		)
 	}
 
 	// A caller may grant only a role at or below their own, so an admin
