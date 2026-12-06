@@ -555,3 +555,187 @@ func TestFlatDeepenRangePieces(t *testing.T) {
 			`<p m="f1"></p><p m="f1">st</p></li></ul></root>`)
 	})
 }
+
+// TestFlatDeepenPaddedCells covers the empty virtual cells a row is padded
+// with: they are anchored after the same token, so markers made for two of
+// them differ only by column. They are two nodes: as one, x and both styles
+// went to one cell and the other stayed empty (with key levels too, and in
+// fz/C7/6 typed text moved to the cell made real before it). The row shows
+// its cells in token order, and r1's marker for the second cell, anchored
+// after the same token, lands first.
+func TestFlatDeepenPaddedCells(t *testing.T) {
+	// <table>0 <tr>1 <td>2 <p>3 a4 </p>5 </td>6 <td>7 <p>8 b9 </p>10 </td>11
+	// </tr>12 <tr>13 (padded) <td>14 <p>15 </p>16 </td>17 <td>18 <p>19 </p>20
+	init := `{"type": "root", "children": [{"type": "table", "children": [
+		{"type": "tr", "children": [
+			{"type": "td", "children": [{"type": "p", "children": [{"type": "text", "value": "a"}]}]},
+			{"type": "td", "children": [{"type": "p", "children": [{"type": "text", "value": "b"}]}]}]},
+		{"type": "tr", "children": []}]}]}`
+	deepenRun(t, plainSchema(), init,
+		[]string{
+			`{"r": 0, "op": "edit", "from": 19, "to": 19, "text": "x"}`,
+			`{"r": 0, "op": "style", "from": 14, "to": 15, "attrs": {"k": "f0"}}`,
+		},
+		[]string{`{"r": 1, "op": "style", "from": 18, "to": 19, "attrs": {"m": "f1"}}`},
+		nil, `<root><table><tr><td><p>a</p></td><td><p>b</p></td></tr>`+
+			`<tr><td m="f1"><p>x</p></td><td k="f0"><p></p></td></tr></table></root>`)
+}
+
+// TestFlatDeepenNeighbours covers changes next to a node made real by a
+// replica that did not see it made real: content put right before or
+// right after it, its extent's end removed or moved, a wrap undone, a
+// table cell, and two neighbours made real by two replicas.
+//
+// The marker that makes a node real goes right after the token before the
+// node, and the extent ends at the node's last token. A concurrent change
+// that puts content at the same place (the end of the node before, the
+// start of the node, or after its end while its maker had typed more) is
+// ordered against the marker by ticket. With an older ticket, content put
+// before the node lands after the marker and is read into the node (the
+// "known" cases below), and content put after the node lands before text
+// its maker typed at the end, which then follows it. Key levels (d79e68e3)
+// give the same views, except that a paragraph read into the node's range
+// gets its range write here (it takes the rest of the text, as a pasted
+// paragraph does). Telling such content from content put at the start of
+// the node by a replica that knew the marker needs the insertion's origin,
+// which the token line does not keep.
+func TestFlatDeepenNeighbours(t *testing.T) {
+	const pInTextNext = `{"type": "root", "children": [
+		{"type": "p", "children": [{"type": "text", "value": "ab"}]},
+		{"type": "text", "value": "yz"},
+		{"type": "p", "children": [{"type": "text", "value": "cd"}]}]}`
+	const textInUl = `{"type": "root", "children": [{"type": "ul", "children": [
+		{"type": "p", "children": [{"type": "text", "value": "yz"}]}]}]}`
+	const pInTr = `{"type": "root", "children": [{"type": "table", "children": [{"type": "tr", "children": [
+		{"type": "p", "children": [{"type": "text", "value": "ab"}]}]}]}]}`
+	style := func(r, from int, attrs string) string {
+		return fmt.Sprintf(`{"r": %d, "op": "style", "from": %d, "to": %d, "attrs": %s}`, r, from, from+1, attrs)
+	}
+	// bump raises a replica's ticket by typing x twice before ab
+	bump := func(r int) []string {
+		x := fmt.Sprintf(`{"r": %d, "op": "edit", "from": 1, "to": 1, "text": "x"}`, r)
+		return []string{x, x}
+	}
+	para := func(r, at int, text string) string {
+		return fmt.Sprintf(`{"r": %d, "op": "edit", "from": %d, "to": %d, "contents": [
+			{"type": "p", "children": [{"type": "text", "value": "%s"}]}]}`, r, at, at, text)
+	}
+	for _, c := range []struct {
+		name, init string
+		r0, r1     []string
+		want       string
+	}{
+		{
+			name: "text typed after the end deleted, then a paragraph after",
+			init: pInText,
+			r0:   []string{style(0, 4, `{"k": "f0"}`)},
+			r1: []string{`{"r": 1, "op": "edit", "from": 6, "to": 7}`,
+				`{"r": 1, "op": "edit", "from": 6, "to": 6, "contents": [{"type": "img"}]}`, para(1, 8, "P")},
+			want: `<root><p>ab</p><p k="f0">y<img></img></p><p>P</p></root>`,
+		},
+		{
+			name: "the end cut and typed into the next paragraph",
+			init: pInTextNext,
+			r0:   []string{style(0, 4, `{"k": "f0"}`)},
+			r1: []string{`{"r": 1, "op": "edit", "from": 6, "to": 7}`,
+				`{"r": 1, "op": "edit", "from": 10, "to": 10, "text": "z"}`},
+			want: `<root><p>ab</p><p k="f0">y</p><p>cdz</p></root>`,
+		},
+		{
+			name: "the list unwrapped while its item is made real",
+			init: textInUl,
+			r0:   []string{style(0, 1, `{"k": "f0"}`)},
+			r1: []string{`{"r": 1, "op": "edit", "from": 0, "to": 7, "contents": [
+				{"type": "p", "children": [{"type": "text", "value": "yz"}]}]}`},
+			want: `<root><p>yz</p><ul><li k="f0"><p></p></li></ul></root>`,
+		},
+		{
+			name: "a cell made real while the other splits its paragraph",
+			init: pInTr,
+			r0:   []string{style(0, 2, `{"k": "f0"}`)},
+			r1:   []string{`{"r": 1, "op": "edit", "from": 5, "to": 5, "split": 1}`},
+			want: `<root><table><tr><td k="f0"><p>a</p><p>b</p></td></tr></table></root>`,
+		},
+		{
+			name: "a cell made real while the other adds a paragraph after the table",
+			init: pInTr,
+			r0:   []string{style(0, 2, `{"k": "f0"}`)},
+			r1:   []string{para(1, 10, "P")},
+			want: `<root><table><tr><td k="f0"><p>ab</p></td></tr></table><p>P</p></root>`,
+		},
+		{
+			name: "two neighbours made real by two replicas",
+			init: `{"type": "root", "children": [{"type": "p", "children": [{"type": "text", "value": "ab"}]},
+				{"type": "text", "value": "y"}, {"type": "img"}, {"type": "text", "value": "z"}]}`,
+			r0:   []string{`{"r": 0, "op": "near", "find": "y", "do": "style", "attrs": {"k": "f0"}}`},
+			r1:   []string{`{"r": 1, "op": "near", "find": "z", "do": "style", "attrs": {"m": "f1"}}`},
+			want: `<root><p>ab</p><p k="f0">y</p><p><img></img></p><p m="f1">z</p></root>`,
+		},
+		{
+			name: "text after the start wrapped in a span",
+			init: pInText,
+			r0:   []string{style(0, 4, `{"k": "f0"}`)},
+			r1: []string{`{"r": 1, "op": "edit", "from": 6, "to": 7, "contents": [
+				{"type": "span", "children": [{"type": "text", "value": "Z"}]}]}`},
+			want: `<root><p>ab</p><p k="f0">y<span>Z</span></p></root>`,
+		},
+		{
+			name: "text typed before the node, with a newer ticket",
+			init: pInText,
+			r0:   []string{style(0, 4, `{"k": "f0"}`)},
+			r1:   append(bump(1), `{"r": 1, "op": "edit", "from": 6, "to": 6, "text": "Q"}`),
+			want: `<root><p>xxab</p><p>Q</p><p k="f0">yz</p></root>`,
+		},
+		{
+			name: "known: text typed before the node, with an older ticket",
+			init: pInText,
+			r0:   append(bump(0), style(0, 6, `{"k": "f0"}`)),
+			r1:   []string{`{"r": 1, "op": "edit", "from": 4, "to": 4, "text": "Q"}`},
+			want: `<root><p>xxab</p><p k="f0">Qyz</p></root>`,
+		},
+		{
+			name: "known: an image at the end of the paragraph before",
+			init: pInText,
+			r0:   append(bump(0), style(0, 6, `{"k": "f0"}`)),
+			r1:   []string{`{"r": 1, "op": "edit", "from": 3, "to": 3, "contents": [{"type": "img"}]}`},
+			want: `<root><p>xxab</p><p k="f0"><img></img>yz</p></root>`,
+		},
+		{
+			name: "known: a paragraph before the node",
+			init: pInText,
+			r0:   append(bump(0), style(0, 6, `{"k": "f0"}`)),
+			r1:   []string{para(1, 4, "P")},
+			want: `<root><p>xxab</p><p k="f0"></p><p k="f0">P</p><p>yz</p></root>`,
+		},
+		{
+			name: "known: an item before the item",
+			init: `{"type": "root", "children": [{"type": "ul", "children": [
+				{"type": "li", "children": [{"type": "p", "children": [{"type": "text", "value": "ab"}]}]},
+				{"type": "p", "children": [{"type": "text", "value": "yz"}]}]}]}`,
+			r0: []string{`{"r": 0, "op": "edit", "from": 3, "to": 3, "text": "x"}`,
+				`{"r": 0, "op": "edit", "from": 3, "to": 3, "text": "x"}`, style(0, 9, `{"k": "f0"}`)},
+			r1: []string{`{"r": 1, "op": "edit", "from": 7, "to": 7, "contents": [{"type": "li", "children": [
+				{"type": "p", "children": [{"type": "text", "value": "L"}]}]}]}`},
+			want: `<root><ul><li><p>xxab</p></li><li k="f0"><ul><li k="f0"><p>L</p></li></ul><p>yz</p></li></ul></root>`,
+		},
+		{
+			name: "known: a paragraph after the node while its maker typed at its end",
+			init: pInText,
+			r0:   []string{`{"r": 0, "op": "edit", "from": 7, "to": 7, "text": "w"}`, style(0, 4, `{"k": "f0"}`)},
+			r1:   []string{para(1, 8, "P")},
+			want: `<root><p>ab</p><p k="f0">yz</p><p k="f0">Pw</p></root>`,
+		},
+		{
+			name: "known: an item after the item while its maker typed at its end",
+			init: textInUl,
+			r0:   []string{`{"r": 0, "op": "edit", "from": 5, "to": 5, "text": "w"}`, style(0, 1, `{"k": "f0"}`)},
+			r1: []string{`{"r": 1, "op": "edit", "from": 7, "to": 7, "contents": [{"type": "li", "children": [
+				{"type": "p", "children": [{"type": "text", "value": "L"}]}]}]}`},
+			want: `<root><ul><li k="f0"><p>yz</p><ul><li k="f0"><p>Lw</p></li></ul></li></ul></root>`,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			deepenRun(t, plainSchema(), c.init, c.r0, c.r1, nil, c.want)
+		})
+	}
+}

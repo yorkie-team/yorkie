@@ -190,12 +190,13 @@ func (m *FlatMarker) Deepen(d int) {
 
 // identity returns what makes markers made for the same virtual node one
 // node, given the marker's level in the tree (false: the marker was not
-// made for a virtual node).
+// made for a virtual node). A cell's column is part of it: the empty
+// virtual cells a row is padded with are anchored after the same token.
 func (m *FlatMarker) identity(level FlatLevel) (flatIdentity, bool) {
 	if m.Materialized == nil {
 		return flatIdentity{}, false
 	}
-	return flatIdentity{typ: m.Type, level: level, anchor: m.Materialized.key()}, true
+	return flatIdentity{typ: m.Type, level: level, anchor: m.Materialized.key(), col: m.ColKey}, true
 }
 
 // flatIdentity is the identity of a materialized marker.
@@ -203,6 +204,7 @@ type flatIdentity struct {
 	typ    string
 	level  FlatLevel
 	anchor string
+	col    string
 }
 
 // Set writes one attribute with last-writer-wins. It returns the register

@@ -86,7 +86,7 @@ func (d *flatDeepening) depth(m *FlatMarker) int {
 // level in the tree, as a string.
 func flatIdentityKey(m *FlatMarker, level FlatLevel) string {
 	id, _ := m.identity(level)
-	return id.typ + "|" + id.level.String() + "|" + id.anchor
+	return id.typ + "|" + id.level.String() + "|" + id.anchor + "|" + id.col
 }
 
 // step moves the walk past a token at the given deepening: it opens the

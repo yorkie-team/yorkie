@@ -603,10 +603,10 @@ func (t *FlatTree) elementOf(m *FlatMarker) *FlatMarker {
 }
 
 // sameFlatNode tells whether two materialized markers were made for the
-// same virtual node: the same type and anchor.
+// same virtual node: the same type, anchor and column.
 func sameFlatNode(a, b *FlatMarker) bool {
 	return a.Materialized != nil && b.Materialized != nil && a.Type == b.Type &&
-		a.Materialized.key() == b.Materialized.key()
+		a.Materialized.key() == b.Materialized.key() && a.ColKey == b.ColKey
 }
 
 // applyPending gives the markers of a run inserted by a change that did not
