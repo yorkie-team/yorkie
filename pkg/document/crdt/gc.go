@@ -53,6 +53,22 @@ type GCParent interface {
 	Purge(node GCChild) error
 }
 
+// PurgeResult is how much a purge changed the document by, besides dropping
+// the purged child, in live and in gc.
+type PurgeResult struct {
+	Live resource.DataSize
+	GC   resource.DataSize
+}
+
+// GCSizedParent is a GC parent whose purge changes the rest of the
+// document besides dropping the child, such as the place, identity and
+// ledger a ghost keeps (RGATreeSplit.purgeToGhost). PurgeSized purges like
+// Purge and reports how much, so Root can keep docSize right: the child's
+// whole size leaves GC, and what the purge left behind comes back.
+type GCSizedParent interface {
+	PurgeSized(node GCChild) (PurgeResult, error)
+}
+
 // GCChild is an interface for the child of the garbage collection target.
 type GCChild interface {
 	IDString() string

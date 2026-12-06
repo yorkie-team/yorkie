@@ -1631,7 +1631,20 @@ func (s *RGATreeSplit[V]) PurgeBarrierAt(child GCChild) *time.Ticket {
 }
 
 func (s *RGATreeSplit[V]) Purge(child GCChild) error {
+	_, err := s.PurgeSized(child)
+	return err
+}
+
+// PurgeSized purges like Purge and reports what the purge leaves behind (see
+// GCSizedParent): nothing yet, an unlinked node leaves no trace.
+func (s *RGATreeSplit[V]) PurgeSized(child GCChild) (PurgeResult, error) {
 	node := child.(*RGATreeSplitNode[V])
+	s.unlink(node)
+	return PurgeResult{}, nil
+}
+
+// unlink takes node out of the list, the trees and both chains.
+func (s *RGATreeSplit[V]) unlink(node *RGATreeSplitNode[V]) {
 	if s.cancelled != nil {
 		delete(s.cancelled, node)
 	}
@@ -1652,6 +1665,4 @@ func (s *RGATreeSplit[V]) Purge(child GCChild) error {
 		node.insNext.insPrev = node.insPrev
 	}
 	node.insPrev, node.insNext = nil, nil
-
-	return nil
 }
