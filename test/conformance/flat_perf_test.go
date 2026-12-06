@@ -38,8 +38,9 @@ import (
 // a view built from scratch, a keystroke (local, the remote apply, and the
 // remote apply followed by a view read), an Enter and its undo. It runs on
 // a document of about a million characters without materialized markers
-// (with and without removed text), on a list of 400 items made real, and
-// in a cell of a 50x4 table between paragraphs (opt-in: FLAT_PERF=1).
+// (with and without removed text, and all in one paragraph), on a list of
+// 400 items made real, and in a cell of a 50x4 table between paragraphs
+// (opt-in: FLAT_PERF=1).
 func TestFlatPerf(t *testing.T) {
 	if os.Getenv("FLAT_PERF") == "" {
 		t.Skip("set FLAT_PERF")
@@ -75,6 +76,10 @@ func TestFlatPerf(t *testing.T) {
 			tr.Edit(from, to, nil, 0)
 		}},
 	}
+	// the same characters in one paragraph: one block
+	long := json.TreeNode{Type: "root", Children: []json.TreeNode{{Type: "p",
+		Children: []json.TreeNode{{Type: "text", Value: strings.Repeat(text, big)}}}}}
+	setups = append(setups, setup{name: "1M chars in one paragraph", root: long, at: 1 + len(text)*big/2})
 	const items = 400
 	ul := json.TreeNode{Type: "ul"}
 	for range items {
