@@ -1,0 +1,38 @@
+# Harden FlatTree (Tree v3) after local review — lessons
+
+**Created**: 2026-12-07
+
+- A count on the wire is an allocation request. `FlatTreeTokens.ghost`
+  is a `uint32`, and the decoder made that many tokens before looking at
+  anything else: 2^25 ghosts took 3 GB. Count what a message would make
+  before allocating any of it, against one budget for the whole message, not
+  per run.
+- A recursive parser on the server's decode path needs a depth bound. In Go a
+  stack overflow is fatal and no `recover` catches it (8M nested parentheses
+  ended the process); in JS the same input is a catchable `RangeError`, which
+  hid how bad it was. Bound the length in the same unit in both SDKs (UTF-8
+  bytes), or the shared vectors disagree at the edge.
+- Check, then mutate. The first atomic `refill` cleared ghost characters
+  before it found one it could not fill, and the test caught the half-written
+  run (`ac` where `bc` was due). An operation over several nodes validates
+  every node first (`ValidateRestore`) and only then changes any.
+- The undo of a write that fans out to many objects cannot restore one value
+  everywhere: each object had its own. Record what each one held, and for
+  objects that did not exist when the write ran (a split made later by a
+  replica that knew it), the register's ticket tells whether they still hold
+  the write. The first fix wrote the recorded values only, and broke a
+  conformance case where the copy a later split made had to be undone too.
+- When an undo must become several operations, expand it where tickets are
+  issued (`executeUndoRedo`), not in `ExecutionResult`: the reverse stays one
+  entry, the encoding does not change, and each write gets its own ticket.
+- Events that apply one after another have to be located one after another.
+  The JS events took every path from the view before the operation and turned
+  the error for a position that view did not have into `[]`, so a wrong path
+  looked like an empty one.
+- Two replicas whose snapshots differ are not necessarily apart. The ghost
+  ledger join records different tickets until the cancels are pruned, but no
+  change can tell them apart; a test that runs the case through undo, redo,
+  concurrent edits and GC pins that instead of a fix.
+- The test space builds fill the Go build cache (156 GB here) until a build
+  fails with "no space left on device"; clear old cache entries before a long
+  run.
