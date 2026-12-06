@@ -356,10 +356,12 @@ func (m *FlatMarker) marshal() string {
 }
 
 // FlatToken is a character (Marker nil) or a marker. Ghost marks a character
-// a ghost purge dropped; a restore refills it from its span.
+// a ghost purge dropped; a restore refills it from its span. The fields are
+// in the order that packs a token in 16 bytes (24 with Char first): a run
+// holds one per character.
 type FlatToken struct {
-	Char   rune
 	Marker *FlatMarker
+	Char   rune
 	Ghost  bool
 }
 
