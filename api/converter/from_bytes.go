@@ -33,6 +33,14 @@ var ErrUnmarshallFailed = errors.Internal("unmarshal failed")
 
 // BytesToSnapshot creates a Snapshot from the given byte array.
 func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
+	return BytesToSnapshotAfter(snapshot, 0)
+}
+
+// BytesToSnapshotAfter creates a Snapshot from the given byte array, within
+// the FlatTree budget of a message that has decoded ghosts ghost characters
+// already: those of the changes of the pack that carried the snapshot (see
+// change.Pack's FlatGhosts).
+func BytesToSnapshotAfter(snapshot []byte, ghosts int) (*crdt.Object, *presence.Map, error) {
 	if len(snapshot) == 0 {
 		return crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket), presence.NewMap(), nil
 	}
@@ -42,8 +50,11 @@ func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
 		return nil, nil, fmt.Errorf("unmarshal snapshot: %w", err)
 	}
 
-	// The whole snapshot shares one FlatTree token budget.
-	obj, err := fromJSONElement(pbSnapshot.GetRoot(), newFlatBudget())
+	// The whole snapshot shares one FlatTree budget with what its pack's
+	// changes left.
+	budget := newFlatBudget()
+	budget.left -= max(ghosts, 0)
+	obj, err := fromJSONElement(pbSnapshot.GetRoot(), budget)
 	if err != nil {
 		return nil, nil, err
 	}

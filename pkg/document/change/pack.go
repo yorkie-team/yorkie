@@ -50,6 +50,11 @@ type Pack struct {
 
 	// IsRemoved is a flag that indicates whether the document is removed.
 	IsRemoved bool
+
+	// FlatGhosts is how many FlatTree ghost characters the changes decoded
+	// into, which the snapshot's decode leaves out of the budget the pack
+	// shares (see converter.MaxFlatTreeTokens). It is not encoded.
+	FlatGhosts int
 }
 
 // NewPack creates a new instance of Pack.

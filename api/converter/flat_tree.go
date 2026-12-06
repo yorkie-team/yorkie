@@ -131,16 +131,19 @@ func toFlatTreeMarker(m *crdt.FlatMarker) *api.FlatTreeMarker {
 	return pbMarker
 }
 
-// MaxFlatTreeTokens is the most tokens one message -- a change pack, an
-// operation list or a snapshot -- may decode into across all its
-// FlatTrees and token runs. A run of ghost characters travels as its
-// length, so a few bytes could otherwise ask for any number of tokens: the
-// count is checked before anything is allocated, and is one for the whole
-// message so that trees each under it cannot add up past it.
+// MaxFlatTreeTokens bounds what FlatTree tokens decode into. A run of ghost
+// characters travels as its length, so a few bytes could ask for any number
+// of tokens; every character and marker takes bytes of the message, which
+// bounds them already. So two counts are kept, both checked before anything
+// is allocated: a token run (an edit's content, a restore span, or the nodes
+// of one tree) holds at most this many tokens, and one message -- a change
+// pack with its snapshot, an operation list or a snapshot -- holds at most
+// this many ghost characters across all its runs, so that trees each under
+// it cannot add up past it.
 const MaxFlatTreeTokens = 1 << 24
 
-// flatBudget is how many tokens a message may still decode into, shared by
-// every token run the message holds.
+// flatBudget is how many ghost characters a message may still decode into,
+// shared by every token run the message holds.
 type flatBudget struct {
 	left int
 }
@@ -153,59 +156,55 @@ func newFlatBudget() *flatBudget {
 // flatTokensRule is what a decoded token run may hold: ghosts tells
 // whether it may hold ghost characters and the ghost flag (only a removed
 // node of a snapshot, where the purge made them), limit how many tokens the
-// run itself may hold, and budget what the message has left.
+// run itself may hold, and budget how many ghost characters the message has
+// left.
 type flatTokensRule struct {
 	ghosts bool
 	limit  int
 	budget *flatBudget
 }
 
-// max returns how many tokens the run may decode into.
-func (r flatTokensRule) max() int {
-	return min(r.limit, r.budget.left)
-}
-
-// countFlatTreeTokens counts the tokens the run decodes into, refusing a
-// body it may not hold before any of them is made.
-func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (int, error) {
+// countFlatTreeTokens counts the tokens the run decodes into and how many of
+// them are ghost characters, refusing a body it may not hold before any of
+// them is made.
+func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (count, ghosts int, err error) {
 	if pbTokens.Ghost && !rule.ghosts {
-		return 0, fmt.Errorf("ghost flag where no ghost may be: %w", ErrInvalidFlatTreeTokens)
+		return 0, 0, fmt.Errorf("ghost flag where no ghost may be: %w", ErrInvalidFlatTreeTokens)
 	}
-	limit := rule.max()
-	count := 0
 	for _, pbToken := range pbTokens.Tokens {
 		switch body := pbToken.GetBody().(type) {
 		case *api.FlatTreeToken_Chars:
 			count += utf8.RuneCountInString(body.Chars)
 		case *api.FlatTreeToken_Ghost:
 			if !rule.ghosts {
-				return 0, fmt.Errorf("ghost characters where no ghost may be: %w", ErrInvalidFlatTreeTokens)
+				return 0, 0, fmt.Errorf("ghost characters where no ghost may be: %w", ErrInvalidFlatTreeTokens)
 			}
-			if uint64(body.Ghost) > uint64(limit) {
-				return 0, fmt.Errorf("more than %d tokens: %w", limit, ErrInvalidFlatTreeTokens)
+			if uint64(body.Ghost) > uint64(rule.budget.left-ghosts) {
+				return 0, 0, fmt.Errorf("more than %d ghost characters: %w", rule.budget.left, ErrInvalidFlatTreeTokens)
 			}
 			count += int(body.Ghost)
+			ghosts += int(body.Ghost)
 		case *api.FlatTreeToken_Marker:
 			count++
 		default:
-			return 0, fmt.Errorf("token body missing: %w", ErrInvalidFlatTreeTokens)
+			return 0, 0, fmt.Errorf("token body missing: %w", ErrInvalidFlatTreeTokens)
 		}
-		if count > limit {
-			return 0, fmt.Errorf("more than %d tokens: %w", limit, ErrInvalidFlatTreeTokens)
+		if count > rule.limit {
+			return 0, 0, fmt.Errorf("more than %d tokens: %w", rule.limit, ErrInvalidFlatTreeTokens)
 		}
 	}
-	return count, nil
+	return count, ghosts, nil
 }
 
 func fromFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (*crdt.FlatTokens, error) {
 	if pbTokens == nil {
 		return nil, goerrors.New("flat tree tokens missing")
 	}
-	count, err := countFlatTreeTokens(pbTokens, rule)
+	count, ghosts, err := countFlatTreeTokens(pbTokens, rule)
 	if err != nil {
 		return nil, err
 	}
-	rule.budget.left -= count
+	rule.budget.left -= ghosts
 	tokens := make([]crdt.FlatToken, 0, count)
 	for _, pbToken := range pbTokens.Tokens {
 		switch body := pbToken.GetBody().(type) {
@@ -577,20 +576,22 @@ func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree, budget *flatBudget) (*cr
 	rga := crdt.NewRGATreeSplit(crdt.InitialFlatTreeNode())
 	decoded := make(map[string]*crdt.RGATreeSplitNode[*crdt.FlatTokens])
 	current := rga.InitialHead()
-	// The tokens of every node count against the message's budget, checked
-	// before any node is decoded.
-	probe := *budget
+	// The tokens of every node count against the tree's limit, and their
+	// ghost characters against the message's budget, checked before any node
+	// is decoded.
+	probe, total := *budget, 0
 	for _, pbNode := range pbTree.Nodes {
 		if pbNode == nil || pbNode.Value == nil {
 			continue
 		}
-		count, err := countFlatTreeTokens(pbNode.Value, flatTokensRule{
-			ghosts: true, limit: MaxFlatTreeTokens, budget: &probe,
+		count, ghosts, err := countFlatTreeTokens(pbNode.Value, flatTokensRule{
+			ghosts: true, limit: MaxFlatTreeTokens - total, budget: &probe,
 		})
 		if err != nil {
 			return nil, err
 		}
-		probe.left -= count
+		total += count
+		probe.left -= ghosts
 	}
 	rule := flatTokensRule{ghosts: true, limit: MaxFlatTreeTokens, budget: budget}
 	for _, pbNode := range pbTree.Nodes {

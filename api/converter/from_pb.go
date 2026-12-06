@@ -193,7 +193,10 @@ func FromChangePack(pbPack *api.ChangePack) (*change.Pack, error) {
 		return nil, ErrCheckpointRequired
 	}
 
-	changes, err := FromChanges(pbPack.Changes)
+	// The changes and the snapshot of a pack share one budget: the snapshot
+	// is decoded later, within what the changes left (Pack.FlatGhosts).
+	budget := newFlatBudget()
+	changes, err := fromChanges(pbPack.Changes, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +214,7 @@ func FromChangePack(pbPack *api.ChangePack) (*change.Pack, error) {
 		IsRemoved:     pbPack.IsRemoved,
 		VersionVector: versionVector,
 		Epoch:         pbPack.Epoch,
+		FlatGhosts:    MaxFlatTreeTokens - budget.left,
 	}
 
 	return pack, nil
@@ -225,9 +229,14 @@ func fromCheckpoint(pbCheckpoint *api.Checkpoint) change.Checkpoint {
 
 // FromChanges converts the given Protobuf formats to model format.
 func FromChanges(pbChanges []*api.Change) ([]*change.Change, error) {
+	// Every change shares one FlatTree budget.
+	return fromChanges(pbChanges, newFlatBudget())
+}
+
+// fromChanges converts the given changes, decoding their FlatTree tokens
+// within the given budget.
+func fromChanges(pbChanges []*api.Change, budget *flatBudget) ([]*change.Change, error) {
 	var changes []*change.Change
-	// Every change of the pack shares one FlatTree token budget.
-	budget := newFlatBudget()
 	for _, pbChange := range pbChanges {
 		if pbChange == nil {
 			return nil, goerrors.New("change missing")

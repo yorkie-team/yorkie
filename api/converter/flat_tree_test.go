@@ -27,6 +27,7 @@ import (
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/api/types"
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
+	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
@@ -474,6 +475,31 @@ func TestFlatTreeTokenValidation(t *testing.T) {
 		_, err := converter.FromChanges([]*api.Change{change(1)})
 		require.NoError(t, err)
 		_, err = converter.FromChanges([]*api.Change{change(1), change(2)})
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	t.Run("the limit counts the changes and the snapshot of a pack", func(t *testing.T) {
+		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
+		root, err := proto.Marshal(&api.Snapshot{Root: &api.JSONElement{Body: &api.JSONElement_JsonObject{
+			JsonObject: &api.JSONElement_JSONObject{CreatedAt: pbTick(time.InitialTicket), Nodes: []*api.RHTNode{{
+				Key: "a",
+				Element: &api.JSONElement{Body: &api.JSONElement_FlatTree_{FlatTree: &api.JSONElement_FlatTree{
+					CreatedAt: pbTick(created), Nodes: []*api.FlatTreeNode{node(0, true, ghosts(half))},
+				}}},
+			}}},
+		}}})
+		require.NoError(t, err)
+		pack, err := converter.FromChangePack(&api.ChangePack{
+			DocumentKey: "k",
+			Checkpoint:  &api.Checkpoint{ServerSeq: 1},
+			Snapshot:    root,
+			Changes: []*api.Change{{
+				Id:         &api.ChangeID{ClientSeq: 1, Lamport: 1, ActorId: created.ActorIDBytes()},
+				Operations: []*api.Operation{set("t", snapshot(node(0, true, ghosts(half))))},
+			}},
+		})
+		require.NoError(t, err)
+		err = document.New("k").ApplyChangePack(pack)
 		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
 	})
 

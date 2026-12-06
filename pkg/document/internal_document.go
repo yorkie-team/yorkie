@@ -203,7 +203,7 @@ func (d *InternalDocument) ApplyChangePack(pack *change.Pack, disableGC bool) er
 
 	// 01. Apply remote changes to both the cloneRoot and the document.
 	if hasSnapshot {
-		if err := d.applySnapshot(pack.Snapshot, pack.VersionVector); err != nil {
+		if err := d.applySnapshot(pack.Snapshot, pack.VersionVector, pack.FlatGhosts); err != nil {
 			return err
 		}
 	} else {
@@ -431,8 +431,11 @@ func (d *InternalDocument) RootObject() *crdt.Object {
 	return d.root.Object()
 }
 
-func (d *InternalDocument) applySnapshot(snapshot []byte, vector time.VersionVector) error {
-	rootObj, presences, err := converter.BytesToSnapshot(snapshot)
+// applySnapshot replaces the document with the given snapshot. ghosts is how
+// many FlatTree ghost characters the changes of its pack decoded into, which
+// the snapshot's decode leaves out of the pack's budget.
+func (d *InternalDocument) applySnapshot(snapshot []byte, vector time.VersionVector, ghosts int) error {
+	rootObj, presences, err := converter.BytesToSnapshotAfter(snapshot, ghosts)
 	if err != nil {
 		return err
 	}

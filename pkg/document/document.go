@@ -737,7 +737,7 @@ func (d *Document) applyChangePack(pack *change.Pack) (events []DocEvent, err er
 
 	if hasSnapshot {
 		d.invalidateClone()
-		if err := d.doc.applySnapshot(pack.Snapshot, pack.VersionVector); err != nil {
+		if err := d.doc.applySnapshot(pack.Snapshot, pack.VersionVector, pack.FlatGhosts); err != nil {
 			return events, err
 		}
 	} else {
