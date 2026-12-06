@@ -17,6 +17,7 @@
 package crdt
 
 import (
+	goerrors "errors"
 	"strings"
 	"testing"
 
@@ -63,9 +64,30 @@ func (v *ghostValue) DataSize() resource.DataSize {
 
 func (v *ghostValue) toGhost() { v.s, v.ghost = "", true }
 
-func (v *ghostValue) canRefill(RGATreeSplitValue, int) bool { return true }
+// ghostFault, when armed, makes the ghostValues fail where validateRestore
+// has passed, which only a broken invariant can do: canRefill answers false
+// after canRefillOK calls, and refill fails when refillFails.
+type ghostFaults struct {
+	armed       bool
+	canRefillOK int
+	calls       int
+	refillFails bool
+}
+
+var ghostFault ghostFaults
+
+func (v *ghostValue) canRefill(RGATreeSplitValue, int) bool {
+	if ghostFault.armed {
+		ghostFault.calls++
+		return ghostFault.calls <= ghostFault.canRefillOK
+	}
+	return true
+}
 
 func (v *ghostValue) refill(from RGATreeSplitValue, offset int) error {
+	if ghostFault.armed && ghostFault.refillFails {
+		return goerrors.New("refill fault")
+	}
 	v.s, v.ghost = from.String()[offset:offset+v.n], false
 	return nil
 }
@@ -313,4 +335,66 @@ func TestRootCollectCountsWhatAGhostKeeps(t *testing.T) {
 			assert.Zero(t, live)
 		}
 	}
+}
+
+// TestGhostRestoreFailingMidway covers a restore that fails after
+// validateRestore passed, which only a broken invariant can make: the
+// error is not the refusal of a bad span (whose caller drops the results
+// as if nothing changed), and what was done before it is returned and
+// accounted.
+func TestGhostRestoreFailingMidway(t *testing.T) {
+	// "ab" is removed and kept as a tombstone, "cd" removed and purged into
+	// a ghost; the undo restores both spans, "ab" first.
+	setup := func(t *testing.T) (*ghostFixture, []restoreSpanValue[*ghostValue], *RGATreeSplitNodePos) {
+		f := newGhostFixture(t, true)
+		f.edit(ghostActorA, 0, 0, "abcdef")
+		_, spansAB, from := f.edit(ghostActorA, 0, 2, "")
+		pairsCD, spansCD, _ := f.edit(ghostActorA, 0, 2, "")
+		f.purge(pairsCD)
+		require.Equal(t, "ef", f.text())
+		return f, append(spansAB, spansCD...), from
+	}
+	t.Cleanup(func() { ghostFault = ghostFaults{} })
+
+	t.Run("a ghost refused past the check", func(t *testing.T) {
+		f, spans, from := setup(t)
+		ghostFault = ghostFaults{armed: true, canRefillOK: 1}
+		untombstoned, _, _, _, err := f.s.restore(spans, from, f.tick(ghostActorA))
+		ghostFault.armed = false
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrInvalidRestoreValue, "not a refusal before anything changed")
+		require.Len(t, untombstoned, 1)
+		assert.Equal(t, "ab", untombstoned[0].value.s)
+		assert.Equal(t, "abef", f.text())
+	})
+
+	t.Run("a refill failing past the check", func(t *testing.T) {
+		f, spans, from := setup(t)
+		// live counts the live nodes and the ghosts, counted from scratch
+		live := func() resource.DataSize {
+			var size resource.DataSize
+			for _, node := range f.s.nodes() {
+				if node.removedAt == nil || node.value.isGhost() {
+					size.Add(node.DataSize())
+				}
+			}
+			return size
+		}
+		before := live()
+		ghostFault = ghostFaults{armed: true, canRefillOK: 100, refillFails: true}
+		untombstoned, _, _, ghostDiff, err := f.s.restore(spans, from, f.tick(ghostActorA))
+		ghostFault.armed = false
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrInvalidRestoreValue, "not a refusal before anything changed")
+		// the ghost is reported, so its pair is released, but stays counted
+		// in live once
+		require.Len(t, untombstoned, 2)
+		total := ghostDiff
+		for _, node := range untombstoned {
+			total.Add(node.DataSize())
+		}
+		after := live()
+		after.Sub(before)
+		assert.Equal(t, after, total)
+	})
 }

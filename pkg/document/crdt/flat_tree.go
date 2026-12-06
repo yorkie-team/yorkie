@@ -415,8 +415,9 @@ func toFlatRestoreSpanValues(spans []*FlatRestoreSpan) []restoreSpanValue[*FlatT
 // returns the nodes it revived, the nodes it recreated, the born-tombstoned
 // remainders its splits left and how much reviving ghosts changed live by.
 // Spans that cannot be restored are refused before anything changes
-// (ErrInvalidRestoreValue); any other error comes with what was done
-// before it, which the caller still accounts.
+// (ErrInvalidRestoreValue, and only then are the results empty); any other
+// error, ErrBrokenRestore among them, comes with what was done before it,
+// which the caller still accounts.
 func (t *FlatTree) Restore(
 	spans []*FlatRestoreSpan,
 	executedAt *time.Ticket,
@@ -428,7 +429,8 @@ func (t *FlatTree) Restore(
 	untombstoned, recreated, stillTombstoned, ghostDiff, err = t.rgaTreeSplit.restore(
 		toFlatRestoreSpanValues(spans), from, executedAt)
 	if errors.Is(err, ErrInvalidRestoreValue) {
-		// refused before anything changed
+		// refused by validateRestore, before anything changed: past it no
+		// error wraps this
 		return nil, nil, nil, resource.DataSize{}, err
 	}
 	for _, node := range recreated {

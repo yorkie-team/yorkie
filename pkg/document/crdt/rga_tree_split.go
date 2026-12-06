@@ -89,6 +89,12 @@ var (
 	// the span, or misses a character of a ghost it covers. Nothing has
 	// changed when a restore returns it. It is the client's error.
 	ErrInvalidRestoreValue = errors.InvalidArgument("invalid restore span value").WithCode("ErrInvalidRestoreValue")
+
+	// ErrBrokenRestore is returned when a restore fails after its spans were
+	// checked, which only a broken invariant can make. What was done before
+	// it is returned with it, for the caller to account; it never wraps
+	// ErrInvalidRestoreValue, whose caller drops the results.
+	ErrBrokenRestore = errors.Internal("restore failed after its spans were checked").WithCode("ErrBrokenRestore")
 )
 
 // RGATreeSplitValue is a value of RGATreeSplitNode.
@@ -1420,15 +1426,15 @@ func (s *RGATreeSplit[V]) restore(
 					ghostDiff.Add(splitDiff)
 					wasGhost := isGhostValue(target.value)
 					ghostSize := target.DataSize()
-					// A ghost the span cannot refill is refused before its
-					// removal is cancelled: a live ghost would stay so.
-					// (validateRestore has checked it already.)
+					// validateRestore has checked that the span refills every
+					// ghost it covers; checked again before the removal is
+					// cancelled, as a live ghost would stay so.
 					g, _ := any(target.value).(ghostable)
 					offset := target.id.offset - span.start
 					if wasGhost && !g.canRefill(span.value, offset) {
 						return untombstoned, recreated, nil, ghostDiff, fmt.Errorf(
-							"span [%d, %d) misses a character of a ghost: %w",
-							span.start, span.end, ErrInvalidRestoreValue)
+							"%w: span [%d, %d) misses a character of a ghost",
+							ErrBrokenRestore, span.start, span.end)
 					}
 					// An undo reverses its own actor's change, so the removal it
 					// cancels is the one uncancelled removal by that actor:
@@ -1442,10 +1448,13 @@ func (s *RGATreeSplit[V]) restore(
 					if live {
 						if wasGhost {
 							if err := g.refill(span.value, offset); err != nil {
-								// reported with the result, so its GC pair is
-								// released
+								// Reported with the result, so its GC pair is
+								// released; still a ghost, it stays counted
+								// in live once.
+								ghostDiff.Sub(ghostSize)
 								untombstoned = append(untombstoned, target)
-								return untombstoned, recreated, nil, ghostDiff, err
+								return untombstoned, recreated, nil, ghostDiff,
+									fmt.Errorf("%w: %v", ErrBrokenRestore, err)
 							}
 						}
 						s.treeByIndex.Splay(target.indexNode)
