@@ -196,7 +196,7 @@ var genKinds = map[string]bool{
 // field their op needs or carrying one it does not take, so a typo fails
 // loudly instead of silently replaying something else.
 func LoadScript(path string) (*Script, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- test fixture path
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- test fixture path
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
