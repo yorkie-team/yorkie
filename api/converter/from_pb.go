@@ -226,6 +226,8 @@ func fromCheckpoint(pbCheckpoint *api.Checkpoint) change.Checkpoint {
 // FromChanges converts the given Protobuf formats to model format.
 func FromChanges(pbChanges []*api.Change) ([]*change.Change, error) {
 	var changes []*change.Change
+	// Every change of the pack shares one FlatTree token budget.
+	budget := newFlatBudget()
 	for _, pbChange := range pbChanges {
 		if pbChange == nil {
 			return nil, goerrors.New("change missing")
@@ -235,7 +237,7 @@ func FromChanges(pbChanges []*api.Change) ([]*change.Change, error) {
 		if err != nil {
 			return nil, err
 		}
-		ops, err := FromOperations(pbChange.Operations)
+		ops, err := fromOperations(pbChange.Operations, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -336,9 +338,15 @@ func FromDocSize(pbDocSize *api.DocSize) resource.DocSize {
 
 // FromOperations converts the given Protobuf formats to model format.
 func FromOperations(pbOps []*api.Operation) ([]operations.Operation, error) {
+	return fromOperations(pbOps, newFlatBudget())
+}
+
+// fromOperations converts the given operations, decoding their FlatTree
+// tokens within the given budget.
+func fromOperations(pbOps []*api.Operation, budget *flatBudget) ([]operations.Operation, error) {
 	var ops []operations.Operation
 	for _, pbOp := range pbOps {
-		op, err := fromOperation(pbOp)
+		op, err := fromOperation(pbOp, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -351,16 +359,16 @@ func FromOperations(pbOps []*api.Operation) ([]operations.Operation, error) {
 // fromOperation converts a single operation. It is split out of FromOperations
 // so the stored-decode path can ask about one operation at a time; see
 // withoutUndatedOperations.
-func fromOperation(pbOp *api.Operation) (operations.Operation, error) {
+func fromOperation(pbOp *api.Operation, budget *flatBudget) (operations.Operation, error) {
 	if pbOp == nil {
 		return nil, goerrors.New("operation missing")
 	}
 
 	switch decoded := pbOp.Body.(type) {
 	case *api.Operation_Set_:
-		return fromSet(decoded.Set)
+		return fromSet(decoded.Set, budget)
 	case *api.Operation_Add_:
-		return fromAdd(decoded.Add)
+		return fromAdd(decoded.Add, budget)
 	case *api.Operation_Move_:
 		return fromMove(decoded.Move)
 	case *api.Operation_Remove_:
@@ -370,15 +378,15 @@ func fromOperation(pbOp *api.Operation) (operations.Operation, error) {
 	case *api.Operation_Style_:
 		return fromStyle(decoded.Style)
 	case *api.Operation_Increase_:
-		return fromIncrease(decoded.Increase)
+		return fromIncrease(decoded.Increase, budget)
 	case *api.Operation_TreeEdit_:
 		return fromTreeEdit(decoded.TreeEdit)
 	case *api.Operation_TreeStyle_:
 		return fromTreeStyle(decoded.TreeStyle)
 	case *api.Operation_ArraySet_:
-		return fromArraySet(decoded.ArraySet)
+		return fromArraySet(decoded.ArraySet, budget)
 	case *api.Operation_FlatTreeEdit_:
-		return fromFlatTreeEdit(decoded.FlatTreeEdit)
+		return fromFlatTreeEdit(decoded.FlatTreeEdit, budget)
 	case *api.Operation_FlatTreeStyle_:
 		return fromFlatTreeStyle(decoded.FlatTreeStyle)
 	default:
@@ -697,7 +705,7 @@ func FromPresenceChange(pbPresenceChange *api.PresenceChange) (*presence.Change,
 	return &p, nil
 }
 
-func fromSet(pbSet *api.Operation_Set) (*operations.Set, error) {
+func fromSet(pbSet *api.Operation_Set, budget *flatBudget) (*operations.Set, error) {
 	if pbSet == nil {
 		return nil, goerrors.New("operation set missing")
 	}
@@ -710,7 +718,7 @@ func fromSet(pbSet *api.Operation_Set) (*operations.Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	elem, err := fromElement(pbSet.Value)
+	elem, err := fromElement(pbSet.Value, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -723,7 +731,7 @@ func fromSet(pbSet *api.Operation_Set) (*operations.Set, error) {
 	), nil
 }
 
-func fromAdd(pbAdd *api.Operation_Add) (*operations.Add, error) {
+func fromAdd(pbAdd *api.Operation_Add, budget *flatBudget) (*operations.Add, error) {
 	if pbAdd == nil {
 		return nil, goerrors.New("operation add missing")
 	}
@@ -736,7 +744,7 @@ func fromAdd(pbAdd *api.Operation_Add) (*operations.Add, error) {
 	if err != nil {
 		return nil, err
 	}
-	elem, err := fromElement(pbAdd.Value)
+	elem, err := fromElement(pbAdd.Value, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -977,7 +985,7 @@ func fromStyle(pbStyle *api.Operation_Style) (*operations.Style, error) {
 	), nil
 }
 
-func fromIncrease(pbInc *api.Operation_Increase) (*operations.Increase, error) {
+func fromIncrease(pbInc *api.Operation_Increase, budget *flatBudget) (*operations.Increase, error) {
 	if pbInc == nil {
 		return nil, goerrors.New("operation increase missing")
 	}
@@ -986,7 +994,7 @@ func fromIncrease(pbInc *api.Operation_Increase) (*operations.Increase, error) {
 	if err != nil {
 		return nil, err
 	}
-	elem, err := fromElement(pbInc.Value)
+	elem, err := fromElement(pbInc.Value, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -1177,7 +1185,7 @@ func fromTreeStyle(pbTreeStyle *api.Operation_TreeStyle) (*operations.TreeStyle,
 	), nil
 }
 
-func fromArraySet(pbSetByIndex *api.Operation_ArraySet) (*operations.ArraySet, error) {
+func fromArraySet(pbSetByIndex *api.Operation_ArraySet, budget *flatBudget) (*operations.ArraySet, error) {
 	if pbSetByIndex == nil {
 		return nil, goerrors.New("operation array_set missing")
 	}
@@ -1190,7 +1198,7 @@ func fromArraySet(pbSetByIndex *api.Operation_ArraySet) (*operations.ArraySet, e
 	if err != nil {
 		return nil, err
 	}
-	elem, err := fromElement(pbSetByIndex.Value)
+	elem, err := fromElement(pbSetByIndex.Value, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -1689,7 +1697,7 @@ func checkRemovalEvents(elem crdt.Element) error {
 // is a nil dereference the moment the operation is applied -- server-side, in
 // the background snapshot goroutine, on every later replay of the change. It is
 // required here for the same reason fromRequiredTimeTicket exists.
-func fromElement(pbElement *api.JSONElementSimple) (crdt.Element, error) {
+func fromElement(pbElement *api.JSONElementSimple, budget *flatBudget) (crdt.Element, error) {
 	if pbElement == nil {
 		return nil, ErrUnsupportedElement
 	}
@@ -1706,7 +1714,7 @@ func fromElement(pbElement *api.JSONElementSimple) (crdt.Element, error) {
 				createdAt,
 			), nil
 		}
-		return sanitizeElement(BytesToObject(pbElement.Value))
+		return sanitizeElement(bytesToObject(pbElement.Value, budget))
 	case api.ValueType_VALUE_TYPE_JSON_ARRAY:
 		if pbElement.Value == nil {
 			createdAt, err := fromRequiredTimeTicket(pbElement.CreatedAt, "element.created_at")
@@ -1716,7 +1724,7 @@ func fromElement(pbElement *api.JSONElementSimple) (crdt.Element, error) {
 			elements := crdt.NewRGATreeList()
 			return crdt.NewArray(elements, createdAt), nil
 		}
-		return sanitizeElement(BytesToArray(pbElement.Value))
+		return sanitizeElement(bytesToArray(pbElement.Value, budget))
 	case api.ValueType_VALUE_TYPE_NULL:
 		fallthrough
 	case api.ValueType_VALUE_TYPE_BOOLEAN:
@@ -1786,7 +1794,7 @@ func fromElement(pbElement *api.JSONElementSimple) (crdt.Element, error) {
 	case api.ValueType_VALUE_TYPE_TREE:
 		return sanitizeElement(BytesToTree(pbElement.Value))
 	case api.ValueType_VALUE_TYPE_FLAT_TREE:
-		return sanitizeElement(bytesToFlatTree(pbElement.Value))
+		return sanitizeElement(bytesToFlatTree(pbElement.Value, budget))
 	}
 
 	return nil, fmt.Errorf("%d, %w", pbElement.Type, ErrUnsupportedElement)

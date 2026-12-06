@@ -131,24 +131,38 @@ func toFlatTreeMarker(m *crdt.FlatMarker) *api.FlatTreeMarker {
 	return pbMarker
 }
 
-// MaxFlatTreeTokens is the most tokens one FlatTree, or one token run of
-// an operation, may decode into. A run of ghost characters travels as its
+// MaxFlatTreeTokens is the most tokens one message -- a change pack, an
+// operation list or a snapshot -- may decode into across all its
+// FlatTrees and token runs. A run of ghost characters travels as its
 // length, so a few bytes could otherwise ask for any number of tokens: the
-// count is checked before anything is allocated.
+// count is checked before anything is allocated, and is one for the whole
+// message so that trees each under it cannot add up past it.
 const MaxFlatTreeTokens = 1 << 24
+
+// flatBudget is how many tokens a message may still decode into, shared by
+// every token run the message holds.
+type flatBudget struct {
+	left int
+}
+
+// newFlatBudget returns the budget of one message.
+func newFlatBudget() *flatBudget {
+	return &flatBudget{left: MaxFlatTreeTokens}
+}
 
 // flatTokensRule is what a decoded token run may hold: ghosts tells
 // whether it may hold ghost characters and the ghost flag (only a removed
-// node of a snapshot, where the purge made them), and budget how many
-// tokens it may still decode into, shared by the runs of one tree.
+// node of a snapshot, where the purge made them), limit how many tokens the
+// run itself may hold, and budget what the message has left.
 type flatTokensRule struct {
 	ghosts bool
-	budget *int
+	limit  int
+	budget *flatBudget
 }
 
-// newFlatTokensRule returns a rule allowing at most limit tokens.
-func newFlatTokensRule(ghosts bool, limit int) flatTokensRule {
-	return flatTokensRule{ghosts: ghosts, budget: &limit}
+// max returns how many tokens the run may decode into.
+func (r flatTokensRule) max() int {
+	return min(r.limit, r.budget.left)
 }
 
 // countFlatTreeTokens counts the tokens the run decodes into, refusing a
@@ -157,6 +171,7 @@ func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (int
 	if pbTokens.Ghost && !rule.ghosts {
 		return 0, fmt.Errorf("ghost flag where no ghost may be: %w", ErrInvalidFlatTreeTokens)
 	}
+	limit := rule.max()
 	count := 0
 	for _, pbToken := range pbTokens.Tokens {
 		switch body := pbToken.GetBody().(type) {
@@ -166,8 +181,8 @@ func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (int
 			if !rule.ghosts {
 				return 0, fmt.Errorf("ghost characters where no ghost may be: %w", ErrInvalidFlatTreeTokens)
 			}
-			if uint64(body.Ghost) > uint64(*rule.budget) {
-				return 0, fmt.Errorf("more than %d tokens: %w", MaxFlatTreeTokens, ErrInvalidFlatTreeTokens)
+			if uint64(body.Ghost) > uint64(limit) {
+				return 0, fmt.Errorf("more than %d tokens: %w", limit, ErrInvalidFlatTreeTokens)
 			}
 			count += int(body.Ghost)
 		case *api.FlatTreeToken_Marker:
@@ -175,8 +190,8 @@ func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (int
 		default:
 			return 0, fmt.Errorf("token body missing: %w", ErrInvalidFlatTreeTokens)
 		}
-		if count > *rule.budget {
-			return 0, fmt.Errorf("more than %d tokens: %w", MaxFlatTreeTokens, ErrInvalidFlatTreeTokens)
+		if count > limit {
+			return 0, fmt.Errorf("more than %d tokens: %w", limit, ErrInvalidFlatTreeTokens)
 		}
 	}
 	return count, nil
@@ -190,7 +205,7 @@ func fromFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (*crd
 	if err != nil {
 		return nil, err
 	}
-	*rule.budget -= count
+	rule.budget.left -= count
 	tokens := make([]crdt.FlatToken, 0, count)
 	for _, pbToken := range pbTokens.Tokens {
 		switch body := pbToken.GetBody().(type) {
@@ -306,7 +321,10 @@ func toFlatTreeRestoreSpans(spans []*crdt.FlatRestoreSpan) []*api.FlatTreeRestor
 	return pbSpans
 }
 
-func fromFlatTreeRestoreSpans(pbSpans []*api.FlatTreeRestoreSpan) ([]*crdt.FlatRestoreSpan, error) {
+func fromFlatTreeRestoreSpans(
+	pbSpans []*api.FlatTreeRestoreSpan,
+	budget *flatBudget,
+) ([]*crdt.FlatRestoreSpan, error) {
 	spans := make([]*crdt.FlatRestoreSpan, 0, len(pbSpans))
 	for _, pbSpan := range pbSpans {
 		if pbSpan == nil {
@@ -321,7 +339,10 @@ func fromFlatTreeRestoreSpans(pbSpans []*api.FlatTreeRestoreSpan) ([]*crdt.FlatR
 		}
 		// A span names what its tokens were when removed, never a ghost,
 		// and holds exactly End-Start of them.
-		value, err := fromFlatTreeTokens(pbSpan.Value, newFlatTokensRule(false, int(pbSpan.End-pbSpan.Start)))
+		value, err := fromFlatTreeTokens(pbSpan.Value, flatTokensRule{
+			limit:  int(pbSpan.End - pbSpan.Start),
+			budget: budget,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -359,7 +380,7 @@ func toFlatTreeEdit(e *operations.FlatTreeEdit) *api.Operation_FlatTreeEdit_ {
 	return &api.Operation_FlatTreeEdit_{FlatTreeEdit: pbEdit}
 }
 
-func fromFlatTreeEdit(pbEdit *api.Operation_FlatTreeEdit) (*operations.FlatTreeEdit, error) {
+func fromFlatTreeEdit(pbEdit *api.Operation_FlatTreeEdit, budget *flatBudget) (*operations.FlatTreeEdit, error) {
 	if pbEdit == nil {
 		return nil, goerrors.New("operation flat tree edit missing")
 	}
@@ -382,18 +403,21 @@ func fromFlatTreeEdit(pbEdit *api.Operation_FlatTreeEdit) (*operations.FlatTreeE
 	var content *crdt.FlatTokens
 	if pbEdit.Content != nil {
 		// What an edit inserts is new, so it holds no ghost.
-		if content, err = fromFlatTreeTokens(pbEdit.Content, newFlatTokensRule(false, MaxFlatTreeTokens)); err != nil {
+		if content, err = fromFlatTreeTokens(pbEdit.Content, flatTokensRule{
+			limit:  MaxFlatTreeTokens,
+			budget: budget,
+		}); err != nil {
 			return nil, err
 		}
 		if content.Scope, err = fromTextNodeID(pbEdit.Scope); err != nil {
 			return nil, err
 		}
 	}
-	restoreSpans, err := fromFlatTreeRestoreSpans(pbEdit.RestoreSpans)
+	restoreSpans, err := fromFlatTreeRestoreSpans(pbEdit.RestoreSpans, budget)
 	if err != nil {
 		return nil, err
 	}
-	retombstoneSpans, err := fromFlatTreeRestoreSpans(pbEdit.RetombstoneSpans)
+	retombstoneSpans, err := fromFlatTreeRestoreSpans(pbEdit.RetombstoneSpans, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +560,7 @@ func flatNodeIDKey(id *crdt.RGATreeSplitNodeID) string {
 	return fmt.Sprintf("%s:%d", id.CreatedAt().Key(), id.Offset())
 }
 
-func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree) (*crdt.FlatTree, error) {
+func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree, budget *flatBudget) (*crdt.FlatTree, error) {
 	createdAt, err := fromRequiredTimeTicket(pbTree.CreatedAt, "json_flat_tree.created_at")
 	if err != nil {
 		return nil, err
@@ -553,20 +577,22 @@ func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree) (*crdt.FlatTree, error) 
 	rga := crdt.NewRGATreeSplit(crdt.InitialFlatTreeNode())
 	decoded := make(map[string]*crdt.RGATreeSplitNode[*crdt.FlatTokens])
 	current := rga.InitialHead()
-	// The tokens of every node count against one limit, checked before any
-	// node is decoded.
-	total := 0
+	// The tokens of every node count against the message's budget, checked
+	// before any node is decoded.
+	probe := *budget
 	for _, pbNode := range pbTree.Nodes {
 		if pbNode == nil || pbNode.Value == nil {
 			continue
 		}
-		count, err := countFlatTreeTokens(pbNode.Value, newFlatTokensRule(true, MaxFlatTreeTokens-total))
+		count, err := countFlatTreeTokens(pbNode.Value, flatTokensRule{
+			ghosts: true, limit: MaxFlatTreeTokens, budget: &probe,
+		})
 		if err != nil {
 			return nil, err
 		}
-		total += count
+		probe.left -= count
 	}
-	rule := newFlatTokensRule(true, MaxFlatTreeTokens)
+	rule := flatTokensRule{ghosts: true, limit: MaxFlatTreeTokens, budget: budget}
 	for _, pbNode := range pbTree.Nodes {
 		if pbNode == nil {
 			return nil, goerrors.New("flat tree node missing")
@@ -639,7 +665,7 @@ func flatTreeToBytes(tree *crdt.FlatTree) ([]byte, error) {
 	return bytes, nil
 }
 
-func bytesToFlatTree(bytes []byte) (*crdt.FlatTree, error) {
+func bytesToFlatTree(bytes []byte, budget *flatBudget) (*crdt.FlatTree, error) {
 	pbElem := &api.JSONElement{}
 	if err := proto.Unmarshal(bytes, pbElem); err != nil {
 		return nil, fmt.Errorf("unmarshal flat tree: %w", err)
@@ -648,5 +674,5 @@ func bytesToFlatTree(bytes []byte) (*crdt.FlatTree, error) {
 	if !ok {
 		return nil, ErrUnsupportedElement
 	}
-	return fromJSONFlatTree(pbTree.FlatTree)
+	return fromJSONFlatTree(pbTree.FlatTree, budget)
 }

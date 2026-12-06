@@ -403,7 +403,9 @@ func TestFlatTreeTokenValidation(t *testing.T) {
 	t.Run("a restore span longer than its range is refused", func(t *testing.T) {
 		op := edit(nil, span(0, 1, &api.FlatTreeTokens{Tokens: []*api.FlatTreeToken{chars("ab")}}))
 		_, err := converter.FromOperations([]*api.Operation{op})
-		assert.Error(t, err)
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+		// the refusal names the span's own limit, not the message's
+		assert.ErrorContains(t, err, "more than 1 tokens")
 	})
 
 	snapshot := func(nodes ...*api.FlatTreeNode) []byte {
@@ -423,15 +425,18 @@ func TestFlatTreeTokenValidation(t *testing.T) {
 		}
 		return n
 	}
-	decodeTree := func(bytes []byte) error {
-		_, err := converter.FromOperations([]*api.Operation{{Body: &api.Operation_Set_{Set: &api.Operation_Set{
+	set := func(key string, bytes []byte) *api.Operation {
+		return &api.Operation{Body: &api.Operation_Set_{Set: &api.Operation_Set{
 			ParentCreatedAt: pbTick(time.InitialTicket),
-			Key:             "t",
+			Key:             key,
 			Value: &api.JSONElementSimple{
 				Type: api.ValueType_VALUE_TYPE_FLAT_TREE, Value: bytes, CreatedAt: pbTick(created),
 			},
 			ExecutedAt: pbTick(created),
-		}}}})
+		}}}
+	}
+	decodeTree := func(bytes []byte) error {
+		_, err := converter.FromOperations([]*api.Operation{set("t", bytes)})
 		return err
 	}
 
@@ -443,6 +448,56 @@ func TestFlatTreeTokenValidation(t *testing.T) {
 	t.Run("the limit counts the tokens of every node of a snapshot", func(t *testing.T) {
 		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
 		err := decodeTree(snapshot(node(0, true, ghosts(half)), node(int32(half), true, ghosts(half))))
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	// A few bytes of ghost count ask for many tokens, so the limit is one
+	// for the whole message: trees that each stay under it could otherwise
+	// add up to any number of tokens.
+	t.Run("the limit counts the trees of every operation of a message", func(t *testing.T) {
+		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
+		tree := snapshot(node(0, true, ghosts(half)))
+		require.NoError(t, decodeTree(tree))
+		_, err := converter.FromOperations([]*api.Operation{set("a", tree), set("b", tree)})
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	t.Run("the limit counts the trees of every change of a pack", func(t *testing.T) {
+		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
+		tree := snapshot(node(0, true, ghosts(half)))
+		change := func(lamport int64) *api.Change {
+			return &api.Change{
+				Id:         &api.ChangeID{ClientSeq: uint32(lamport), Lamport: lamport, ActorId: created.ActorIDBytes()},
+				Operations: []*api.Operation{set("t", tree)},
+			}
+		}
+		_, err := converter.FromChanges([]*api.Change{change(1)})
+		require.NoError(t, err)
+		_, err = converter.FromChanges([]*api.Change{change(1), change(2)})
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	t.Run("the limit counts the trees of a whole snapshot", func(t *testing.T) {
+		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
+		pbTree := func() *api.JSONElement {
+			return &api.JSONElement{Body: &api.JSONElement_FlatTree_{FlatTree: &api.JSONElement_FlatTree{
+				CreatedAt: pbTick(created), Nodes: []*api.FlatTreeNode{node(0, true, ghosts(half))},
+			}}}
+		}
+		root := func(keys ...string) []byte {
+			var members []*api.RHTNode
+			for _, key := range keys {
+				members = append(members, &api.RHTNode{Key: key, Element: pbTree()})
+			}
+			bytes, err := proto.Marshal(&api.Snapshot{Root: &api.JSONElement{Body: &api.JSONElement_JsonObject{
+				JsonObject: &api.JSONElement_JSONObject{Nodes: members, CreatedAt: pbTick(time.InitialTicket)},
+			}}})
+			require.NoError(t, err)
+			return bytes
+		}
+		_, _, err := converter.BytesToSnapshot(root("a"))
+		require.NoError(t, err)
+		_, _, err = converter.BytesToSnapshot(root("a", "b"))
 		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
 	})
 

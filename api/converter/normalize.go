@@ -90,7 +90,7 @@ func SanitizeStoredOperations(pbOps []*api.Operation) []*api.Operation {
 func withoutUndatedOperations(pbOps []*api.Operation) []*api.Operation {
 	kept := make([]*api.Operation, 0, len(pbOps))
 	for _, pbOp := range pbOps {
-		if _, err := fromOperation(pbOp); err != nil && goerrors.Is(err, ErrMissingTicket) {
+		if _, err := fromOperation(pbOp, newFlatBudget()); err != nil && goerrors.Is(err, ErrMissingTicket) {
 			continue
 		}
 

@@ -115,7 +115,7 @@ func (r ticketReissuer) reissueTextValue(
 	if err := r.walk(pbElem.ProtoReflect()); err != nil {
 		return nil, err
 	}
-	text, err := fromJSONElement(pbElem)
+	text, err := fromJSONElement(pbElem, newFlatBudget())
 	if err != nil {
 		return nil, err
 	}
