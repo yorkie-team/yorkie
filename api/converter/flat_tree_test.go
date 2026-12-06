@@ -17,6 +17,7 @@
 package converter_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -230,6 +231,30 @@ func TestFlatTreeRules(t *testing.T) {
 			{NodeType: "p", Content: "text*", Marks: "bold", Group: "block"},
 		}}}
 		assert.Equal(t, rules, converter.FromRules(converter.ToRules(rules)))
+	})
+
+	t.Run("rules nested too deep are refused, not parsed", func(t *testing.T) {
+		// The rules of a Set are parsed on the server's decode path; an
+		// expression nested millions deep overflowed its stack.
+		n := 1 << 20
+		pbTree := &api.JSONElement_FlatTree{
+			CreatedAt: converter.ToTimeTicket(flatTick(1)),
+			RootType:  "root",
+			Rules: []*api.TreeNodeRule{{
+				NodeType: "x", Content: strings.Repeat("(", n) + "p" + strings.Repeat(")", n),
+			}},
+		}
+		bytes, err := proto.Marshal(&api.JSONElement{Body: &api.JSONElement_FlatTree_{FlatTree: pbTree}})
+		require.NoError(t, err)
+		_, err = converter.FromOperations([]*api.Operation{{Body: &api.Operation_Set_{Set: &api.Operation_Set{
+			ParentCreatedAt: converter.ToTimeTicket(time.InitialTicket),
+			Key:             "t",
+			Value: &api.JSONElementSimple{
+				Type: api.ValueType_VALUE_TYPE_FLAT_TREE, Value: bytes, CreatedAt: converter.ToTimeTicket(flatTick(1)),
+			},
+			ExecutedAt: converter.ToTimeTicket(flatTick(1)),
+		}}}})
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeRules)
 	})
 
 	t.Run("no rules stay none", func(t *testing.T) {

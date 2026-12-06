@@ -44,6 +44,15 @@ import (
 // parse.
 var ErrInvalidExpression = errors.New("invalid content expression")
 
+// MaxDepth is how deep parentheses may nest in an expression, and MaxLength
+// how long an expression may be. Rules come with a document and are parsed
+// on the server; the parser and the walks over what it builds recurse once
+// per nesting, so an expression past these is refused rather than parsed.
+const (
+	MaxDepth  = 64
+	MaxLength = 4096
+)
+
 // Kind is the kind of an expression node.
 type Kind int
 
@@ -140,14 +149,14 @@ func tokenize(expr string) ([]token, error) {
 }
 
 // parseAlternatives parses alternatives separated by '|'.
-func parseAlternatives(tokens []token, pos int) (*Expr, int, error) {
-	expr, pos, err := parseSequence(tokens, pos)
+func parseAlternatives(tokens []token, pos, depth int) (*Expr, int, error) {
+	expr, pos, err := parseSequence(tokens, pos, depth)
 	if err != nil {
 		return nil, 0, err
 	}
 	seqs := []*Expr{expr}
 	for pos < len(tokens) && tokens[pos].kind == tokPipe {
-		expr, pos, err = parseSequence(tokens, pos+1)
+		expr, pos, err = parseSequence(tokens, pos+1, depth)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -160,10 +169,10 @@ func parseAlternatives(tokens []token, pos int) (*Expr, int, error) {
 }
 
 // parseSequence parses a sequence of elements.
-func parseSequence(tokens []token, pos int) (*Expr, int, error) {
+func parseSequence(tokens []token, pos, depth int) (*Expr, int, error) {
 	var elements []*Expr
 	for pos < len(tokens) && tokens[pos].kind != tokPipe && tokens[pos].kind != tokRParen {
-		expr, next, err := parseElement(tokens, pos)
+		expr, next, err := parseElement(tokens, pos, depth)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -177,8 +186,8 @@ func parseSequence(tokens []token, pos int) (*Expr, int, error) {
 }
 
 // parseElement parses an atom optionally followed by a quantifier.
-func parseElement(tokens []token, pos int) (*Expr, int, error) {
-	expr, pos, err := parseAtom(tokens, pos)
+func parseElement(tokens []token, pos, depth int) (*Expr, int, error) {
+	expr, pos, err := parseAtom(tokens, pos, depth)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -198,13 +207,17 @@ func parseElement(tokens []token, pos int) (*Expr, int, error) {
 	return expr, pos, nil
 }
 
-// parseAtom parses a name or a parenthesized sub-expression.
-func parseAtom(tokens []token, pos int) (*Expr, int, error) {
+// parseAtom parses a name or a parenthesized sub-expression, depth being
+// how many parentheses are open around it.
+func parseAtom(tokens []token, pos, depth int) (*Expr, int, error) {
 	if pos >= len(tokens) {
 		return nil, 0, fmt.Errorf("unexpected end: %w", ErrInvalidExpression)
 	}
 	if tokens[pos].kind == tokLParen {
-		expr, next, err := parseAlternatives(tokens, pos+1)
+		if depth >= MaxDepth {
+			return nil, 0, fmt.Errorf("parentheses nest deeper than %d: %w", MaxDepth, ErrInvalidExpression)
+		}
+		expr, next, err := parseAlternatives(tokens, pos+1, depth+1)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -222,7 +235,8 @@ func parseAtom(tokens []token, pos int) (*Expr, int, error) {
 }
 
 // Parse parses a content expression. An empty (or blank) one is the empty
-// sequence: no children.
+// sequence: no children. One longer than MaxLength, or whose parentheses
+// nest deeper than MaxDepth, is refused.
 //
 // Examples:
 //   - "paragraph+": 1+ paragraphs
@@ -232,6 +246,9 @@ func parseAtom(tokens []token, pos int) (*Expr, int, error) {
 //   - "(paragraph | heading)+": 1+ of paragraph or heading
 //   - "block+": 1+ nodes of the "block" group (resolved by a Resolver)
 func Parse(expr string) (*Expr, error) {
+	if len(expr) > MaxLength {
+		return nil, fmt.Errorf("longer than %d: %w", MaxLength, ErrInvalidExpression)
+	}
 	trimmed := strings.TrimSpace(expr)
 	if len(trimmed) == 0 {
 		return &Expr{Kind: Sequence}, nil
@@ -240,7 +257,7 @@ func Parse(expr string) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, pos, err := parseAlternatives(tokens, 0)
+	result, pos, err := parseAlternatives(tokens, 0, 0)
 	if err != nil {
 		return nil, err
 	}

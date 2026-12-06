@@ -17,6 +17,7 @@
 package contentexpr_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,6 +54,27 @@ func TestParse(t *testing.T) {
 			_, err := contentexpr.Parse(expr)
 			assert.ErrorIs(t, err, contentexpr.ErrInvalidExpression, expr)
 		}
+	})
+
+	t.Run("nesting and length are bounded", func(t *testing.T) {
+		nest := func(n int) string { return strings.Repeat("(", n) + "p" + strings.Repeat(")", n) }
+		e, err := contentexpr.Parse(nest(contentexpr.MaxDepth) + "+")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"p"}, e.First(func(n string) []string { return []string{n} }))
+
+		_, err = contentexpr.Parse(nest(contentexpr.MaxDepth + 1))
+		assert.ErrorIs(t, err, contentexpr.ErrInvalidExpression)
+
+		// Deep enough to overflow the stack of a parser without the bound,
+		// refused at once.
+		_, err = contentexpr.Parse(strings.Repeat("(", 8<<20))
+		assert.ErrorIs(t, err, contentexpr.ErrInvalidExpression)
+
+		at := "p" + strings.Repeat(" ", contentexpr.MaxLength-1)
+		_, err = contentexpr.Parse(at)
+		assert.NoError(t, err)
+		_, err = contentexpr.Parse(at + " ")
+		assert.ErrorIs(t, err, contentexpr.ErrInvalidExpression)
 	})
 }
 
