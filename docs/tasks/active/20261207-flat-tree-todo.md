@@ -22,8 +22,8 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
 ## Checklist
 
 - [x] Bound the ghost count a message decodes into: tokens counted before
-      allocation, one budget per message (`MaxFlatTreeTokens`); 2^25 ghosts
-      took 3 GB before (92c92be3)
+      allocation under `MaxFlatTreeTokens`; 2^25 ghosts took 3 GB before
+      (92c92be3; the budget was per tree, made per message in round 2)
 - [x] Re-issue the tickets inside a `FLAT_TREE` value before attach
       (e0be4e61; the JS SDK already did, now tested)
 - [x] Bound content expressions: `MaxDepth` 64, `MaxLength` 4096 bytes; 8M
@@ -46,5 +46,24 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       to `FlatTreeChanges` in every set
 - [x] Integration: `TestFlatTree|TestTree$|TestGarbageCollection|TestRevision`
       with `-race`; JS `flat_tree_test.ts` against this branch's server
+- [x] Round 2 review: undo of a range style as one range write per piece,
+      up to the next piece, so a copy split off concurrently with the undo is
+      reached and the redo is symmetric; a piece split off since gets the
+      previous value of the last changed marker before it, not the origin's,
+      and is undone even when the origin kept a newer value (ab50cc7f)
+- [x] Round 2: one `MaxFlatTreeTokens` budget per message (change pack,
+      operation list, snapshot), not per tree; a refusal names the limit the
+      run had (fc139f10)
+- [x] Round 2: a bad restore value is `ErrInvalidArgument` with code
+      `ErrInvalidRestoreValue`; canRefill checked before a ghost's removal is
+      cancelled, which `ValidateRestore` already made unreachable (401799de)
+- [x] Round 2 verification: the gate and `make lint`; test space `cr2`
+      against `cr`: a3 no XML change, no `L*` broke; sets 16 cells change XML
+      and views, the same 16 in the JS run, all back to their result before
+      round 1, 9 of them now equal to `Tree`'s converged result (none was in
+      round 1), the other 7 where `Tree` diverges or neither matched; Go and
+      JS `cr2` equal in XML and views; JS events equal to `FlatTreeChanges`
+      (1,144,786 events); integration with `-race` (6 tests, 183 subtests)
+      and JS `flat_tree_test.ts` (11) against this branch's server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges

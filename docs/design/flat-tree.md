@@ -159,7 +159,9 @@ are equal after the prune (`TestFlatTreeGhostJoinLedger`, Go and JS).
 On the wire a run is `FlatTreeTokens`: a string of characters, a count of
 ghost characters, or a marker. A count is not trusted: the decoder counts the
 tokens a message would make before it allocates any, refuses more than
-`MaxFlatTreeTokens` (2^24) for the whole message, refuses ghosts in edit
+`MaxFlatTreeTokens` (2^24) for the whole message (one budget shared by every
+FlatTree and token run of a change pack, an operation list or a snapshot, so
+trees each under it cannot add up past it), refuses ghosts in edit
 content and restore spans (a restore span must also hold exactly its
 offsets), and refuses a ghost in a live snapshot node.
 
@@ -192,12 +194,20 @@ types, stored levels and `SplitOf`, never on levels in the tree.
 The undo of a range write puts back each marker as it was. `SetAttrs`
 reports what the write replaced on each marker it changed, and the reverse
 keeps that with the write's ticket, locally (`FlatStyleUndo`, not encoded).
-The undo expands it into one plain write per marker (`ExpandUndo`, run by
-`executeUndoRedo` before tickets are issued): a marker the write changed gets
-back what it replaced; any other piece in the range gets the start marker's
-previous value for each key that still holds the write's ticket (a copy a
-later split made of a marker that held it), and keeps a value another write
-set since. The encoding is unchanged: the undo sends plain writes.
+The undo expands it (`ExpandUndo`, run by `executeUndoRedo` before tickets
+are issued) by walking the pieces in the range now, in token order, the start
+marker first: a marker the write changed gets back what it replaced, whatever
+it holds now, as `Tree`'s undo writes back what it recorded; any other piece
+(a copy a later split made of a marker that held the write) gets the previous
+value of the last changed marker before it, for each key that still holds the
+write's ticket, and keeps a value another write set since. Each piece that
+gets something gets it as a range write of its own up to the next piece (the
+last one up to the original `last`), so a copy a concurrent split makes of
+the piece gets it through the pending range, as it got the style; a piece
+that gets nothing still bounds the write before it, so its copies keep their
+values. Each of these is a range write, so its reverse expands the same way
+and the redo is symmetric. The encoding is unchanged: the undo sends ordinary
+range writes.
 
 ### Change events
 
@@ -227,7 +237,7 @@ are those of `Tree`.
 | Risk | Mitigation |
 |------|------------|
 | Go and JS drift apart | Shared vectors (`flat_rules.json`), Go↔JS cross fixtures, the test space run in both engines with judgments, XML and views compared, and the events of the JS run checked against Go's `FlatTreeChanges` |
-| A crafted message makes the server allocate or recurse without bound | Tokens counted before allocation under `MaxFlatTreeTokens`; content expressions bounded in depth and length |
+| A crafted message makes the server allocate or recurse without bound | Tokens counted before allocation under one `MaxFlatTreeTokens` budget per message; content expressions bounded in depth and length |
 | A restore half applied leaves replicas apart | Restore spans validated in full before anything changes |
 | The kept view goes wrong after a change | Check mode compares every kept view with a whole rebuild; the test space runs with it on |
 
@@ -239,7 +249,7 @@ are those of `Tree`.
 | Deepening extents instead of rewriting levels | A concurrent change keeps the levels it wrote from |
 | Ghost purge instead of unlinking | An undo after GC revives tokens in place, by identity |
 | Range writes pending until known everywhere | Pieces split off concurrently get the write on every replica, whatever arrived first |
-| Range-style undo expanded locally into per-marker writes | One range write cannot give each piece its own previous value; no wire change |
+| Range-style undo expanded locally into one range write per piece | One range write cannot give each piece its own previous value, and a plain write misses a copy split off concurrently; no wire change |
 | A project schema's `yorkie.Tree` field accepts a FlatTree by type only, content not validated against the tree node rules (Go `pkg/schema/ruleset_validator.go`, JS `ruleset_validator.ts`) | Decided on 2026-12-07; the FlatTree's own rules correct its view |
 
 ### Known Limitations
@@ -248,9 +258,12 @@ are those of `Tree`.
   view does not model spans.
 - A column insert concurrent with a row insert at the same token may misorder
   the columns of the new row.
-- A split made concurrently with the undo of a range style keeps the
-  restyled value on its copy. The redo of a range style is plain writes, so a
-  marker inserted concurrently with the redo does not get it.
+- The undo of a range style gives a marker inserted concurrently between two
+  pieces (a pasted paragraph, not a split copy) the previous value of the
+  piece before it, as the style gave it the style's value.
+- The token budget is per message, so a document whose FlatTrees together
+  decode into more than 2^24 tokens (ghosts included) cannot be loaded from a
+  snapshot, though each change that built it passed.
 - In the JS SDK, the paths of a change that follows a structural change in
   the same event are read from a tree with adjacent text joined; where the
   view keeps two text nodes side by side in mixed content, the count of
@@ -265,7 +278,8 @@ are those of `Tree`.
 | Unlink purged runs as `Text` does | An undo after GC could not revive the tokens where other replicas have them |
 | Write a range style per marker when it runs | Misses the pieces a concurrent change splits off |
 | Undo a range style with one range write | Gave every piece the start marker's previous value |
-| Encode the per-marker reverse in a new operation | Needs a proto change; plain writes say the same |
+| Undo a range style with one plain write per marker | A copy split off concurrently with the undo kept the style, and the redo was no range |
+| Encode the per-marker reverse in a new operation | Needs a proto change; a range write per piece says the same |
 
 ## Tasks
 

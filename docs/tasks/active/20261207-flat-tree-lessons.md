@@ -36,3 +36,17 @@
 - The test space builds fill the Go build cache (156 GB here) until a build
   fails with "no space left on device"; clear old cache entries before a long
   run.
+- A budget meant to bound a message has to be shared by everything the
+  message decodes. The first bound was per tree, so many small trees in one
+  change still decoded into gigabytes; thread one budget from the entry
+  point (a pack, a snapshot) down to every run.
+- Undoing a write that reaches objects created concurrently has to reach
+  them the same way. Plain per-object writes fixed the values of the objects
+  that existed but lost the reach of the range: a copy split off
+  concurrently with the undo kept the style. A range write per piece, up to
+  the next piece, keeps both, needs no new encoding, and its reverse expands
+  the same way.
+- A value carried along a walk ("the previous value of the last changed
+  marker before this one") is safer than one taken from the start: a walk
+  that stopped when the start had nothing to give left every later piece
+  undone.
