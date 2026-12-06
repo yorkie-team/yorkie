@@ -723,44 +723,58 @@ func (t *FlatTree) eachPiece(
 // FlatStyleUndo is what the undo of a range style needs beyond its writes:
 // the style's ticket and, per marker it changed, the values it replaced. It
 // is kept on the reverse by the replica that made the style and never
-// encoded; the undo is sent as plain writes, one per marker (see
-// UndoTargets).
+// encoded; the undo is sent as the writes UndoTargets returns.
 type FlatStyleUndo struct {
 	Ticket *time.Ticket
 	Prevs  []FlatMarkerPrev
 }
 
-// UndoTargets returns what the undo of the range style that started at
-// markerID and ran up to last writes, marker by marker. A marker the style
-// changed gets back the values it replaced. Any other piece of the marker in
-// the range -- a split the style reached later, or a copy a split made of a
-// marker that held it -- gets the marker's previous value for each key that
-// still holds the style's ticket; a key another write set since keeps its
-// value. Which pieces there are is read now, not when the style ran, so a
-// split made after it is undone too.
-func (t *FlatTree) UndoTargets(markerID, last *RGATreeSplitNodeID, undo *FlatStyleUndo) []FlatMarkerPrev {
-	var targets []FlatMarkerPrev
-	var originPrev []FlatAttrWrite
-	recorded := make(map[string]bool, len(undo.Prevs))
+// FlatUndoWrite is one write of the undo of a range style: Writes on the
+// marker of MarkerID, as a range up to Last (nil: on the marker alone).
+type FlatUndoWrite struct {
+	MarkerID *RGATreeSplitNodeID
+	Writes   []FlatAttrWrite
+	Last     *RGATreeSplitNodeID
+}
+
+// UndoTargets returns the writes that undo the range style that started at
+// markerID and ran up to last. Which pieces of the marker there are in the
+// range is read now, not when the style ran, so a split made since is
+// undone too. In token order, the marker first:
+//
+//   - a marker the style changed gets back the values it replaced, whatever
+//     it holds now, as Tree's undo writes back what it recorded;
+//   - any other piece -- a split the style reached later, or a copy a split
+//     made of a marker that held it -- gets the values the last marker the
+//     style changed before it replaced, for each key that still holds the
+//     style's ticket; a key another write set since keeps its value.
+//
+// Each write is a range up to the next piece (the last one up to last), so
+// a copy a concurrent split makes of the piece gets it too, as it got the
+// style; a piece that gets nothing bounds the write before it all the same,
+// so its copies keep their values. A marker the style changed that the walk
+// does not meet gets a write of its own, on it alone.
+func (t *FlatTree) UndoTargets(markerID, last *RGATreeSplitNodeID, undo *FlatStyleUndo) []FlatUndoWrite {
+	recorded := make(map[string][]FlatAttrWrite, len(undo.Prevs))
 	for _, p := range undo.Prevs {
-		targets = append(targets, p)
-		recorded[p.MarkerID.key()] = true
-		if p.MarkerID.Equal(markerID) {
-			originPrev = p.Writes
-		}
+		recorded[p.MarkerID.key()] = p.Writes
 	}
-	origin := t.FindMarker(markerID)
-	if origin == nil || len(originPrev) == 0 {
-		return targets
+	type piece struct {
+		id     *RGATreeSplitNodeID
+		writes []FlatAttrWrite
 	}
-	t.eachPiece(markerID, last, origin.Type, func(
-		id *RGATreeSplitNodeID, _ *RGATreeSplitNode[*FlatTokens], m *FlatMarker,
-	) bool {
-		if recorded[id.key()] {
-			return true
+	var pieces []piece
+	var cur []FlatAttrWrite
+	met := make(map[string]bool, len(undo.Prevs))
+	visit := func(id *RGATreeSplitNodeID, m *FlatMarker) {
+		if prev, ok := recorded[id.key()]; ok {
+			met[id.key()] = true
+			cur = prev
+			pieces = append(pieces, piece{id: id, writes: prev})
+			return
 		}
 		var writes []FlatAttrWrite
-		for _, w := range originPrev {
+		for _, w := range cur {
 			for _, attr := range m.Attrs {
 				if attr.Key == w.Key && attr.UpdatedAt.Compare(undo.Ticket) == 0 {
 					writes = append(writes, w)
@@ -768,11 +782,33 @@ func (t *FlatTree) UndoTargets(markerID, last *RGATreeSplitNodeID, undo *FlatSty
 				}
 			}
 		}
-		if len(writes) > 0 {
-			targets = append(targets, FlatMarkerPrev{MarkerID: id, Writes: writes})
+		pieces = append(pieces, piece{id: id, writes: writes})
+	}
+	if origin := t.FindMarker(markerID); origin != nil {
+		visit(markerID, origin)
+		t.eachPiece(markerID, last, origin.Type, func(
+			id *RGATreeSplitNodeID, _ *RGATreeSplitNode[*FlatTokens], m *FlatMarker,
+		) bool {
+			visit(id, m)
+			return true
+		})
+	}
+	var targets []FlatUndoWrite
+	for i, p := range pieces {
+		if len(p.writes) == 0 {
+			continue
 		}
-		return true
-	})
+		end := last
+		if i+1 < len(pieces) {
+			end = pieces[i+1].id
+		}
+		targets = append(targets, FlatUndoWrite{MarkerID: p.id, Writes: p.writes, Last: end})
+	}
+	for _, p := range undo.Prevs {
+		if !met[p.MarkerID.key()] {
+			targets = append(targets, FlatUndoWrite{MarkerID: p.MarkerID, Writes: p.Writes})
+		}
+	}
 	return targets
 }
 

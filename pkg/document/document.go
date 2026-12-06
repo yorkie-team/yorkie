@@ -635,10 +635,11 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 }
 
 // expandFlatStyleUndos replaces the reverse of a range style in entries
-// with one write per marker, each writing back that marker's own previous
-// value, as the markers of the range may have held different values. Which
-// markers is read from the given root now, so a piece split off since is
-// undone too.
+// with one range write per piece of the range, each writing back that
+// piece's own previous value up to the next piece, as the markers of the
+// range may have held different values (see operations.FlatTreeStyle's
+// ExpandUndo). Which pieces is read from the given root now, so a piece
+// split off since is undone too.
 func expandFlatStyleUndos(root *crdt.Root, entries []HistoryOperation) ([]HistoryOperation, error) {
 	var expanded []HistoryOperation
 	for _, entry := range entries {

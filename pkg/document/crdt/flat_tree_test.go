@@ -281,14 +281,63 @@ func TestFlatTreeUndoTargets(t *testing.T) {
 	})
 	targets = tree.UndoTargets(ids[0], nil, undo)
 	require.Len(t, targets, 3)
-	assert.True(t, targets[1].MarkerID.Equal(ids[2]))
-	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "9"}}, targets[1].Writes)
+	assert.True(t, targets[2].MarkerID.Equal(ids[2]))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "9"}}, targets[2].Writes)
 
 	// a write that did not change the first marker undoes no other piece
 	undo.Prevs = undo.Prevs[1:]
 	targets = tree.UndoTargets(ids[0], nil, undo)
 	require.Len(t, targets, 1)
 	assert.True(t, targets[0].MarkerID.Equal(ids[2]))
+}
+
+// TestFlatTreeUndoTargetsSplitPieces covers the pieces split off a marker
+// a range style changed, after the style: each gets back what the marker
+// it follows had before the style, and each write is a range up to the
+// next piece, so a copy a concurrent split makes of the piece gets it too.
+func TestFlatTreeUndoTargetsSplitPieces(t *testing.T) {
+	// A (align=left) and its piece B (align=center) were styled right at 5
+	// by one range write; B' was split off B since, copying the write.
+	tokens := flatParas("ab", "cd", "ef")
+	var ids []*crdt.RGATreeSplitNodeID
+	for i, tok := range tokens {
+		if tok.Marker != nil && tok.Marker.Type == "p" {
+			ids = append(ids, crdt.NewRGATreeSplitNodeID(tick(1), i))
+		}
+	}
+	require.Len(t, ids, 3)
+	for _, id := range ids {
+		tokens[id.Offset()].Marker.Set("align", "right", false, tick(5))
+	}
+	tokens[ids[1].Offset()].Marker.SplitOf = ids[0]
+	tokens[ids[2].Offset()].Marker.SplitOf = ids[0]
+	tree := crdt.NewFlatTree(tick(1), tokens, "root")
+	last := crdt.NewRGATreeSplitNodeID(tick(1), len(tokens))
+
+	left := []crdt.FlatAttrWrite{{Key: "align", Value: "left"}}
+	center := []crdt.FlatAttrWrite{{Key: "align", Value: "center"}}
+	undo := &crdt.FlatStyleUndo{Ticket: tick(5), Prevs: []crdt.FlatMarkerPrev{
+		{MarkerID: ids[0], Writes: left},
+		{MarkerID: ids[1], Writes: center},
+	}}
+	targets := tree.UndoTargets(ids[0], last, undo)
+	require.Len(t, targets, 3)
+	for i, want := range [][]crdt.FlatAttrWrite{left, center, center} {
+		assert.True(t, targets[i].MarkerID.Equal(ids[i]))
+		assert.Equal(t, want, targets[i].Writes, "piece %d", i)
+	}
+	assert.True(t, targets[0].Last.Equal(ids[1]))
+	assert.True(t, targets[1].Last.Equal(ids[2]))
+	assert.True(t, targets[2].Last.Equal(last))
+
+	// A kept a value set since, so the style changed only B: B' still gets
+	// B's previous value
+	undo.Prevs = undo.Prevs[1:]
+	targets = tree.UndoTargets(ids[0], last, undo)
+	require.Len(t, targets, 2)
+	assert.True(t, targets[0].MarkerID.Equal(ids[1]))
+	assert.True(t, targets[1].MarkerID.Equal(ids[2]))
+	assert.Equal(t, center, targets[1].Writes)
 }
 
 func TestFlatViewWrapping(t *testing.T) {

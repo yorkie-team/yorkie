@@ -189,8 +189,10 @@ func TestFlatTreeStyleReversePerMarker(t *testing.T) {
 		reverses, err := reverse.ExpandUndo(root)
 		require.NoError(t, err)
 		require.Len(t, reverses, 2)
+		// each a range up to the next piece, the last one up to the style's
+		assert.True(t, reverses[0].Last().Equal(second))
+		assert.True(t, reverses[1].Last().Equal(last))
 		for i, r := range reverses {
-			assert.Nil(t, r.Last())
 			r.SetExecutedAt(tick(int64(5 + i)))
 			_, err := r.Execute(root, operations.OpSourceUndoRedo, nil)
 			require.NoError(t, err)

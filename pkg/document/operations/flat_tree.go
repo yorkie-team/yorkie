@@ -363,11 +363,14 @@ func (e *FlatTreeStyle) Execute(root *crdt.Root, source OpSource, _ time.Version
 // undo expands with ExpandUndo before it runs.
 func (e *FlatTreeStyle) HasUndo() bool { return e.undo != nil }
 
-// ExpandUndo returns the writes that undo the range write this reverses,
-// one per marker (see crdt.FlatTree.UndoTargets), unissued: each piece of
-// the range gets back its own previous value, and a piece another write set
-// since keeps its value. A single range write cannot say that, so the undo
-// sends these instead of this operation.
+// ExpandUndo returns the writes that undo the range write this reverses
+// (see crdt.FlatTree.UndoTargets), unissued: each piece of the range gets
+// back its own previous value, as a range write up to the next piece so
+// that a copy a concurrent split makes of it gets the value too, and a
+// piece another write set since keeps its value. A single range write
+// cannot say that, so the undo sends these instead of this operation. Each
+// is a range write of its own, so its reverse is expanded the same way and
+// the redo is too.
 func (e *FlatTreeStyle) ExpandUndo(root *crdt.Root) ([]*FlatTreeStyle, error) {
 	tree, ok := root.FindByCreatedAt(e.parentCreatedAt).(*crdt.FlatTree)
 	if !ok {
@@ -375,7 +378,7 @@ func (e *FlatTreeStyle) ExpandUndo(root *crdt.Root) ([]*FlatTreeStyle, error) {
 	}
 	var ops []*FlatTreeStyle
 	for _, target := range tree.UndoTargets(e.markerID, e.last, e.undo) {
-		ops = append(ops, NewFlatTreeStyle(e.parentCreatedAt, target.MarkerID, target.Writes, nil, nil))
+		ops = append(ops, NewFlatTreeStyle(e.parentCreatedAt, target.MarkerID, target.Writes, target.Last, nil))
 	}
 	return ops, nil
 }
