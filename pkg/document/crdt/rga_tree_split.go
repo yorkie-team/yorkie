@@ -95,6 +95,14 @@ type gcAttrSource interface {
 	removedAttrs() []*RHTNode
 }
 
+// additiveSizer is implemented by a split value whose data size is the sum
+// of its parts' sizes, so a split moves data and makes none: splitNode then
+// books the new node's own metadata without measuring the parts, which for a
+// long value would cost as much as the value is long.
+type additiveSizer interface {
+	additiveSize()
+}
+
 type RGATreeSplitValue interface {
 	Split(offset int) RGATreeSplitValue
 	Len() int
@@ -1015,7 +1023,13 @@ func (s *RGATreeSplit[V]) splitNode(
 		return node.next, diff, nil
 	}
 
-	prevSize := node.DataSize()
+	// A value whose size is the sum of its parts' is not measured: the
+	// split adds only the new node's own metadata.
+	_, additive := any(node.value).(additiveSizer)
+	var prevSize resource.DataSize
+	if !additive {
+		prevSize = node.DataSize()
+	}
 
 	splitNode := node.split(offset)
 	if len(splitNode.cancels) > 0 && s.cancelled != nil {
@@ -1034,8 +1048,15 @@ func (s *RGATreeSplit[V]) splitNode(
 	// Take the sum of the two split nodes(left and right) minus the size of
 	// the original node. This calculates the net metadata overhead added by
 	// the split operation.
-	diff.Add(node.DataSize(), splitNode.DataSize())
-	diff.Sub(prevSize)
+	if additive {
+		diff.Meta += time.TicketSize
+		if splitNode.removedAt != nil {
+			diff.Meta += time.TicketSize
+		}
+	} else {
+		diff.Add(node.DataSize(), splitNode.DataSize())
+		diff.Sub(prevSize)
+	}
 
 	// A split deep-copies the value's attributes, so every tombstone among
 	// them is duplicated under the new node. The copy was never in

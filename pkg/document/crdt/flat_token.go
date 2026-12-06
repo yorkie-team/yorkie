@@ -390,12 +390,21 @@ func copyFlatTokens(tokens []FlatToken) []FlatToken {
 	return cp
 }
 
-// Split keeps [0, offset) and returns [offset, len).
+// Split keeps [0, offset) and returns [offset, len). The two parts share
+// the tokens' storage and its markers: each token is in one part only, and
+// each part's capacity ends where its tokens do, so growing one (a ghost
+// absorbing the next) copies it rather than writing over the other. Nothing
+// is copied, so a split of a long run costs nothing however long it is.
 func (z *FlatTokens) Split(offset int) RGATreeSplitValue {
-	right := &FlatTokens{Tokens: copyFlatTokens(z.Tokens[offset:]), Scope: z.Scope, Ghost: z.Ghost}
+	n := len(z.Tokens)
+	right := &FlatTokens{Tokens: z.Tokens[offset:n:n], Scope: z.Scope, Ghost: z.Ghost}
 	z.Tokens = z.Tokens[:offset:offset]
 	return right
 }
+
+// additiveSize tells that the data size of a run is the sum of its tokens'
+// (see additiveSizer).
+func (z *FlatTokens) additiveSize() {}
 
 // toGhost drops the characters (GC). Markers stay: their attributes are LWW
 // registers a concurrent write may still change.
