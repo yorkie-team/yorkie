@@ -68,7 +68,7 @@ func (i *YorkieServiceInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		}
 
 		start := gotime.Now()
-		ctx, err := i.buildContext(ctx, req.Header())
+		ctx, err := i.buildContext(ctx, req.Header(), req.Any())
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +123,7 @@ func (i *YorkieServiceInterceptor) WrapStreamingHandler(
 			return next(ctx, conn)
 		}
 
-		ctx, err := i.buildContext(ctx, conn.RequestHeader())
+		ctx, err := i.buildContext(ctx, conn.RequestHeader(), nil)
 		if err != nil {
 			return err
 		}
@@ -155,7 +155,11 @@ func (i *YorkieServiceInterceptor) WrapStreamingHandler(
 
 // buildContext builds a context data for RPC. It includes the metadata of the
 // request and the project information.
-func (i *YorkieServiceInterceptor) buildContext(ctx context.Context, header http.Header) (context.Context, error) {
+func (i *YorkieServiceInterceptor) buildContext(
+	ctx context.Context,
+	header http.Header,
+	msg any,
+) (context.Context, error) {
 	// 01. building metadata
 	md := metadata.Metadata{}
 
@@ -185,7 +189,7 @@ func (i *YorkieServiceInterceptor) buildContext(ctx context.Context, header http
 	}
 
 	// 04. Build Logger with request ID
-	ctx = logging.With(ctx, logging.NewNamed(i.requestID.next()))
+	ctx = logging.With(ctx, requestLogger(ctx, i.requestID.next(), msg))
 
 	return ctx, nil
 }
