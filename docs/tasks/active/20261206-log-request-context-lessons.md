@@ -39,3 +39,13 @@ Not taken: streaming RPCs (Watch) still log the project only, since the
 interceptor never sees their message; Cluster `CompactDocument` and
 `PurgeDocument` carry no project in their message, so they log `doc_id` and
 `doc_key` only. Both are noted as known limitations.
+
+## Review (CodeRabbit)
+
+- `goconst` on the repeated `"edu"` in `logging_test.go`: the pinned
+  golangci-lint v2.11.4 and CI pass it, but CodeRabbit's v2.15.0 flags it.
+  Replaced with a constant so a lint bump does not trip on it.
+- Webhook `reason` in the log may carry whatever a webhook writes, credentials
+  included. Kept as is: the reason is operator-defined text already sent to
+  the client, `handleWebhookResponse` already logs it raw for any other
+  status, and it is what tells a denial's cause apart in production.

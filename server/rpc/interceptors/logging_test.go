@@ -43,8 +43,11 @@ func fieldMap(fields []zap.Field) map[string]any {
 	return enc.Fields
 }
 
+// fixtureProject is the project name every fixture in this file uses.
+const fixtureProject = "edu"
+
 func TestRequestFields(t *testing.T) {
-	withProject := projects.With(context.Background(), &types.Project{Name: "edu"})
+	withProject := projects.With(context.Background(), &types.Project{Name: fixtureProject})
 
 	tests := []struct {
 		name string
@@ -55,7 +58,7 @@ func TestRequestFields(t *testing.T) {
 		name: "yorkie request names project, client and document ID",
 		ctx:  withProject,
 		msg:  &api.PushPullChangesRequest{ClientId: "c1", DocumentId: "d1"},
-		want: map[string]any{"project": "edu", "client": "c1", "doc_id": "d1"},
+		want: map[string]any{"project": fixtureProject, "client": "c1", "doc_id": "d1"},
 	}, {
 		name: "attach names the document key only in its change pack",
 		ctx:  withProject,
@@ -63,30 +66,30 @@ func TestRequestFields(t *testing.T) {
 			ClientId:   "c1",
 			ChangePack: &api.ChangePack{DocumentKey: "k1"},
 		},
-		want: map[string]any{"project": "edu", "client": "c1", "doc_key": "k1"},
+		want: map[string]any{"project": fixtureProject, "client": "c1", "doc_key": "k1"},
 	}, {
 		name: "cluster request carries its project in the message",
 		ctx:  context.Background(),
 		msg: &api.ClusterServiceGetDocumentRequest{
-			Project:     &api.Project{Name: "edu"},
+			Project:     &api.Project{Name: fixtureProject},
 			DocumentKey: "k1",
 		},
-		want: map[string]any{"project": "edu", "doc_key": "k1"},
+		want: map[string]any{"project": fixtureProject, "doc_key": "k1"},
 	}, {
 		name: "admin request names several document keys",
 		ctx:  withProject,
 		msg:  &api.GetDocumentsRequest{DocumentKeys: []string{"k1", "k2"}},
-		want: map[string]any{"project": "edu", "doc_keys": []any{"k1", "k2"}},
+		want: map[string]any{"project": fixtureProject, "doc_keys": []any{"k1", "k2"}},
 	}, {
 		name: "admin request naming many keys logs only their count",
 		ctx:  withProject,
 		msg:  &api.GetDocumentsRequest{DocumentKeys: []string{"k1", "k2", "k3", "k4", "k5", "k6"}},
-		want: map[string]any{"project": "edu", "doc_key_count": int64(6)},
+		want: map[string]any{"project": fixtureProject, "doc_key_count": int64(6)},
 	}, {
 		name: "streaming handler has only the project",
 		ctx:  withProject,
 		msg:  nil,
-		want: map[string]any{"project": "edu"},
+		want: map[string]any{"project": fixtureProject},
 	}, {
 		name: "unauthenticated admin request names nothing",
 		ctx:  context.Background(),
