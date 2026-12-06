@@ -583,7 +583,7 @@ func (t *FlatTree) materialize(v *crdt.FlatView, n *crdt.FlatNode) bool {
 			deepened++
 		}
 		m.ColKey = c.Col
-		if len(runs) == 0 || runs[len(runs)-1].before != before {
+		if len(runs) == 0 || !crdt.SameFlatTok(runs[len(runs)-1].before, before) {
 			runs = append(runs, &run{before: before})
 		}
 		last := runs[len(runs)-1]

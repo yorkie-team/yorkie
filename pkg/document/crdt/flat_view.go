@@ -72,6 +72,17 @@ type FlatTok struct {
 	deepening int
 }
 
+// SameFlatTok tells whether a and b are the same token (nil: before every
+// token). The view makes a character's FlatTok when it is asked for one, so
+// two of them for one character are equal but not the same object.
+func SameFlatTok(a, b *FlatTok) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a == b || (a.Node.id.createdAt.Compare(b.Node.id.createdAt) == 0 &&
+		a.Node.id.offset+a.Offset == b.Node.id.offset+b.Offset)
+}
+
 // Len is how many tokens t stands for.
 func (t *FlatTok) Len() int {
 	return t.count
