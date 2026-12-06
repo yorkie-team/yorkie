@@ -193,14 +193,17 @@ func (c *Client) Close() {
 }
 
 // toWireProject converts the project for a ClusterService request without its
-// SecretKey. The receiving handlers read only the project ID and load the rest
-// from the database, while the key authenticates project-scoped admin RPCs and
-// inter-node traffic defaults to cleartext h2c. The other fields stay so that a
-// node still on a version that builds the project from the message keeps
-// working during a rolling upgrade; none of those versions read the key.
+// SecretKey or WebhookSigningKey. The receiving handlers read only the project
+// ID and load the rest from the database, while the secret key authenticates
+// project-scoped admin RPCs, the signing key lets its holder forge webhook
+// requests, and inter-node traffic defaults to cleartext h2c. The other fields
+// stay so that a node still on a version that builds the project from the
+// message keeps working during a rolling upgrade; none of those versions read
+// either key.
 func toWireProject(project *types.Project) *api.Project {
 	pbProject := converter.ToProject(project)
 	pbProject.SecretKey = ""
+	pbProject.WebhookSigningKey = ""
 	return pbProject
 }
 

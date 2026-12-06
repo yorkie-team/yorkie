@@ -26,6 +26,23 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/errors"
 )
 
+// A project created before WebhookSigningKey existed keeps signing its webhooks
+// with the secret key, so the receivers verifying with that value keep working;
+// a project that has a signing key never signs with the admin credential.
+func TestSigningKey(t *testing.T) {
+	legacy := &types.Project{SecretKey: "secret"}
+	assert.Equal(t, "secret", legacy.SigningKey())
+
+	p := &types.Project{SecretKey: "secret", WebhookSigningKey: "signing"}
+	assert.Equal(t, "signing", p.SigningKey())
+
+	redacted := p.WithoutSecretKey()
+	assert.Empty(t, redacted.SecretKey)
+	assert.Empty(t, redacted.WebhookSigningKey)
+	assert.Empty(t, redacted.SigningKey())
+	assert.Equal(t, "signing", p.WebhookSigningKey)
+}
+
 func TestChannelSessionTTLAsTimeDuration(t *testing.T) {
 	p := &types.Project{ChannelSessionTTL: "30s"}
 	d, err := p.ChannelSessionTTLAsTimeDuration()

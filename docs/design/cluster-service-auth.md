@@ -208,9 +208,10 @@ Key details:
   copy. `DetachDocument` and `GetDocument` still carry a whole `Project`
   message for wire compatibility; their handlers read nothing from it but
   `id`, and the field is to be narrowed to `project_id` in a future proto
-  change. The client clears `SecretKey` before sending (`toWireProject` in
-  `cluster/client.go`): the key authenticates project-scoped admin RPCs, and
-  inter-node traffic defaults to cleartext h2c.
+  change. The client clears `SecretKey` and `WebhookSigningKey` before
+  sending (`toWireProject` in `cluster/client.go`): the secret key
+  authenticates project-scoped admin RPCs, the signing key lets its holder
+  forge webhook requests, and inter-node traffic defaults to cleartext h2c.
 
 ### Risks and Mitigation
 

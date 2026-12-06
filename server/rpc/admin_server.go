@@ -1216,6 +1216,38 @@ func (s *adminServer) RotateProjectKeys(
 	}), nil
 }
 
+// RotateWebhookSigningKey replaces the key that signs the project's webhooks.
+func (s *adminServer) RotateWebhookSigningKey(
+	ctx context.Context,
+	req *connect.Request[api.RotateWebhookSigningKeyRequest],
+) (*connect.Response[api.RotateWebhookSigningKeyResponse], error) {
+	user := users.From(ctx)
+
+	project, prev, err := projects.RotateWebhookSigningKey(
+		ctx,
+		s.backend,
+		user.ID,
+		types.ID(req.Msg.Id),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Other nodes keep signing with the old key until their cached project
+	// is dropped.
+	if err := s.backend.BroadcastCacheInvalidation(
+		ctx,
+		types.CacheTypeProject,
+		prev.ID.String(),
+	); err != nil {
+		logging.From(ctx).Warnf("failed to broadcast cache invalidation: %v", err)
+	}
+
+	return connect.NewResponse(&api.RotateWebhookSigningKeyResponse{
+		Project: converter.ToProject(project),
+	}), nil
+}
+
 // ListRevisionsByAdmin returns a list of revisions for the given document.
 func (s *adminServer) ListRevisionsByAdmin(
 	ctx context.Context,

@@ -38,6 +38,7 @@ service AdminService {
   rpc GetProjectStats(GetProjectStatsRequest) returns (GetProjectStatsResponse) {}
   rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse) {}
   rpc RotateProjectKeys(RotateProjectKeysRequest) returns (RotateProjectKeysResponse) {}
+  rpc RotateWebhookSigningKey(RotateWebhookSigningKeyRequest) returns (RotateWebhookSigningKeyResponse) {}
 
   rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse) {}
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {}
@@ -384,6 +385,14 @@ message RotateProjectKeysRequest {
 }
 
 message RotateProjectKeysResponse {
+  Project project = 1;
+}
+
+message RotateWebhookSigningKeyRequest {
+  string id = 1;
+}
+
+message RotateWebhookSigningKeyResponse {
   Project project = 1;
 }
 

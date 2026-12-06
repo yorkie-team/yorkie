@@ -474,6 +474,12 @@ func RunCreateProjectInfoDefaultsTest(
 		assert.Equal(t, created.SnapshotThreshold, found.SnapshotThreshold)
 		assert.Equal(t, created.SnapshotInterval, found.SnapshotInterval)
 		assert.Equal(t, created.MaxSizePerDocument, found.MaxSizePerDocument)
+
+		// A new project signs its webhooks with a key of its own, not with the
+		// secret key that authenticates the admin API.
+		assert.NotEmpty(t, created.WebhookSigningKey)
+		assert.NotEqual(t, created.SecretKey, created.WebhookSigningKey)
+		assert.Equal(t, created.WebhookSigningKey, found.WebhookSigningKey)
 	})
 
 	t.Run("default project keeps the defaults test", func(t *testing.T) {
@@ -503,6 +509,83 @@ func RunCreateProjectInfoDefaultsTest(
 		assert.Equal(t, ensured.ChannelBatchWindow, found.ChannelBatchWindow)
 		assert.Equal(t, ensured.ClientDeactivateThreshold, found.ClientDeactivateThreshold)
 		assert.False(t, found.UpdatedAt.IsZero())
+	})
+}
+
+// RunRotateProjectKeysTest runs the RotateProjectKeys and
+// RotateWebhookSigningKey tests for the given db. clearSigningKey empties the
+// stored webhook signing key of a project, standing in for a project created
+// before the field existed.
+func RunRotateProjectKeysTest(
+	t *testing.T,
+	db database.Database,
+	clearSigningKey func(t *testing.T, id types.ID),
+) {
+	ctx := context.Background()
+
+	t.Run("rotation keeps the signing key test", func(t *testing.T) {
+		created, err := db.CreateProjectInfo(ctx, t.Name(), dummyOwnerID)
+		require.NoError(t, err)
+
+		rotated, prev, err := db.RotateProjectKeys(ctx, created.ID, "public-"+t.Name(), "secret-"+t.Name())
+		require.NoError(t, err)
+		assert.Equal(t, created.SecretKey, prev.SecretKey)
+		assert.Equal(t, "secret-"+t.Name(), rotated.SecretKey)
+		assert.Equal(t, created.WebhookSigningKey, rotated.WebhookSigningKey)
+
+		found, err := db.FindProjectInfoByName(ctx, t.Name())
+		require.NoError(t, err)
+		assert.Equal(t, created.WebhookSigningKey, found.WebhookSigningKey)
+	})
+
+	t.Run("rotation pins the old secret key as the signing key test", func(t *testing.T) {
+		created, err := db.CreateProjectInfo(ctx, t.Name(), dummyOwnerID)
+		require.NoError(t, err)
+		clearSigningKey(t, created.ID)
+
+		legacy, err := db.FindProjectInfoByName(ctx, t.Name())
+		require.NoError(t, err)
+		require.Empty(t, legacy.WebhookSigningKey)
+		assert.Equal(t, created.SecretKey, legacy.ToProject().SigningKey())
+
+		rotated, _, err := db.RotateProjectKeys(ctx, created.ID, "public-"+t.Name(), "secret-"+t.Name())
+		require.NoError(t, err)
+
+		// The webhooks keep the signature they had, while the value receivers
+		// verify with no longer authenticates the admin API.
+		assert.Equal(t, created.SecretKey, rotated.WebhookSigningKey)
+		assert.Equal(t, created.SecretKey, rotated.ToProject().SigningKey())
+		assert.Equal(t, "secret-"+t.Name(), rotated.SecretKey)
+
+		found, err := db.FindProjectInfoByName(ctx, t.Name())
+		require.NoError(t, err)
+		assert.Equal(t, created.SecretKey, found.WebhookSigningKey)
+
+		// A second rotation leaves the pinned key alone.
+		again, _, err := db.RotateProjectKeys(ctx, created.ID, "public2-"+t.Name(), "secret2-"+t.Name())
+		require.NoError(t, err)
+		assert.Equal(t, created.SecretKey, again.WebhookSigningKey)
+	})
+
+	t.Run("RotateWebhookSigningKey replaces only the signing key test", func(t *testing.T) {
+		created, err := db.CreateProjectInfo(ctx, t.Name(), dummyOwnerID)
+		require.NoError(t, err)
+
+		rotated, prev, err := db.RotateWebhookSigningKey(ctx, created.ID, "signing-"+t.Name())
+		require.NoError(t, err)
+		assert.Equal(t, created.ID, prev.ID)
+		assert.Equal(t, created.WebhookSigningKey, prev.WebhookSigningKey)
+		assert.Equal(t, "signing-"+t.Name(), rotated.WebhookSigningKey)
+		assert.Equal(t, created.PublicKey, rotated.PublicKey)
+		assert.Equal(t, created.SecretKey, rotated.SecretKey)
+
+		found, err := db.FindProjectInfoByName(ctx, t.Name())
+		require.NoError(t, err)
+		assert.Equal(t, "signing-"+t.Name(), found.WebhookSigningKey)
+		assert.Equal(t, created.SecretKey, found.SecretKey)
+
+		_, _, err = db.RotateWebhookSigningKey(ctx, types.ID("000000000000000000000abc"), "x")
+		assert.ErrorIs(t, err, database.ErrProjectNotFound)
 	})
 }
 

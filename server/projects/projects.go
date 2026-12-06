@@ -345,8 +345,10 @@ func GetProjectFromAPIKey(ctx context.Context, be *backend.Backend, apiKey strin
 // in for Admin: only Admin and above may read it (redactForRole), and the
 // interceptor checks it against the per-method table at that rank. A copy
 // outlives the role it was read under, so demoting or removing an admin does
-// not revoke it; RotateProjectKeys does. Rotation is left to the owner because
-// the same key also signs the event webhook, and replacing it cuts that off.
+// not revoke it; RotateProjectKeys does. Rotation is left to the owner, who
+// decides when the integrations holding the key are updated. It no longer cuts
+// the webhooks off: those are signed with WebhookSigningKey, which rotation
+// pins to the old secret key on a project that did not have one yet.
 func ProjectFromSecretKey(ctx context.Context, be *backend.Backend, secretKey string) (*types.Project, error) {
 	if strings.TrimSpace(secretKey) == "" {
 		return nil, ErrSecretKeyNotProvided
@@ -379,6 +381,28 @@ func RotateProjectKeys(
 
 	// Update project with new keys
 	info, prev, err := be.DB.RotateProjectKeys(ctx, id, publicKey, secretKey)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return info.ToProject(), prev.ToProject(), nil
+}
+
+// RotateWebhookSigningKey replaces the key that signs the project's event and
+// auth webhook requests. Receivers verifying with the old key reject every
+// request from then on, until they are given the new one.
+// Only users with Admin or Owner role can rotate it.
+func RotateWebhookSigningKey(
+	ctx context.Context,
+	be *backend.Backend,
+	userID types.ID,
+	id types.ID,
+) (*types.Project, *types.Project, error) {
+	if err := authz.CheckPermission(ctx, be, userID, id, database.Admin); err != nil {
+		return nil, nil, err
+	}
+
+	info, prev, err := be.DB.RotateWebhookSigningKey(ctx, id, shortuuid.New())
 	if err != nil {
 		return nil, nil, err
 	}

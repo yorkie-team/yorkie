@@ -544,6 +544,12 @@ func (d *DB) RotateProjectKeys(
 	prev := raw.(*database.ProjectInfo).DeepCopy()
 	info := prev.DeepCopy()
 
+	// Pin the signature of a project that still signs its webhooks with the
+	// secret key being replaced.
+	if info.WebhookSigningKey == "" {
+		info.WebhookSigningKey = prev.SecretKey
+	}
+
 	// Update project keys
 	info.PublicKey = publicKey
 	info.SecretKey = secretKey
@@ -552,6 +558,36 @@ func (d *DB) RotateProjectKeys(
 	// Save updated project
 	if err := txn.Insert(tblProjects, info); err != nil {
 		return nil, nil, fmt.Errorf("rotate project keys of %s: %w", id, err)
+	}
+
+	txn.Commit()
+	return info, prev, nil
+}
+
+// RotateWebhookSigningKey replaces the webhook signing key of the project.
+func (d *DB) RotateWebhookSigningKey(
+	_ context.Context,
+	id types.ID,
+	signingKey string,
+) (*database.ProjectInfo, *database.ProjectInfo, error) {
+	txn := d.db.Txn(true)
+	defer txn.Abort()
+
+	raw, err := txn.First(tblProjects, "id", id.String())
+	if err != nil {
+		return nil, nil, fmt.Errorf("rotate webhook signing key of %s: %w", id, err)
+	}
+	if raw == nil {
+		return nil, nil, fmt.Errorf("%s: %w", id, database.ErrProjectNotFound)
+	}
+
+	prev := raw.(*database.ProjectInfo).DeepCopy()
+	info := prev.DeepCopy()
+	info.WebhookSigningKey = signingKey
+	info.UpdatedAt = gotime.Now()
+
+	if err := txn.Insert(tblProjects, info); err != nil {
+		return nil, nil, fmt.Errorf("rotate webhook signing key of %s: %w", id, err)
 	}
 
 	txn.Commit()

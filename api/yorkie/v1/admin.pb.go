@@ -3312,6 +3312,94 @@ func (x *RotateProjectKeysResponse) GetProject() *Project {
 	return nil
 }
 
+type RotateWebhookSigningKeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RotateWebhookSigningKeyRequest) Reset() {
+	*x = RotateWebhookSigningKeyRequest{}
+	mi := &file_yorkie_v1_admin_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RotateWebhookSigningKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RotateWebhookSigningKeyRequest) ProtoMessage() {}
+
+func (x *RotateWebhookSigningKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_yorkie_v1_admin_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RotateWebhookSigningKeyRequest.ProtoReflect.Descriptor instead.
+func (*RotateWebhookSigningKeyRequest) Descriptor() ([]byte, []int) {
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *RotateWebhookSigningKeyRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type RotateWebhookSigningKeyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Project       *Project               `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RotateWebhookSigningKeyResponse) Reset() {
+	*x = RotateWebhookSigningKeyResponse{}
+	mi := &file_yorkie_v1_admin_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RotateWebhookSigningKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RotateWebhookSigningKeyResponse) ProtoMessage() {}
+
+func (x *RotateWebhookSigningKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_yorkie_v1_admin_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RotateWebhookSigningKeyResponse.ProtoReflect.Descriptor instead.
+func (*RotateWebhookSigningKeyResponse) Descriptor() ([]byte, []int) {
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *RotateWebhookSigningKeyResponse) GetProject() *Project {
+	if x != nil {
+		return x.Project
+	}
+	return nil
+}
+
 type ListRevisionsByAdminRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectName   string                 `protobuf:"bytes,1,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
@@ -3325,7 +3413,7 @@ type ListRevisionsByAdminRequest struct {
 
 func (x *ListRevisionsByAdminRequest) Reset() {
 	*x = ListRevisionsByAdminRequest{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[64]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3337,7 +3425,7 @@ func (x *ListRevisionsByAdminRequest) String() string {
 func (*ListRevisionsByAdminRequest) ProtoMessage() {}
 
 func (x *ListRevisionsByAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[64]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3350,7 +3438,7 @@ func (x *ListRevisionsByAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRevisionsByAdminRequest.ProtoReflect.Descriptor instead.
 func (*ListRevisionsByAdminRequest) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{64}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ListRevisionsByAdminRequest) GetProjectName() string {
@@ -3398,7 +3486,7 @@ type ListRevisionsByAdminResponse struct {
 
 func (x *ListRevisionsByAdminResponse) Reset() {
 	*x = ListRevisionsByAdminResponse{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[65]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3410,7 +3498,7 @@ func (x *ListRevisionsByAdminResponse) String() string {
 func (*ListRevisionsByAdminResponse) ProtoMessage() {}
 
 func (x *ListRevisionsByAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[65]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3423,7 +3511,7 @@ func (x *ListRevisionsByAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRevisionsByAdminResponse.ProtoReflect.Descriptor instead.
 func (*ListRevisionsByAdminResponse) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{65}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ListRevisionsByAdminResponse) GetRevisions() []*RevisionSummary {
@@ -3451,7 +3539,7 @@ type GetRevisionByAdminRequest struct {
 
 func (x *GetRevisionByAdminRequest) Reset() {
 	*x = GetRevisionByAdminRequest{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[66]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3463,7 +3551,7 @@ func (x *GetRevisionByAdminRequest) String() string {
 func (*GetRevisionByAdminRequest) ProtoMessage() {}
 
 func (x *GetRevisionByAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[66]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3476,7 +3564,7 @@ func (x *GetRevisionByAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRevisionByAdminRequest.ProtoReflect.Descriptor instead.
 func (*GetRevisionByAdminRequest) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{66}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *GetRevisionByAdminRequest) GetProjectName() string {
@@ -3509,7 +3597,7 @@ type GetRevisionByAdminResponse struct {
 
 func (x *GetRevisionByAdminResponse) Reset() {
 	*x = GetRevisionByAdminResponse{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[67]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3521,7 +3609,7 @@ func (x *GetRevisionByAdminResponse) String() string {
 func (*GetRevisionByAdminResponse) ProtoMessage() {}
 
 func (x *GetRevisionByAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[67]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3534,7 +3622,7 @@ func (x *GetRevisionByAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRevisionByAdminResponse.ProtoReflect.Descriptor instead.
 func (*GetRevisionByAdminResponse) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{67}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GetRevisionByAdminResponse) GetRevision() *RevisionSummary {
@@ -3555,7 +3643,7 @@ type RestoreRevisionByAdminRequest struct {
 
 func (x *RestoreRevisionByAdminRequest) Reset() {
 	*x = RestoreRevisionByAdminRequest{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[68]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3567,7 +3655,7 @@ func (x *RestoreRevisionByAdminRequest) String() string {
 func (*RestoreRevisionByAdminRequest) ProtoMessage() {}
 
 func (x *RestoreRevisionByAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[68]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3580,7 +3668,7 @@ func (x *RestoreRevisionByAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRevisionByAdminRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRevisionByAdminRequest) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{68}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *RestoreRevisionByAdminRequest) GetProjectName() string {
@@ -3612,7 +3700,7 @@ type RestoreRevisionByAdminResponse struct {
 
 func (x *RestoreRevisionByAdminResponse) Reset() {
 	*x = RestoreRevisionByAdminResponse{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[69]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3624,7 +3712,7 @@ func (x *RestoreRevisionByAdminResponse) String() string {
 func (*RestoreRevisionByAdminResponse) ProtoMessage() {}
 
 func (x *RestoreRevisionByAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[69]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3637,7 +3725,7 @@ func (x *RestoreRevisionByAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRevisionByAdminResponse.ProtoReflect.Descriptor instead.
 func (*RestoreRevisionByAdminResponse) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{69}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{71}
 }
 
 type CompactDocumentByAdminRequest struct {
@@ -3650,7 +3738,7 @@ type CompactDocumentByAdminRequest struct {
 
 func (x *CompactDocumentByAdminRequest) Reset() {
 	*x = CompactDocumentByAdminRequest{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[70]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3662,7 +3750,7 @@ func (x *CompactDocumentByAdminRequest) String() string {
 func (*CompactDocumentByAdminRequest) ProtoMessage() {}
 
 func (x *CompactDocumentByAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[70]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3675,7 +3763,7 @@ func (x *CompactDocumentByAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactDocumentByAdminRequest.ProtoReflect.Descriptor instead.
 func (*CompactDocumentByAdminRequest) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{70}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CompactDocumentByAdminRequest) GetDocumentKey() string {
@@ -3701,7 +3789,7 @@ type CompactDocumentByAdminResponse struct {
 
 func (x *CompactDocumentByAdminResponse) Reset() {
 	*x = CompactDocumentByAdminResponse{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[71]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3713,7 +3801,7 @@ func (x *CompactDocumentByAdminResponse) String() string {
 func (*CompactDocumentByAdminResponse) ProtoMessage() {}
 
 func (x *CompactDocumentByAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[71]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3726,7 +3814,7 @@ func (x *CompactDocumentByAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactDocumentByAdminResponse.ProtoReflect.Descriptor instead.
 func (*CompactDocumentByAdminResponse) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{71}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CompactDocumentByAdminResponse) GetCompacted() bool {
@@ -3747,7 +3835,7 @@ type BroadcastByAdminRequest struct {
 
 func (x *BroadcastByAdminRequest) Reset() {
 	*x = BroadcastByAdminRequest{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[72]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3759,7 +3847,7 @@ func (x *BroadcastByAdminRequest) String() string {
 func (*BroadcastByAdminRequest) ProtoMessage() {}
 
 func (x *BroadcastByAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[72]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3772,7 +3860,7 @@ func (x *BroadcastByAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastByAdminRequest.ProtoReflect.Descriptor instead.
 func (*BroadcastByAdminRequest) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{72}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *BroadcastByAdminRequest) GetChannelKey() string {
@@ -3804,7 +3892,7 @@ type BroadcastByAdminResponse struct {
 
 func (x *BroadcastByAdminResponse) Reset() {
 	*x = BroadcastByAdminResponse{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[73]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3816,7 +3904,7 @@ func (x *BroadcastByAdminResponse) String() string {
 func (*BroadcastByAdminResponse) ProtoMessage() {}
 
 func (x *BroadcastByAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[73]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3829,7 +3917,7 @@ func (x *BroadcastByAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastByAdminResponse.ProtoReflect.Descriptor instead.
 func (*BroadcastByAdminResponse) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{73}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{75}
 }
 
 // RevalidateAccessRequest asks every node to re-check the authorization of
@@ -3844,7 +3932,7 @@ type RevalidateAccessRequest struct {
 
 func (x *RevalidateAccessRequest) Reset() {
 	*x = RevalidateAccessRequest{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[74]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3856,7 +3944,7 @@ func (x *RevalidateAccessRequest) String() string {
 func (*RevalidateAccessRequest) ProtoMessage() {}
 
 func (x *RevalidateAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[74]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3869,7 +3957,7 @@ func (x *RevalidateAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevalidateAccessRequest.ProtoReflect.Descriptor instead.
 func (*RevalidateAccessRequest) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{74}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *RevalidateAccessRequest) GetKeys() []string {
@@ -3889,7 +3977,7 @@ type RevalidateAccessResponse struct {
 
 func (x *RevalidateAccessResponse) Reset() {
 	*x = RevalidateAccessResponse{}
-	mi := &file_yorkie_v1_admin_proto_msgTypes[75]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3901,7 +3989,7 @@ func (x *RevalidateAccessResponse) String() string {
 func (*RevalidateAccessResponse) ProtoMessage() {}
 
 func (x *RevalidateAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_admin_proto_msgTypes[75]
+	mi := &file_yorkie_v1_admin_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3914,7 +4002,7 @@ func (x *RevalidateAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevalidateAccessResponse.ProtoReflect.Descriptor instead.
 func (*RevalidateAccessResponse) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{75}
+	return file_yorkie_v1_admin_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *RevalidateAccessResponse) GetClosedStreams() int32 {
@@ -4121,6 +4209,10 @@ const file_yorkie_v1_admin_proto_rawDesc = "" +
 	"\x18RotateProjectKeysRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"I\n" +
 	"\x19RotateProjectKeysResponse\x12,\n" +
+	"\aproject\x18\x01 \x01(\v2\x12.yorkie.v1.ProjectR\aproject\"0\n" +
+	"\x1eRotateWebhookSigningKeyRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"O\n" +
+	"\x1fRotateWebhookSigningKeyResponse\x12,\n" +
 	"\aproject\x18\x01 \x01(\v2\x12.yorkie.v1.ProjectR\aproject\"\xb7\x01\n" +
 	"\x1bListRevisionsByAdminRequest\x12!\n" +
 	"\fproject_name\x18\x01 \x01(\tR\vprojectName\x12!\n" +
@@ -4165,7 +4257,7 @@ const file_yorkie_v1_admin_proto_rawDesc = "" +
 	" INVITE_EXPIRE_OPTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dINVITE_EXPIRE_OPTION_ONE_HOUR\x10\x01\x12*\n" +
 	"&INVITE_EXPIRE_OPTION_TWENTY_FOUR_HOURS\x10\x02\x12#\n" +
-	"\x1fINVITE_EXPIRE_OPTION_SEVEN_DAYS\x10\x032\x8e\x1a\n" +
+	"\x1fINVITE_EXPIRE_OPTION_SEVEN_DAYS\x10\x032\x82\x1b\n" +
 	"\fAdminService\x12?\n" +
 	"\x06SignUp\x12\x18.yorkie.v1.SignUpRequest\x1a\x19.yorkie.v1.SignUpResponse\"\x00\x12<\n" +
 	"\x05LogIn\x12\x17.yorkie.v1.LogInRequest\x1a\x18.yorkie.v1.LogInResponse\"\x00\x12T\n" +
@@ -4177,7 +4269,8 @@ const file_yorkie_v1_admin_proto_rawDesc = "" +
 	"GetProject\x12\x1c.yorkie.v1.GetProjectRequest\x1a\x1d.yorkie.v1.GetProjectResponse\"\x00\x12Z\n" +
 	"\x0fGetProjectStats\x12!.yorkie.v1.GetProjectStatsRequest\x1a\".yorkie.v1.GetProjectStatsResponse\"\x00\x12T\n" +
 	"\rUpdateProject\x12\x1f.yorkie.v1.UpdateProjectRequest\x1a .yorkie.v1.UpdateProjectResponse\"\x00\x12`\n" +
-	"\x11RotateProjectKeys\x12#.yorkie.v1.RotateProjectKeysRequest\x1a$.yorkie.v1.RotateProjectKeysResponse\"\x00\x12Q\n" +
+	"\x11RotateProjectKeys\x12#.yorkie.v1.RotateProjectKeysRequest\x1a$.yorkie.v1.RotateProjectKeysResponse\"\x00\x12r\n" +
+	"\x17RotateWebhookSigningKey\x12).yorkie.v1.RotateWebhookSigningKeyRequest\x1a*.yorkie.v1.RotateWebhookSigningKeyResponse\"\x00\x12Q\n" +
 	"\fRemoveMember\x12\x1e.yorkie.v1.RemoveMemberRequest\x1a\x1f.yorkie.v1.RemoveMemberResponse\"\x00\x12N\n" +
 	"\vListMembers\x12\x1d.yorkie.v1.ListMembersRequest\x1a\x1e.yorkie.v1.ListMembersResponse\"\x00\x12]\n" +
 	"\x10UpdateMemberRole\x12\".yorkie.v1.UpdateMemberRoleRequest\x1a#.yorkie.v1.UpdateMemberRoleResponse\"\x00\x12Q\n" +
@@ -4222,218 +4315,223 @@ func file_yorkie_v1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_yorkie_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_yorkie_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 76)
+var file_yorkie_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 78)
 var file_yorkie_v1_admin_proto_goTypes = []any{
-	(InviteExpireOption)(0),                // 0: yorkie.v1.InviteExpireOption
-	(GetProjectStatsRequest_DateRange)(0),  // 1: yorkie.v1.GetProjectStatsRequest.DateRange
-	(*CreateInviteRequest)(nil),            // 2: yorkie.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),           // 3: yorkie.v1.CreateInviteResponse
-	(*AcceptInviteRequest)(nil),            // 4: yorkie.v1.AcceptInviteRequest
-	(*AcceptInviteResponse)(nil),           // 5: yorkie.v1.AcceptInviteResponse
-	(*SignUpRequest)(nil),                  // 6: yorkie.v1.SignUpRequest
-	(*SignUpResponse)(nil),                 // 7: yorkie.v1.SignUpResponse
-	(*LogInRequest)(nil),                   // 8: yorkie.v1.LogInRequest
-	(*LogInResponse)(nil),                  // 9: yorkie.v1.LogInResponse
-	(*DeleteAccountRequest)(nil),           // 10: yorkie.v1.DeleteAccountRequest
-	(*DeleteAccountResponse)(nil),          // 11: yorkie.v1.DeleteAccountResponse
-	(*ChangePasswordRequest)(nil),          // 12: yorkie.v1.ChangePasswordRequest
-	(*ChangePasswordResponse)(nil),         // 13: yorkie.v1.ChangePasswordResponse
-	(*CreateProjectRequest)(nil),           // 14: yorkie.v1.CreateProjectRequest
-	(*CreateProjectResponse)(nil),          // 15: yorkie.v1.CreateProjectResponse
-	(*GetProjectRequest)(nil),              // 16: yorkie.v1.GetProjectRequest
-	(*GetProjectResponse)(nil),             // 17: yorkie.v1.GetProjectResponse
-	(*ListProjectsRequest)(nil),            // 18: yorkie.v1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),           // 19: yorkie.v1.ListProjectsResponse
-	(*UpdateProjectRequest)(nil),           // 20: yorkie.v1.UpdateProjectRequest
-	(*UpdateProjectResponse)(nil),          // 21: yorkie.v1.UpdateProjectResponse
-	(*GetProjectStatsRequest)(nil),         // 22: yorkie.v1.GetProjectStatsRequest
-	(*GetProjectStatsResponse)(nil),        // 23: yorkie.v1.GetProjectStatsResponse
-	(*RemoveMemberRequest)(nil),            // 24: yorkie.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),           // 25: yorkie.v1.RemoveMemberResponse
-	(*ListMembersRequest)(nil),             // 26: yorkie.v1.ListMembersRequest
-	(*ListMembersResponse)(nil),            // 27: yorkie.v1.ListMembersResponse
-	(*UpdateMemberRoleRequest)(nil),        // 28: yorkie.v1.UpdateMemberRoleRequest
-	(*UpdateMemberRoleResponse)(nil),       // 29: yorkie.v1.UpdateMemberRoleResponse
-	(*CreateDocumentRequest)(nil),          // 30: yorkie.v1.CreateDocumentRequest
-	(*CreateDocumentResponse)(nil),         // 31: yorkie.v1.CreateDocumentResponse
-	(*ListDocumentsRequest)(nil),           // 32: yorkie.v1.ListDocumentsRequest
-	(*ListDocumentsResponse)(nil),          // 33: yorkie.v1.ListDocumentsResponse
-	(*GetDocumentRequest)(nil),             // 34: yorkie.v1.GetDocumentRequest
-	(*GetDocumentResponse)(nil),            // 35: yorkie.v1.GetDocumentResponse
-	(*GetDocumentsRequest)(nil),            // 36: yorkie.v1.GetDocumentsRequest
-	(*GetDocumentsResponse)(nil),           // 37: yorkie.v1.GetDocumentsResponse
-	(*UpdateDocumentRequest)(nil),          // 38: yorkie.v1.UpdateDocumentRequest
-	(*UpdateDocumentResponse)(nil),         // 39: yorkie.v1.UpdateDocumentResponse
-	(*RemoveDocumentByAdminRequest)(nil),   // 40: yorkie.v1.RemoveDocumentByAdminRequest
-	(*RemoveDocumentByAdminResponse)(nil),  // 41: yorkie.v1.RemoveDocumentByAdminResponse
-	(*GetSnapshotMetaRequest)(nil),         // 42: yorkie.v1.GetSnapshotMetaRequest
-	(*GetSnapshotMetaResponse)(nil),        // 43: yorkie.v1.GetSnapshotMetaResponse
-	(*SearchDocumentsRequest)(nil),         // 44: yorkie.v1.SearchDocumentsRequest
-	(*SearchDocumentsResponse)(nil),        // 45: yorkie.v1.SearchDocumentsResponse
-	(*ListChannelsRequest)(nil),            // 46: yorkie.v1.ListChannelsRequest
-	(*ListChannelsResponse)(nil),           // 47: yorkie.v1.ListChannelsResponse
-	(*GetChannelsRequest)(nil),             // 48: yorkie.v1.GetChannelsRequest
-	(*GetChannelsResponse)(nil),            // 49: yorkie.v1.GetChannelsResponse
-	(*ListChangesRequest)(nil),             // 50: yorkie.v1.ListChangesRequest
-	(*ListChangesResponse)(nil),            // 51: yorkie.v1.ListChangesResponse
-	(*CreateSchemaRequest)(nil),            // 52: yorkie.v1.CreateSchemaRequest
-	(*CreateSchemaResponse)(nil),           // 53: yorkie.v1.CreateSchemaResponse
-	(*ListSchemasRequest)(nil),             // 54: yorkie.v1.ListSchemasRequest
-	(*ListSchemasResponse)(nil),            // 55: yorkie.v1.ListSchemasResponse
-	(*GetSchemaRequest)(nil),               // 56: yorkie.v1.GetSchemaRequest
-	(*GetSchemaResponse)(nil),              // 57: yorkie.v1.GetSchemaResponse
-	(*GetSchemasRequest)(nil),              // 58: yorkie.v1.GetSchemasRequest
-	(*GetSchemasResponse)(nil),             // 59: yorkie.v1.GetSchemasResponse
-	(*RemoveSchemaRequest)(nil),            // 60: yorkie.v1.RemoveSchemaRequest
-	(*RemoveSchemaResponse)(nil),           // 61: yorkie.v1.RemoveSchemaResponse
-	(*GetServerVersionRequest)(nil),        // 62: yorkie.v1.GetServerVersionRequest
-	(*GetServerVersionResponse)(nil),       // 63: yorkie.v1.GetServerVersionResponse
-	(*RotateProjectKeysRequest)(nil),       // 64: yorkie.v1.RotateProjectKeysRequest
-	(*RotateProjectKeysResponse)(nil),      // 65: yorkie.v1.RotateProjectKeysResponse
-	(*ListRevisionsByAdminRequest)(nil),    // 66: yorkie.v1.ListRevisionsByAdminRequest
-	(*ListRevisionsByAdminResponse)(nil),   // 67: yorkie.v1.ListRevisionsByAdminResponse
-	(*GetRevisionByAdminRequest)(nil),      // 68: yorkie.v1.GetRevisionByAdminRequest
-	(*GetRevisionByAdminResponse)(nil),     // 69: yorkie.v1.GetRevisionByAdminResponse
-	(*RestoreRevisionByAdminRequest)(nil),  // 70: yorkie.v1.RestoreRevisionByAdminRequest
-	(*RestoreRevisionByAdminResponse)(nil), // 71: yorkie.v1.RestoreRevisionByAdminResponse
-	(*CompactDocumentByAdminRequest)(nil),  // 72: yorkie.v1.CompactDocumentByAdminRequest
-	(*CompactDocumentByAdminResponse)(nil), // 73: yorkie.v1.CompactDocumentByAdminResponse
-	(*BroadcastByAdminRequest)(nil),        // 74: yorkie.v1.BroadcastByAdminRequest
-	(*BroadcastByAdminResponse)(nil),       // 75: yorkie.v1.BroadcastByAdminResponse
-	(*RevalidateAccessRequest)(nil),        // 76: yorkie.v1.RevalidateAccessRequest
-	(*RevalidateAccessResponse)(nil),       // 77: yorkie.v1.RevalidateAccessResponse
-	(*Member)(nil),                         // 78: yorkie.v1.Member
-	(*User)(nil),                           // 79: yorkie.v1.User
-	(*Project)(nil),                        // 80: yorkie.v1.Project
-	(*UpdatableProjectFields)(nil),         // 81: yorkie.v1.UpdatableProjectFields
-	(*MetricPoint)(nil),                    // 82: yorkie.v1.MetricPoint
-	(*timestamppb.Timestamp)(nil),          // 83: google.protobuf.Timestamp
-	(*DocumentSummary)(nil),                // 84: yorkie.v1.DocumentSummary
-	(*VersionVector)(nil),                  // 85: yorkie.v1.VersionVector
-	(*ChannelSummary)(nil),                 // 86: yorkie.v1.ChannelSummary
-	(*Change)(nil),                         // 87: yorkie.v1.Change
-	(*Rule)(nil),                           // 88: yorkie.v1.Rule
-	(*Schema)(nil),                         // 89: yorkie.v1.Schema
-	(*RevisionSummary)(nil),                // 90: yorkie.v1.RevisionSummary
+	(InviteExpireOption)(0),                 // 0: yorkie.v1.InviteExpireOption
+	(GetProjectStatsRequest_DateRange)(0),   // 1: yorkie.v1.GetProjectStatsRequest.DateRange
+	(*CreateInviteRequest)(nil),             // 2: yorkie.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),            // 3: yorkie.v1.CreateInviteResponse
+	(*AcceptInviteRequest)(nil),             // 4: yorkie.v1.AcceptInviteRequest
+	(*AcceptInviteResponse)(nil),            // 5: yorkie.v1.AcceptInviteResponse
+	(*SignUpRequest)(nil),                   // 6: yorkie.v1.SignUpRequest
+	(*SignUpResponse)(nil),                  // 7: yorkie.v1.SignUpResponse
+	(*LogInRequest)(nil),                    // 8: yorkie.v1.LogInRequest
+	(*LogInResponse)(nil),                   // 9: yorkie.v1.LogInResponse
+	(*DeleteAccountRequest)(nil),            // 10: yorkie.v1.DeleteAccountRequest
+	(*DeleteAccountResponse)(nil),           // 11: yorkie.v1.DeleteAccountResponse
+	(*ChangePasswordRequest)(nil),           // 12: yorkie.v1.ChangePasswordRequest
+	(*ChangePasswordResponse)(nil),          // 13: yorkie.v1.ChangePasswordResponse
+	(*CreateProjectRequest)(nil),            // 14: yorkie.v1.CreateProjectRequest
+	(*CreateProjectResponse)(nil),           // 15: yorkie.v1.CreateProjectResponse
+	(*GetProjectRequest)(nil),               // 16: yorkie.v1.GetProjectRequest
+	(*GetProjectResponse)(nil),              // 17: yorkie.v1.GetProjectResponse
+	(*ListProjectsRequest)(nil),             // 18: yorkie.v1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),            // 19: yorkie.v1.ListProjectsResponse
+	(*UpdateProjectRequest)(nil),            // 20: yorkie.v1.UpdateProjectRequest
+	(*UpdateProjectResponse)(nil),           // 21: yorkie.v1.UpdateProjectResponse
+	(*GetProjectStatsRequest)(nil),          // 22: yorkie.v1.GetProjectStatsRequest
+	(*GetProjectStatsResponse)(nil),         // 23: yorkie.v1.GetProjectStatsResponse
+	(*RemoveMemberRequest)(nil),             // 24: yorkie.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),            // 25: yorkie.v1.RemoveMemberResponse
+	(*ListMembersRequest)(nil),              // 26: yorkie.v1.ListMembersRequest
+	(*ListMembersResponse)(nil),             // 27: yorkie.v1.ListMembersResponse
+	(*UpdateMemberRoleRequest)(nil),         // 28: yorkie.v1.UpdateMemberRoleRequest
+	(*UpdateMemberRoleResponse)(nil),        // 29: yorkie.v1.UpdateMemberRoleResponse
+	(*CreateDocumentRequest)(nil),           // 30: yorkie.v1.CreateDocumentRequest
+	(*CreateDocumentResponse)(nil),          // 31: yorkie.v1.CreateDocumentResponse
+	(*ListDocumentsRequest)(nil),            // 32: yorkie.v1.ListDocumentsRequest
+	(*ListDocumentsResponse)(nil),           // 33: yorkie.v1.ListDocumentsResponse
+	(*GetDocumentRequest)(nil),              // 34: yorkie.v1.GetDocumentRequest
+	(*GetDocumentResponse)(nil),             // 35: yorkie.v1.GetDocumentResponse
+	(*GetDocumentsRequest)(nil),             // 36: yorkie.v1.GetDocumentsRequest
+	(*GetDocumentsResponse)(nil),            // 37: yorkie.v1.GetDocumentsResponse
+	(*UpdateDocumentRequest)(nil),           // 38: yorkie.v1.UpdateDocumentRequest
+	(*UpdateDocumentResponse)(nil),          // 39: yorkie.v1.UpdateDocumentResponse
+	(*RemoveDocumentByAdminRequest)(nil),    // 40: yorkie.v1.RemoveDocumentByAdminRequest
+	(*RemoveDocumentByAdminResponse)(nil),   // 41: yorkie.v1.RemoveDocumentByAdminResponse
+	(*GetSnapshotMetaRequest)(nil),          // 42: yorkie.v1.GetSnapshotMetaRequest
+	(*GetSnapshotMetaResponse)(nil),         // 43: yorkie.v1.GetSnapshotMetaResponse
+	(*SearchDocumentsRequest)(nil),          // 44: yorkie.v1.SearchDocumentsRequest
+	(*SearchDocumentsResponse)(nil),         // 45: yorkie.v1.SearchDocumentsResponse
+	(*ListChannelsRequest)(nil),             // 46: yorkie.v1.ListChannelsRequest
+	(*ListChannelsResponse)(nil),            // 47: yorkie.v1.ListChannelsResponse
+	(*GetChannelsRequest)(nil),              // 48: yorkie.v1.GetChannelsRequest
+	(*GetChannelsResponse)(nil),             // 49: yorkie.v1.GetChannelsResponse
+	(*ListChangesRequest)(nil),              // 50: yorkie.v1.ListChangesRequest
+	(*ListChangesResponse)(nil),             // 51: yorkie.v1.ListChangesResponse
+	(*CreateSchemaRequest)(nil),             // 52: yorkie.v1.CreateSchemaRequest
+	(*CreateSchemaResponse)(nil),            // 53: yorkie.v1.CreateSchemaResponse
+	(*ListSchemasRequest)(nil),              // 54: yorkie.v1.ListSchemasRequest
+	(*ListSchemasResponse)(nil),             // 55: yorkie.v1.ListSchemasResponse
+	(*GetSchemaRequest)(nil),                // 56: yorkie.v1.GetSchemaRequest
+	(*GetSchemaResponse)(nil),               // 57: yorkie.v1.GetSchemaResponse
+	(*GetSchemasRequest)(nil),               // 58: yorkie.v1.GetSchemasRequest
+	(*GetSchemasResponse)(nil),              // 59: yorkie.v1.GetSchemasResponse
+	(*RemoveSchemaRequest)(nil),             // 60: yorkie.v1.RemoveSchemaRequest
+	(*RemoveSchemaResponse)(nil),            // 61: yorkie.v1.RemoveSchemaResponse
+	(*GetServerVersionRequest)(nil),         // 62: yorkie.v1.GetServerVersionRequest
+	(*GetServerVersionResponse)(nil),        // 63: yorkie.v1.GetServerVersionResponse
+	(*RotateProjectKeysRequest)(nil),        // 64: yorkie.v1.RotateProjectKeysRequest
+	(*RotateProjectKeysResponse)(nil),       // 65: yorkie.v1.RotateProjectKeysResponse
+	(*RotateWebhookSigningKeyRequest)(nil),  // 66: yorkie.v1.RotateWebhookSigningKeyRequest
+	(*RotateWebhookSigningKeyResponse)(nil), // 67: yorkie.v1.RotateWebhookSigningKeyResponse
+	(*ListRevisionsByAdminRequest)(nil),     // 68: yorkie.v1.ListRevisionsByAdminRequest
+	(*ListRevisionsByAdminResponse)(nil),    // 69: yorkie.v1.ListRevisionsByAdminResponse
+	(*GetRevisionByAdminRequest)(nil),       // 70: yorkie.v1.GetRevisionByAdminRequest
+	(*GetRevisionByAdminResponse)(nil),      // 71: yorkie.v1.GetRevisionByAdminResponse
+	(*RestoreRevisionByAdminRequest)(nil),   // 72: yorkie.v1.RestoreRevisionByAdminRequest
+	(*RestoreRevisionByAdminResponse)(nil),  // 73: yorkie.v1.RestoreRevisionByAdminResponse
+	(*CompactDocumentByAdminRequest)(nil),   // 74: yorkie.v1.CompactDocumentByAdminRequest
+	(*CompactDocumentByAdminResponse)(nil),  // 75: yorkie.v1.CompactDocumentByAdminResponse
+	(*BroadcastByAdminRequest)(nil),         // 76: yorkie.v1.BroadcastByAdminRequest
+	(*BroadcastByAdminResponse)(nil),        // 77: yorkie.v1.BroadcastByAdminResponse
+	(*RevalidateAccessRequest)(nil),         // 78: yorkie.v1.RevalidateAccessRequest
+	(*RevalidateAccessResponse)(nil),        // 79: yorkie.v1.RevalidateAccessResponse
+	(*Member)(nil),                          // 80: yorkie.v1.Member
+	(*User)(nil),                            // 81: yorkie.v1.User
+	(*Project)(nil),                         // 82: yorkie.v1.Project
+	(*UpdatableProjectFields)(nil),          // 83: yorkie.v1.UpdatableProjectFields
+	(*MetricPoint)(nil),                     // 84: yorkie.v1.MetricPoint
+	(*timestamppb.Timestamp)(nil),           // 85: google.protobuf.Timestamp
+	(*DocumentSummary)(nil),                 // 86: yorkie.v1.DocumentSummary
+	(*VersionVector)(nil),                   // 87: yorkie.v1.VersionVector
+	(*ChannelSummary)(nil),                  // 88: yorkie.v1.ChannelSummary
+	(*Change)(nil),                          // 89: yorkie.v1.Change
+	(*Rule)(nil),                            // 90: yorkie.v1.Rule
+	(*Schema)(nil),                          // 91: yorkie.v1.Schema
+	(*RevisionSummary)(nil),                 // 92: yorkie.v1.RevisionSummary
 }
 var file_yorkie_v1_admin_proto_depIdxs = []int32{
 	0,  // 0: yorkie.v1.CreateInviteRequest.expire_option:type_name -> yorkie.v1.InviteExpireOption
-	78, // 1: yorkie.v1.AcceptInviteResponse.member:type_name -> yorkie.v1.Member
-	79, // 2: yorkie.v1.SignUpResponse.user:type_name -> yorkie.v1.User
-	80, // 3: yorkie.v1.CreateProjectResponse.project:type_name -> yorkie.v1.Project
-	80, // 4: yorkie.v1.GetProjectResponse.project:type_name -> yorkie.v1.Project
-	80, // 5: yorkie.v1.ListProjectsResponse.projects:type_name -> yorkie.v1.Project
-	81, // 6: yorkie.v1.UpdateProjectRequest.fields:type_name -> yorkie.v1.UpdatableProjectFields
-	80, // 7: yorkie.v1.UpdateProjectResponse.project:type_name -> yorkie.v1.Project
+	80, // 1: yorkie.v1.AcceptInviteResponse.member:type_name -> yorkie.v1.Member
+	81, // 2: yorkie.v1.SignUpResponse.user:type_name -> yorkie.v1.User
+	82, // 3: yorkie.v1.CreateProjectResponse.project:type_name -> yorkie.v1.Project
+	82, // 4: yorkie.v1.GetProjectResponse.project:type_name -> yorkie.v1.Project
+	82, // 5: yorkie.v1.ListProjectsResponse.projects:type_name -> yorkie.v1.Project
+	83, // 6: yorkie.v1.UpdateProjectRequest.fields:type_name -> yorkie.v1.UpdatableProjectFields
+	82, // 7: yorkie.v1.UpdateProjectResponse.project:type_name -> yorkie.v1.Project
 	1,  // 8: yorkie.v1.GetProjectStatsRequest.date_range:type_name -> yorkie.v1.GetProjectStatsRequest.DateRange
-	82, // 9: yorkie.v1.GetProjectStatsResponse.active_users:type_name -> yorkie.v1.MetricPoint
-	82, // 10: yorkie.v1.GetProjectStatsResponse.active_channels:type_name -> yorkie.v1.MetricPoint
-	82, // 11: yorkie.v1.GetProjectStatsResponse.sessions:type_name -> yorkie.v1.MetricPoint
-	82, // 12: yorkie.v1.GetProjectStatsResponse.peak_sessions_per_channel:type_name -> yorkie.v1.MetricPoint
-	82, // 13: yorkie.v1.GetProjectStatsResponse.active_documents:type_name -> yorkie.v1.MetricPoint
-	82, // 14: yorkie.v1.GetProjectStatsResponse.active_clients:type_name -> yorkie.v1.MetricPoint
-	83, // 15: yorkie.v1.GetProjectStatsResponse.stats_updated_at:type_name -> google.protobuf.Timestamp
-	78, // 16: yorkie.v1.ListMembersResponse.members:type_name -> yorkie.v1.Member
-	78, // 17: yorkie.v1.UpdateMemberRoleResponse.member:type_name -> yorkie.v1.Member
-	84, // 18: yorkie.v1.CreateDocumentResponse.document:type_name -> yorkie.v1.DocumentSummary
-	84, // 19: yorkie.v1.ListDocumentsResponse.documents:type_name -> yorkie.v1.DocumentSummary
-	84, // 20: yorkie.v1.GetDocumentResponse.document:type_name -> yorkie.v1.DocumentSummary
-	84, // 21: yorkie.v1.GetDocumentsResponse.documents:type_name -> yorkie.v1.DocumentSummary
-	84, // 22: yorkie.v1.UpdateDocumentResponse.document:type_name -> yorkie.v1.DocumentSummary
-	85, // 23: yorkie.v1.GetSnapshotMetaResponse.version_vector:type_name -> yorkie.v1.VersionVector
-	84, // 24: yorkie.v1.SearchDocumentsResponse.documents:type_name -> yorkie.v1.DocumentSummary
-	86, // 25: yorkie.v1.ListChannelsResponse.channels:type_name -> yorkie.v1.ChannelSummary
-	86, // 26: yorkie.v1.GetChannelsResponse.channels:type_name -> yorkie.v1.ChannelSummary
-	87, // 27: yorkie.v1.ListChangesResponse.changes:type_name -> yorkie.v1.Change
-	88, // 28: yorkie.v1.CreateSchemaRequest.rules:type_name -> yorkie.v1.Rule
-	89, // 29: yorkie.v1.CreateSchemaResponse.schema:type_name -> yorkie.v1.Schema
-	89, // 30: yorkie.v1.ListSchemasResponse.schemas:type_name -> yorkie.v1.Schema
-	89, // 31: yorkie.v1.GetSchemaResponse.schema:type_name -> yorkie.v1.Schema
-	89, // 32: yorkie.v1.GetSchemasResponse.schemas:type_name -> yorkie.v1.Schema
-	80, // 33: yorkie.v1.RotateProjectKeysResponse.project:type_name -> yorkie.v1.Project
-	90, // 34: yorkie.v1.ListRevisionsByAdminResponse.revisions:type_name -> yorkie.v1.RevisionSummary
-	90, // 35: yorkie.v1.GetRevisionByAdminResponse.revision:type_name -> yorkie.v1.RevisionSummary
-	6,  // 36: yorkie.v1.AdminService.SignUp:input_type -> yorkie.v1.SignUpRequest
-	8,  // 37: yorkie.v1.AdminService.LogIn:input_type -> yorkie.v1.LogInRequest
-	10, // 38: yorkie.v1.AdminService.DeleteAccount:input_type -> yorkie.v1.DeleteAccountRequest
-	12, // 39: yorkie.v1.AdminService.ChangePassword:input_type -> yorkie.v1.ChangePasswordRequest
-	14, // 40: yorkie.v1.AdminService.CreateProject:input_type -> yorkie.v1.CreateProjectRequest
-	18, // 41: yorkie.v1.AdminService.ListProjects:input_type -> yorkie.v1.ListProjectsRequest
-	16, // 42: yorkie.v1.AdminService.GetProject:input_type -> yorkie.v1.GetProjectRequest
-	22, // 43: yorkie.v1.AdminService.GetProjectStats:input_type -> yorkie.v1.GetProjectStatsRequest
-	20, // 44: yorkie.v1.AdminService.UpdateProject:input_type -> yorkie.v1.UpdateProjectRequest
-	64, // 45: yorkie.v1.AdminService.RotateProjectKeys:input_type -> yorkie.v1.RotateProjectKeysRequest
-	24, // 46: yorkie.v1.AdminService.RemoveMember:input_type -> yorkie.v1.RemoveMemberRequest
-	26, // 47: yorkie.v1.AdminService.ListMembers:input_type -> yorkie.v1.ListMembersRequest
-	28, // 48: yorkie.v1.AdminService.UpdateMemberRole:input_type -> yorkie.v1.UpdateMemberRoleRequest
-	2,  // 49: yorkie.v1.AdminService.CreateInvite:input_type -> yorkie.v1.CreateInviteRequest
-	4,  // 50: yorkie.v1.AdminService.AcceptInvite:input_type -> yorkie.v1.AcceptInviteRequest
-	30, // 51: yorkie.v1.AdminService.CreateDocument:input_type -> yorkie.v1.CreateDocumentRequest
-	32, // 52: yorkie.v1.AdminService.ListDocuments:input_type -> yorkie.v1.ListDocumentsRequest
-	34, // 53: yorkie.v1.AdminService.GetDocument:input_type -> yorkie.v1.GetDocumentRequest
-	36, // 54: yorkie.v1.AdminService.GetDocuments:input_type -> yorkie.v1.GetDocumentsRequest
-	44, // 55: yorkie.v1.AdminService.SearchDocuments:input_type -> yorkie.v1.SearchDocumentsRequest
-	38, // 56: yorkie.v1.AdminService.UpdateDocument:input_type -> yorkie.v1.UpdateDocumentRequest
-	40, // 57: yorkie.v1.AdminService.RemoveDocumentByAdmin:input_type -> yorkie.v1.RemoveDocumentByAdminRequest
-	42, // 58: yorkie.v1.AdminService.GetSnapshotMeta:input_type -> yorkie.v1.GetSnapshotMetaRequest
-	50, // 59: yorkie.v1.AdminService.ListChanges:input_type -> yorkie.v1.ListChangesRequest
-	52, // 60: yorkie.v1.AdminService.CreateSchema:input_type -> yorkie.v1.CreateSchemaRequest
-	54, // 61: yorkie.v1.AdminService.ListSchemas:input_type -> yorkie.v1.ListSchemasRequest
-	56, // 62: yorkie.v1.AdminService.GetSchema:input_type -> yorkie.v1.GetSchemaRequest
-	58, // 63: yorkie.v1.AdminService.GetSchemas:input_type -> yorkie.v1.GetSchemasRequest
-	60, // 64: yorkie.v1.AdminService.RemoveSchema:input_type -> yorkie.v1.RemoveSchemaRequest
-	66, // 65: yorkie.v1.AdminService.ListRevisionsByAdmin:input_type -> yorkie.v1.ListRevisionsByAdminRequest
-	68, // 66: yorkie.v1.AdminService.GetRevisionByAdmin:input_type -> yorkie.v1.GetRevisionByAdminRequest
-	70, // 67: yorkie.v1.AdminService.RestoreRevisionByAdmin:input_type -> yorkie.v1.RestoreRevisionByAdminRequest
-	46, // 68: yorkie.v1.AdminService.ListChannels:input_type -> yorkie.v1.ListChannelsRequest
-	48, // 69: yorkie.v1.AdminService.GetChannels:input_type -> yorkie.v1.GetChannelsRequest
-	74, // 70: yorkie.v1.AdminService.BroadcastByAdmin:input_type -> yorkie.v1.BroadcastByAdminRequest
-	76, // 71: yorkie.v1.AdminService.RevalidateAccess:input_type -> yorkie.v1.RevalidateAccessRequest
-	62, // 72: yorkie.v1.AdminService.GetServerVersion:input_type -> yorkie.v1.GetServerVersionRequest
-	72, // 73: yorkie.v1.AdminService.CompactDocumentByAdmin:input_type -> yorkie.v1.CompactDocumentByAdminRequest
-	7,  // 74: yorkie.v1.AdminService.SignUp:output_type -> yorkie.v1.SignUpResponse
-	9,  // 75: yorkie.v1.AdminService.LogIn:output_type -> yorkie.v1.LogInResponse
-	11, // 76: yorkie.v1.AdminService.DeleteAccount:output_type -> yorkie.v1.DeleteAccountResponse
-	13, // 77: yorkie.v1.AdminService.ChangePassword:output_type -> yorkie.v1.ChangePasswordResponse
-	15, // 78: yorkie.v1.AdminService.CreateProject:output_type -> yorkie.v1.CreateProjectResponse
-	19, // 79: yorkie.v1.AdminService.ListProjects:output_type -> yorkie.v1.ListProjectsResponse
-	17, // 80: yorkie.v1.AdminService.GetProject:output_type -> yorkie.v1.GetProjectResponse
-	23, // 81: yorkie.v1.AdminService.GetProjectStats:output_type -> yorkie.v1.GetProjectStatsResponse
-	21, // 82: yorkie.v1.AdminService.UpdateProject:output_type -> yorkie.v1.UpdateProjectResponse
-	65, // 83: yorkie.v1.AdminService.RotateProjectKeys:output_type -> yorkie.v1.RotateProjectKeysResponse
-	25, // 84: yorkie.v1.AdminService.RemoveMember:output_type -> yorkie.v1.RemoveMemberResponse
-	27, // 85: yorkie.v1.AdminService.ListMembers:output_type -> yorkie.v1.ListMembersResponse
-	29, // 86: yorkie.v1.AdminService.UpdateMemberRole:output_type -> yorkie.v1.UpdateMemberRoleResponse
-	3,  // 87: yorkie.v1.AdminService.CreateInvite:output_type -> yorkie.v1.CreateInviteResponse
-	5,  // 88: yorkie.v1.AdminService.AcceptInvite:output_type -> yorkie.v1.AcceptInviteResponse
-	31, // 89: yorkie.v1.AdminService.CreateDocument:output_type -> yorkie.v1.CreateDocumentResponse
-	33, // 90: yorkie.v1.AdminService.ListDocuments:output_type -> yorkie.v1.ListDocumentsResponse
-	35, // 91: yorkie.v1.AdminService.GetDocument:output_type -> yorkie.v1.GetDocumentResponse
-	37, // 92: yorkie.v1.AdminService.GetDocuments:output_type -> yorkie.v1.GetDocumentsResponse
-	45, // 93: yorkie.v1.AdminService.SearchDocuments:output_type -> yorkie.v1.SearchDocumentsResponse
-	39, // 94: yorkie.v1.AdminService.UpdateDocument:output_type -> yorkie.v1.UpdateDocumentResponse
-	41, // 95: yorkie.v1.AdminService.RemoveDocumentByAdmin:output_type -> yorkie.v1.RemoveDocumentByAdminResponse
-	43, // 96: yorkie.v1.AdminService.GetSnapshotMeta:output_type -> yorkie.v1.GetSnapshotMetaResponse
-	51, // 97: yorkie.v1.AdminService.ListChanges:output_type -> yorkie.v1.ListChangesResponse
-	53, // 98: yorkie.v1.AdminService.CreateSchema:output_type -> yorkie.v1.CreateSchemaResponse
-	55, // 99: yorkie.v1.AdminService.ListSchemas:output_type -> yorkie.v1.ListSchemasResponse
-	57, // 100: yorkie.v1.AdminService.GetSchema:output_type -> yorkie.v1.GetSchemaResponse
-	59, // 101: yorkie.v1.AdminService.GetSchemas:output_type -> yorkie.v1.GetSchemasResponse
-	61, // 102: yorkie.v1.AdminService.RemoveSchema:output_type -> yorkie.v1.RemoveSchemaResponse
-	67, // 103: yorkie.v1.AdminService.ListRevisionsByAdmin:output_type -> yorkie.v1.ListRevisionsByAdminResponse
-	69, // 104: yorkie.v1.AdminService.GetRevisionByAdmin:output_type -> yorkie.v1.GetRevisionByAdminResponse
-	71, // 105: yorkie.v1.AdminService.RestoreRevisionByAdmin:output_type -> yorkie.v1.RestoreRevisionByAdminResponse
-	47, // 106: yorkie.v1.AdminService.ListChannels:output_type -> yorkie.v1.ListChannelsResponse
-	49, // 107: yorkie.v1.AdminService.GetChannels:output_type -> yorkie.v1.GetChannelsResponse
-	75, // 108: yorkie.v1.AdminService.BroadcastByAdmin:output_type -> yorkie.v1.BroadcastByAdminResponse
-	77, // 109: yorkie.v1.AdminService.RevalidateAccess:output_type -> yorkie.v1.RevalidateAccessResponse
-	63, // 110: yorkie.v1.AdminService.GetServerVersion:output_type -> yorkie.v1.GetServerVersionResponse
-	73, // 111: yorkie.v1.AdminService.CompactDocumentByAdmin:output_type -> yorkie.v1.CompactDocumentByAdminResponse
-	74, // [74:112] is the sub-list for method output_type
-	36, // [36:74] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	84, // 9: yorkie.v1.GetProjectStatsResponse.active_users:type_name -> yorkie.v1.MetricPoint
+	84, // 10: yorkie.v1.GetProjectStatsResponse.active_channels:type_name -> yorkie.v1.MetricPoint
+	84, // 11: yorkie.v1.GetProjectStatsResponse.sessions:type_name -> yorkie.v1.MetricPoint
+	84, // 12: yorkie.v1.GetProjectStatsResponse.peak_sessions_per_channel:type_name -> yorkie.v1.MetricPoint
+	84, // 13: yorkie.v1.GetProjectStatsResponse.active_documents:type_name -> yorkie.v1.MetricPoint
+	84, // 14: yorkie.v1.GetProjectStatsResponse.active_clients:type_name -> yorkie.v1.MetricPoint
+	85, // 15: yorkie.v1.GetProjectStatsResponse.stats_updated_at:type_name -> google.protobuf.Timestamp
+	80, // 16: yorkie.v1.ListMembersResponse.members:type_name -> yorkie.v1.Member
+	80, // 17: yorkie.v1.UpdateMemberRoleResponse.member:type_name -> yorkie.v1.Member
+	86, // 18: yorkie.v1.CreateDocumentResponse.document:type_name -> yorkie.v1.DocumentSummary
+	86, // 19: yorkie.v1.ListDocumentsResponse.documents:type_name -> yorkie.v1.DocumentSummary
+	86, // 20: yorkie.v1.GetDocumentResponse.document:type_name -> yorkie.v1.DocumentSummary
+	86, // 21: yorkie.v1.GetDocumentsResponse.documents:type_name -> yorkie.v1.DocumentSummary
+	86, // 22: yorkie.v1.UpdateDocumentResponse.document:type_name -> yorkie.v1.DocumentSummary
+	87, // 23: yorkie.v1.GetSnapshotMetaResponse.version_vector:type_name -> yorkie.v1.VersionVector
+	86, // 24: yorkie.v1.SearchDocumentsResponse.documents:type_name -> yorkie.v1.DocumentSummary
+	88, // 25: yorkie.v1.ListChannelsResponse.channels:type_name -> yorkie.v1.ChannelSummary
+	88, // 26: yorkie.v1.GetChannelsResponse.channels:type_name -> yorkie.v1.ChannelSummary
+	89, // 27: yorkie.v1.ListChangesResponse.changes:type_name -> yorkie.v1.Change
+	90, // 28: yorkie.v1.CreateSchemaRequest.rules:type_name -> yorkie.v1.Rule
+	91, // 29: yorkie.v1.CreateSchemaResponse.schema:type_name -> yorkie.v1.Schema
+	91, // 30: yorkie.v1.ListSchemasResponse.schemas:type_name -> yorkie.v1.Schema
+	91, // 31: yorkie.v1.GetSchemaResponse.schema:type_name -> yorkie.v1.Schema
+	91, // 32: yorkie.v1.GetSchemasResponse.schemas:type_name -> yorkie.v1.Schema
+	82, // 33: yorkie.v1.RotateProjectKeysResponse.project:type_name -> yorkie.v1.Project
+	82, // 34: yorkie.v1.RotateWebhookSigningKeyResponse.project:type_name -> yorkie.v1.Project
+	92, // 35: yorkie.v1.ListRevisionsByAdminResponse.revisions:type_name -> yorkie.v1.RevisionSummary
+	92, // 36: yorkie.v1.GetRevisionByAdminResponse.revision:type_name -> yorkie.v1.RevisionSummary
+	6,  // 37: yorkie.v1.AdminService.SignUp:input_type -> yorkie.v1.SignUpRequest
+	8,  // 38: yorkie.v1.AdminService.LogIn:input_type -> yorkie.v1.LogInRequest
+	10, // 39: yorkie.v1.AdminService.DeleteAccount:input_type -> yorkie.v1.DeleteAccountRequest
+	12, // 40: yorkie.v1.AdminService.ChangePassword:input_type -> yorkie.v1.ChangePasswordRequest
+	14, // 41: yorkie.v1.AdminService.CreateProject:input_type -> yorkie.v1.CreateProjectRequest
+	18, // 42: yorkie.v1.AdminService.ListProjects:input_type -> yorkie.v1.ListProjectsRequest
+	16, // 43: yorkie.v1.AdminService.GetProject:input_type -> yorkie.v1.GetProjectRequest
+	22, // 44: yorkie.v1.AdminService.GetProjectStats:input_type -> yorkie.v1.GetProjectStatsRequest
+	20, // 45: yorkie.v1.AdminService.UpdateProject:input_type -> yorkie.v1.UpdateProjectRequest
+	64, // 46: yorkie.v1.AdminService.RotateProjectKeys:input_type -> yorkie.v1.RotateProjectKeysRequest
+	66, // 47: yorkie.v1.AdminService.RotateWebhookSigningKey:input_type -> yorkie.v1.RotateWebhookSigningKeyRequest
+	24, // 48: yorkie.v1.AdminService.RemoveMember:input_type -> yorkie.v1.RemoveMemberRequest
+	26, // 49: yorkie.v1.AdminService.ListMembers:input_type -> yorkie.v1.ListMembersRequest
+	28, // 50: yorkie.v1.AdminService.UpdateMemberRole:input_type -> yorkie.v1.UpdateMemberRoleRequest
+	2,  // 51: yorkie.v1.AdminService.CreateInvite:input_type -> yorkie.v1.CreateInviteRequest
+	4,  // 52: yorkie.v1.AdminService.AcceptInvite:input_type -> yorkie.v1.AcceptInviteRequest
+	30, // 53: yorkie.v1.AdminService.CreateDocument:input_type -> yorkie.v1.CreateDocumentRequest
+	32, // 54: yorkie.v1.AdminService.ListDocuments:input_type -> yorkie.v1.ListDocumentsRequest
+	34, // 55: yorkie.v1.AdminService.GetDocument:input_type -> yorkie.v1.GetDocumentRequest
+	36, // 56: yorkie.v1.AdminService.GetDocuments:input_type -> yorkie.v1.GetDocumentsRequest
+	44, // 57: yorkie.v1.AdminService.SearchDocuments:input_type -> yorkie.v1.SearchDocumentsRequest
+	38, // 58: yorkie.v1.AdminService.UpdateDocument:input_type -> yorkie.v1.UpdateDocumentRequest
+	40, // 59: yorkie.v1.AdminService.RemoveDocumentByAdmin:input_type -> yorkie.v1.RemoveDocumentByAdminRequest
+	42, // 60: yorkie.v1.AdminService.GetSnapshotMeta:input_type -> yorkie.v1.GetSnapshotMetaRequest
+	50, // 61: yorkie.v1.AdminService.ListChanges:input_type -> yorkie.v1.ListChangesRequest
+	52, // 62: yorkie.v1.AdminService.CreateSchema:input_type -> yorkie.v1.CreateSchemaRequest
+	54, // 63: yorkie.v1.AdminService.ListSchemas:input_type -> yorkie.v1.ListSchemasRequest
+	56, // 64: yorkie.v1.AdminService.GetSchema:input_type -> yorkie.v1.GetSchemaRequest
+	58, // 65: yorkie.v1.AdminService.GetSchemas:input_type -> yorkie.v1.GetSchemasRequest
+	60, // 66: yorkie.v1.AdminService.RemoveSchema:input_type -> yorkie.v1.RemoveSchemaRequest
+	68, // 67: yorkie.v1.AdminService.ListRevisionsByAdmin:input_type -> yorkie.v1.ListRevisionsByAdminRequest
+	70, // 68: yorkie.v1.AdminService.GetRevisionByAdmin:input_type -> yorkie.v1.GetRevisionByAdminRequest
+	72, // 69: yorkie.v1.AdminService.RestoreRevisionByAdmin:input_type -> yorkie.v1.RestoreRevisionByAdminRequest
+	46, // 70: yorkie.v1.AdminService.ListChannels:input_type -> yorkie.v1.ListChannelsRequest
+	48, // 71: yorkie.v1.AdminService.GetChannels:input_type -> yorkie.v1.GetChannelsRequest
+	76, // 72: yorkie.v1.AdminService.BroadcastByAdmin:input_type -> yorkie.v1.BroadcastByAdminRequest
+	78, // 73: yorkie.v1.AdminService.RevalidateAccess:input_type -> yorkie.v1.RevalidateAccessRequest
+	62, // 74: yorkie.v1.AdminService.GetServerVersion:input_type -> yorkie.v1.GetServerVersionRequest
+	74, // 75: yorkie.v1.AdminService.CompactDocumentByAdmin:input_type -> yorkie.v1.CompactDocumentByAdminRequest
+	7,  // 76: yorkie.v1.AdminService.SignUp:output_type -> yorkie.v1.SignUpResponse
+	9,  // 77: yorkie.v1.AdminService.LogIn:output_type -> yorkie.v1.LogInResponse
+	11, // 78: yorkie.v1.AdminService.DeleteAccount:output_type -> yorkie.v1.DeleteAccountResponse
+	13, // 79: yorkie.v1.AdminService.ChangePassword:output_type -> yorkie.v1.ChangePasswordResponse
+	15, // 80: yorkie.v1.AdminService.CreateProject:output_type -> yorkie.v1.CreateProjectResponse
+	19, // 81: yorkie.v1.AdminService.ListProjects:output_type -> yorkie.v1.ListProjectsResponse
+	17, // 82: yorkie.v1.AdminService.GetProject:output_type -> yorkie.v1.GetProjectResponse
+	23, // 83: yorkie.v1.AdminService.GetProjectStats:output_type -> yorkie.v1.GetProjectStatsResponse
+	21, // 84: yorkie.v1.AdminService.UpdateProject:output_type -> yorkie.v1.UpdateProjectResponse
+	65, // 85: yorkie.v1.AdminService.RotateProjectKeys:output_type -> yorkie.v1.RotateProjectKeysResponse
+	67, // 86: yorkie.v1.AdminService.RotateWebhookSigningKey:output_type -> yorkie.v1.RotateWebhookSigningKeyResponse
+	25, // 87: yorkie.v1.AdminService.RemoveMember:output_type -> yorkie.v1.RemoveMemberResponse
+	27, // 88: yorkie.v1.AdminService.ListMembers:output_type -> yorkie.v1.ListMembersResponse
+	29, // 89: yorkie.v1.AdminService.UpdateMemberRole:output_type -> yorkie.v1.UpdateMemberRoleResponse
+	3,  // 90: yorkie.v1.AdminService.CreateInvite:output_type -> yorkie.v1.CreateInviteResponse
+	5,  // 91: yorkie.v1.AdminService.AcceptInvite:output_type -> yorkie.v1.AcceptInviteResponse
+	31, // 92: yorkie.v1.AdminService.CreateDocument:output_type -> yorkie.v1.CreateDocumentResponse
+	33, // 93: yorkie.v1.AdminService.ListDocuments:output_type -> yorkie.v1.ListDocumentsResponse
+	35, // 94: yorkie.v1.AdminService.GetDocument:output_type -> yorkie.v1.GetDocumentResponse
+	37, // 95: yorkie.v1.AdminService.GetDocuments:output_type -> yorkie.v1.GetDocumentsResponse
+	45, // 96: yorkie.v1.AdminService.SearchDocuments:output_type -> yorkie.v1.SearchDocumentsResponse
+	39, // 97: yorkie.v1.AdminService.UpdateDocument:output_type -> yorkie.v1.UpdateDocumentResponse
+	41, // 98: yorkie.v1.AdminService.RemoveDocumentByAdmin:output_type -> yorkie.v1.RemoveDocumentByAdminResponse
+	43, // 99: yorkie.v1.AdminService.GetSnapshotMeta:output_type -> yorkie.v1.GetSnapshotMetaResponse
+	51, // 100: yorkie.v1.AdminService.ListChanges:output_type -> yorkie.v1.ListChangesResponse
+	53, // 101: yorkie.v1.AdminService.CreateSchema:output_type -> yorkie.v1.CreateSchemaResponse
+	55, // 102: yorkie.v1.AdminService.ListSchemas:output_type -> yorkie.v1.ListSchemasResponse
+	57, // 103: yorkie.v1.AdminService.GetSchema:output_type -> yorkie.v1.GetSchemaResponse
+	59, // 104: yorkie.v1.AdminService.GetSchemas:output_type -> yorkie.v1.GetSchemasResponse
+	61, // 105: yorkie.v1.AdminService.RemoveSchema:output_type -> yorkie.v1.RemoveSchemaResponse
+	69, // 106: yorkie.v1.AdminService.ListRevisionsByAdmin:output_type -> yorkie.v1.ListRevisionsByAdminResponse
+	71, // 107: yorkie.v1.AdminService.GetRevisionByAdmin:output_type -> yorkie.v1.GetRevisionByAdminResponse
+	73, // 108: yorkie.v1.AdminService.RestoreRevisionByAdmin:output_type -> yorkie.v1.RestoreRevisionByAdminResponse
+	47, // 109: yorkie.v1.AdminService.ListChannels:output_type -> yorkie.v1.ListChannelsResponse
+	49, // 110: yorkie.v1.AdminService.GetChannels:output_type -> yorkie.v1.GetChannelsResponse
+	77, // 111: yorkie.v1.AdminService.BroadcastByAdmin:output_type -> yorkie.v1.BroadcastByAdminResponse
+	79, // 112: yorkie.v1.AdminService.RevalidateAccess:output_type -> yorkie.v1.RevalidateAccessResponse
+	63, // 113: yorkie.v1.AdminService.GetServerVersion:output_type -> yorkie.v1.GetServerVersionResponse
+	75, // 114: yorkie.v1.AdminService.CompactDocumentByAdmin:output_type -> yorkie.v1.CompactDocumentByAdminResponse
+	76, // [76:115] is the sub-list for method output_type
+	37, // [37:76] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_yorkie_v1_admin_proto_init() }
@@ -4448,7 +4546,7 @@ func file_yorkie_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_yorkie_v1_admin_proto_rawDesc), len(file_yorkie_v1_admin_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   76,
+			NumMessages:   78,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

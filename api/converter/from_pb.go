@@ -126,6 +126,7 @@ func FromProject(pbProject *api.Project) *types.Project {
 		AllowedOrigins:              pbProject.AllowedOrigins,
 		PublicKey:                   pbProject.PublicKey,
 		SecretKey:                   pbProject.SecretKey,
+		WebhookSigningKey:           pbProject.WebhookSigningKey,
 		CreatedAt:                   pbProject.CreatedAt.AsTime(),
 		UpdatedAt:                   pbProject.UpdatedAt.AsTime(),
 	}

@@ -102,6 +102,12 @@ func TestDB(t *testing.T) {
 		testcases.RunCreateProjectInfoDefaultsTest(t, db)
 	})
 
+	t.Run("RotateProjectKeys test", func(t *testing.T) {
+		testcases.RunRotateProjectKeysTest(t, db, func(t *testing.T, id types.ID) {
+			assert.NoError(t, db.ClearWebhookSigningKey(id))
+		})
+	})
+
 	t.Run("ListMemberInfos test", func(t *testing.T) {
 		testcases.RunListMemberInfosTest(t, db)
 	})

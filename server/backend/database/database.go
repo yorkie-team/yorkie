@@ -165,12 +165,23 @@ type Database interface {
 		fields *types.UpdatableProjectFields,
 	) (*ProjectInfo, error)
 
-	// RotateProjectKeys rotates the API keys of the project.
+	// RotateProjectKeys rotates the API keys of the project. When the project
+	// has no webhook signing key yet, the secret key it replaces becomes the
+	// signing key in the same write, so the webhooks keep their signature. A
+	// signing key already set is left as it is.
 	RotateProjectKeys(
 		ctx context.Context,
 		id types.ID,
 		publicKey string,
 		secretKey string,
+	) (*ProjectInfo, *ProjectInfo, error)
+
+	// RotateWebhookSigningKey replaces the webhook signing key of the project
+	// and returns the project after and before the change.
+	RotateWebhookSigningKey(
+		ctx context.Context,
+		id types.ID,
+		signingKey string,
 	) (*ProjectInfo, *ProjectInfo, error)
 
 	// CreateUserInfo creates a new user.

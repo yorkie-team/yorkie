@@ -1960,12 +1960,16 @@ type Project struct {
 	ChannelSessionTtl           string                 `protobuf:"bytes,28,opt,name=channel_session_ttl,json=channelSessionTtl,proto3" json:"channel_session_ttl,omitempty"`
 	// channel_batch_window is the project's batch window for channel events
 	// (a Go duration within [0s, 1s]); empty means the server default.
-	ChannelBatchWindow string                 `protobuf:"bytes,29,opt,name=channel_batch_window,json=channelBatchWindow,proto3" json:"channel_batch_window,omitempty"`
-	AllowedOrigins     []string               `protobuf:"bytes,14,rep,name=allowed_origins,json=allowedOrigins,proto3" json:"allowed_origins,omitempty"`
-	CreatedAt          *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt          *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	ChannelBatchWindow string `protobuf:"bytes,29,opt,name=channel_batch_window,json=channelBatchWindow,proto3" json:"channel_batch_window,omitempty"`
+	// webhook_signing_key is the HMAC-SHA256 key of the X-Signature-256 header
+	// on event and auth webhook requests. Empty on a project created before it
+	// existed, whose webhooks are then signed with secret_key.
+	WebhookSigningKey string                 `protobuf:"bytes,30,opt,name=webhook_signing_key,json=webhookSigningKey,proto3" json:"webhook_signing_key,omitempty"`
+	AllowedOrigins    []string               `protobuf:"bytes,14,rep,name=allowed_origins,json=allowedOrigins,proto3" json:"allowed_origins,omitempty"`
+	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt         *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Project) Reset() {
@@ -2176,6 +2180,13 @@ func (x *Project) GetChannelSessionTtl() string {
 func (x *Project) GetChannelBatchWindow() string {
 	if x != nil {
 		return x.ChannelBatchWindow
+	}
+	return ""
+}
+
+func (x *Project) GetWebhookSigningKey() string {
+	if x != nil {
+		return x.WebhookSigningKey
 	}
 	return ""
 }
@@ -5526,7 +5537,7 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\busername\x18\x04 \x01(\tR\busername\x12\x12\n" +
 	"\x04role\x18\x05 \x01(\tR\x04role\x129\n" +
 	"\n" +
-	"invited_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tinvitedAt\"\xe1\v\n" +
+	"invited_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tinvitedAt\"\x91\f\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -5556,7 +5567,8 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\x10remove_on_detach\x18\x10 \x01(\bR\x0eremoveOnDetach\x122\n" +
 	"\x15auto_revision_enabled\x18\x1b \x01(\bR\x13autoRevisionEnabled\x12.\n" +
 	"\x13channel_session_ttl\x18\x1c \x01(\tR\x11channelSessionTtl\x120\n" +
-	"\x14channel_batch_window\x18\x1d \x01(\tR\x12channelBatchWindow\x12'\n" +
+	"\x14channel_batch_window\x18\x1d \x01(\tR\x12channelBatchWindow\x12.\n" +
+	"\x13webhook_signing_key\x18\x1e \x01(\tR\x11webhookSigningKey\x12'\n" +
 	"\x0fallowed_origins\x18\x0e \x03(\tR\x0eallowedOrigins\x129\n" +
 	"\n" +
 	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +

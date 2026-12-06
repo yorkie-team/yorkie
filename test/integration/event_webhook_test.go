@@ -100,7 +100,7 @@ func TestRegisterEventWebhook(t *testing.T) {
 	assert.NoError(t, err)
 
 	doc := document.New(helper.TestKey(t))
-	userServer, getReqCnt := newWebhookServer(t, project.SecretKey, doc.Key().String())
+	userServer, getReqCnt := newWebhookServer(t, project.WebhookSigningKey, doc.Key().String())
 
 	cli := newActivatedClient(t, ctx, svr.RPCAddr(), project.PublicKey)
 
@@ -169,7 +169,7 @@ func TestDocRootChangedEventWebhook(t *testing.T) {
 		assert.NoError(t, err)
 
 		doc := document.New(helper.TestKey(t))
-		userServer, getReqCnt := newWebhookServer(t, project.SecretKey, doc.Key().String())
+		userServer, getReqCnt := newWebhookServer(t, project.WebhookSigningKey, doc.Key().String())
 
 		project.EventWebhookURL = userServer.URL
 		_, err = adminCli.UpdateProject(ctx, project.ID.String(), &types.UpdatableProjectFields{
@@ -206,7 +206,7 @@ func TestDocRootChangedEventWebhook(t *testing.T) {
 		assert.NoError(t, err)
 
 		doc := document.New(helper.TestKey(t))
-		userServer, getReqCnt := newWebhookServer(t, project.SecretKey, doc.Key().String())
+		userServer, getReqCnt := newWebhookServer(t, project.WebhookSigningKey, doc.Key().String())
 
 		project.EventWebhookURL = userServer.URL
 		_, err = adminCli.UpdateProject(ctx, project.ID.String(), &types.UpdatableProjectFields{
@@ -243,7 +243,7 @@ func TestDocRootChangedEventWebhook(t *testing.T) {
 		assert.NoError(t, err)
 
 		doc := document.New(helper.TestKey(t))
-		userServer, getReqCnt := newWebhookServer(t, project.SecretKey, doc.Key().String())
+		userServer, getReqCnt := newWebhookServer(t, project.WebhookSigningKey, doc.Key().String())
 
 		project.EventWebhookURL = userServer.URL
 		_, err = adminCli.UpdateProject(ctx, project.ID.String(), &types.UpdatableProjectFields{
@@ -295,7 +295,7 @@ func TestEventWebhookThrottling(t *testing.T) {
 	assert.NoError(t, err)
 
 	doc := document.New(helper.TestKey(t))
-	userServer, getReqCnt := newWebhookServer(t, project.SecretKey, doc.Key().String())
+	userServer, getReqCnt := newWebhookServer(t, project.WebhookSigningKey, doc.Key().String())
 	_, err = adminCli.UpdateProject(ctx, project.ID.String(), &types.UpdatableProjectFields{
 		EventWebhookURL:    &userServer.URL,
 		EventWebhookEvents: &[]string{string(types.DocRootChanged)},
@@ -361,7 +361,7 @@ func TestCloseEventManager(t *testing.T) {
 	assert.NoError(t, err)
 
 	doc := document.New(helper.TestKey(t))
-	userServer, getReqCnt := newWebhookServer(t, project.SecretKey, doc.Key().String())
+	userServer, getReqCnt := newWebhookServer(t, project.WebhookSigningKey, doc.Key().String())
 	_, err = adminCli.UpdateProject(ctx, project.ID.String(), &types.UpdatableProjectFields{
 		EventWebhookURL:    &userServer.URL,
 		EventWebhookEvents: &[]string{string(types.DocRootChanged)},

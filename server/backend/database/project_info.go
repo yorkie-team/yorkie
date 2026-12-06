@@ -74,6 +74,11 @@ type ProjectInfo struct {
 	// SecretKey is the secret key of this project.
 	SecretKey string `bson:"secret_key"`
 
+	// WebhookSigningKey is the HMAC key that signs this project's event and
+	// auth webhook requests. It is empty on a project created before the field
+	// existed; see types.Project.SigningKey for the fallback.
+	WebhookSigningKey string `bson:"webhook_signing_key"`
+
 	// AuthWebhookURL is the url of the authorization webhook.
 	AuthWebhookURL string `bson:"auth_webhook_url"`
 
@@ -195,6 +200,7 @@ func NewProjectInfo(name string, owner types.ID) *ProjectInfo {
 		AutoRevisionEnabled:         true,
 		PublicKey:                   shortuuid.New(),
 		SecretKey:                   shortuuid.New(),
+		WebhookSigningKey:           shortuuid.New(),
 		CreatedAt:                   now,
 		UpdatedAt:                   now,
 	}
@@ -212,6 +218,7 @@ func (i *ProjectInfo) DeepCopy() *ProjectInfo {
 		Owner:                       i.Owner,
 		PublicKey:                   i.PublicKey,
 		SecretKey:                   i.SecretKey,
+		WebhookSigningKey:           i.WebhookSigningKey,
 		AuthWebhookURL:              i.AuthWebhookURL,
 		AuthWebhookMethods:          i.AuthWebhookMethods,
 		AuthWebhookMaxRetries:       i.AuthWebhookMaxRetries,
@@ -350,6 +357,7 @@ func (i *ProjectInfo) ToProject() *types.Project {
 		AllowedOrigins:              i.AllowedOrigins,
 		PublicKey:                   i.PublicKey,
 		SecretKey:                   i.SecretKey,
+		WebhookSigningKey:           i.WebhookSigningKey,
 		CreatedAt:                   i.CreatedAt,
 		UpdatedAt:                   i.UpdatedAt,
 	}

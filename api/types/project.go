@@ -137,6 +137,10 @@ type Project struct {
 	// SecretKey is the secret key of this project.
 	SecretKey string `json:"secret_key"`
 
+	// WebhookSigningKey is the HMAC key that signs this project's event and
+	// auth webhook requests. Empty on a project created before it existed.
+	WebhookSigningKey string `json:"webhook_signing_key"`
+
 	// CreatedAt is the time when the project was created.
 	CreatedAt time.Time `json:"created_at"`
 
@@ -144,15 +148,33 @@ type Project struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// WithoutSecretKey returns a copy of the project with the secret key cleared.
+// WithoutSecretKey returns a copy of the project with the secret key and the
+// webhook signing key cleared.
 //
 // The secret key is the whole credential of the project-scoped admin
 // procedures, so it carries the authority of a project admin. A caller that
-// may read the project but not act as its admin must not receive it.
+// may read the project but not act as its admin must not receive it. The
+// signing key goes with it: it is handed out under the same rule, and on a
+// project without one the webhooks are still signed with the secret key.
 func (p *Project) WithoutSecretKey() *Project {
 	redacted := *p
 	redacted.SecretKey = ""
+	redacted.WebhookSigningKey = ""
 	return &redacted
+}
+
+// SigningKey returns the key that signs the project's event and auth webhook
+// requests (the X-Signature-256 header).
+//
+// A project created before WebhookSigningKey existed has none until its keys
+// are rotated, and keeps signing with its secret key so that the receivers
+// already verifying with that value keep working.
+func (p *Project) SigningKey() string {
+	if p.WebhookSigningKey != "" {
+		return p.WebhookSigningKey
+	}
+
+	return p.SecretKey
 }
 
 // RequireAuth returns whether the given method requires authorization.

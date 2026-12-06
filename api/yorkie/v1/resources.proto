@@ -407,6 +407,10 @@ message Project {
   // channel_batch_window is the project's batch window for channel events
   // (a Go duration within [0s, 1s]); empty means the server default.
   string channel_batch_window = 29;
+  // webhook_signing_key is the HMAC-SHA256 key of the X-Signature-256 header
+  // on event and auth webhook requests. Empty on a project created before it
+  // existed, whose webhooks are then signed with secret_key.
+  string webhook_signing_key = 30;
   repeated string allowed_origins = 14;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;

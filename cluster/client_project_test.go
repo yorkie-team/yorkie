@@ -89,6 +89,8 @@ func TestProjectOnTheWire(t *testing.T) {
 		Name:      "test-project",
 		PublicKey: "public-key",
 		SecretKey: "secret-key",
+
+		WebhookSigningKey: "signing-key",
 	}
 	ctx := context.Background()
 
@@ -104,8 +106,10 @@ func TestProjectOnTheWire(t *testing.T) {
 	for _, sent := range recorder.projects {
 		assert.Equal(t, project.ID.String(), sent.Id)
 		assert.Empty(t, sent.SecretKey)
+		assert.Empty(t, sent.WebhookSigningKey)
 	}
 
 	// The caller's project is left as it was.
 	assert.Equal(t, "secret-key", project.SecretKey)
+	assert.Equal(t, "signing-key", project.WebhookSigningKey)
 }
