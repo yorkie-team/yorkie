@@ -800,18 +800,19 @@ func (t *FlatTree) markDirty(ids ...*RGATreeSplitNodeID) {
 // names, and for a token that is the DeepenEnd of deepening markers, those
 // markers. New deepening markers are noted for later changes.
 func (t *FlatTree) markDeepening(start *RGATreeSplitNodeID, tokens []FlatToken, note bool) {
-	if t.view == nil && !note {
-		return
+	if t.view == nil {
+		return // the next view reads deepenEnds again
 	}
 	for i, tok := range tokens {
 		id := NewRGATreeSplitNodeID(start.createdAt, start.offset+i)
 		if m := tok.Marker; m != nil && m.DeepenEnd != nil {
-			if note && t.deepenEnds != nil {
+			if note {
+				// deepenEnds is nil if the line had no deepening when read
 				t.noteDeepenEnd(m, id)
 			}
 			t.markDirty(id, m.DeepenEnd)
 		}
-		if t.view != nil && len(t.deepenEnds) > 0 {
+		if len(t.deepenEnds) > 0 {
 			for _, w := range t.deepenEnds[id.key()] {
 				t.markDirty(w, id)
 			}
