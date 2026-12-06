@@ -80,8 +80,11 @@ same write that replaces the public and secret keys, an empty
 
 - the webhooks are still signed with the value receivers hold, so the
   rotation does not cut them off;
-- that value no longer authenticates the admin API, so receivers stop
-  holding an admin credential without being touched.
+- that value no longer authenticates the admin API once every node has
+  dropped its cached project, so receivers stop holding an admin credential
+  without being touched. A node that missed the invalidation broadcast keeps
+  accepting the old secret key until its cache entry expires; reporting and
+  retrying that failure is a #2236 follow-up.
 
 `RotateProjectKeys` never changes a signing key that is already set. On
 MongoDB the pin is one `FindOneAndUpdate` with an update pipeline, whose
