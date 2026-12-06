@@ -153,3 +153,50 @@ func TestFlatTreePendingRange(t *testing.T) {
 	assert.Empty(t, tree.GCPairs())
 	assert.Equal(t, `<root><p k="v">abc</p><p>def</p></root>`, tree.ToXML())
 }
+
+func TestFlatViewWrapping(t *testing.T) {
+	crdt.FlatTestSchema = &crdt.FlatSchema{
+		Accept: map[string][]string{
+			"root": {"p", "h1", "ul", "table"},
+			"p":    {"text", "span", "img"}, "h1": {"text", "span", "img"},
+			"span": {"text"}, "ul": {"li"}, "li": {"p", "ul"},
+			"table": {"tr"}, "tr": {"td"}, "td": {"p"},
+		},
+		Atomic:   map[string]bool{"img": true},
+		Default:  map[string]string{"root": "p", "ul": "li", "li": "p", "table": "tr", "tr": "td", "td": "p"},
+		Required: map[string]bool{"ul": true, "li": true, "table": true, "tr": true, "td": true},
+	}
+	defer func() { crdt.FlatTestSchema = nil }()
+	block := func(types ...string) []crdt.FlatToken {
+		var out []crdt.FlatToken
+		for i, typ := range types {
+			out = append(out, crdt.FlatToken{Marker: crdt.NewFlatMarker(typ, crdt.IntLevel(i+1))})
+		}
+		return append(out, crdt.FlatToken{Char: 'x'})
+	}
+
+	t.Run("text left at the root gets the default chain", func(t *testing.T) {
+		tree := crdt.NewFlatTree(tick(1), block(crdt.FlatTextType), "root")
+		assert.Equal(t, "<root><p>x</p></root>", tree.ToXML())
+	})
+
+	t.Run("a list item left at the root gets its list", func(t *testing.T) {
+		tree := crdt.NewFlatTree(tick(1), block("li", "p", crdt.FlatTextType), "root")
+		assert.Equal(t, "<root><ul><li><p>x</p></li></ul></root>", tree.ToXML())
+	})
+
+	t.Run("a list item left in a paragraph leaves it for a list", func(t *testing.T) {
+		tokens := append(block("p", crdt.FlatTextType),
+			crdt.FlatToken{Marker: crdt.NewFlatMarker("li", crdt.IntLevel(2))},
+			crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(3))},
+			crdt.FlatToken{Char: 'y'},
+		)
+		tree := crdt.NewFlatTree(tick(1), tokens, "root")
+		assert.Equal(t, "<root><p>x</p><ul><li><p>y</p></li></ul></root>", tree.ToXML())
+	})
+
+	t.Run("an orphan cell gets its table and row", func(t *testing.T) {
+		tree := crdt.NewFlatTree(tick(1), block("td", "p", crdt.FlatTextType), "root")
+		assert.Equal(t, "<root><table><tr><td><p>x</p></td></tr></table></root>", tree.ToXML())
+	})
+}

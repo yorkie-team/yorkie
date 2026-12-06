@@ -223,24 +223,52 @@ func (s *FlatSchema) accepts(parent, child string) bool {
 	return slices.Contains(list, child)
 }
 
-// chain is the default-child chain from parent down to a type that takes
-// child (nil when none).
-func (s *FlatSchema) chain(parent, child string) []string {
+// maxFlatWrapping is the most virtual nodes one wrapping fills in.
+const maxFlatWrapping = 8
+
+// wrapping is the shortest chain of types from parent down to one that
+// takes child (nil when none). It searches the Accept graph breadth-first,
+// as ProseMirror's findWrapping does: from each type its Default child
+// first, then the types its Accept lists in schema order, so the default
+// chain wins among chains of the same length. Text and atomic types wrap
+// nothing.
+func (s *FlatSchema) wrapping(parent, child string) []string {
 	if s == nil {
 		return nil
 	}
-	var out []string
-	cur := parent
-	for range 8 {
-		d, ok := s.Default[cur]
-		if !ok {
-			return nil
+	type step struct {
+		typ    string
+		prev   int
+		length int
+	}
+	queue := []step{{typ: parent, prev: -1}}
+	seen := map[string]bool{parent: true}
+	for i := 0; i < len(queue); i++ {
+		cur := queue[i]
+		if cur.length == maxFlatWrapping {
+			continue
 		}
-		out = append(out, d)
-		if s.accepts(d, child) {
+		var next []string
+		if d, ok := s.Default[cur.typ]; ok {
+			next = append(next, d)
+		}
+		next = append(next, s.Accept[cur.typ]...)
+		for _, typ := range next {
+			if seen[typ] || typ == FlatTextType || s.Atomic[typ] || !s.accepts(cur.typ, typ) {
+				continue
+			}
+			seen[typ] = true
+			queue = append(queue, step{typ: typ, prev: i, length: cur.length + 1})
+			if !s.accepts(typ, child) {
+				continue
+			}
+			var out []string
+			for k := len(queue) - 1; k > 0; k = queue[k].prev {
+				out = append(out, queue[k].typ)
+			}
+			slices.Reverse(out)
 			return out
 		}
-		cur = d
 	}
 	return nil
 }
@@ -379,7 +407,7 @@ func (t *FlatTree) View() *FlatView {
 // FlatView builds the Yorkie Tree view with the given root type, corrected
 // with FlatTestSchema: an atomic element takes no children, a token whose
 // parent cannot take it goes under the nearest open ancestor that can
-// (directly or through its default-child chain, filled with virtual nodes),
+// (directly or through the shortest wrapping, filled with virtual nodes),
 // and a required container left empty gets its default child.
 func (t *FlatTree) FlatView(rootType string) *FlatView {
 	schema := FlatTestSchema
@@ -393,8 +421,10 @@ func (t *FlatTree) FlatView(rootType string) *FlatView {
 		}
 	}
 	// place finds where a node of type typ goes: it trims the stack to the
-	// nearest open ancestor that takes it, filling a default chain when that
-	// is how it takes it, and returns the parent.
+	// nearest open ancestor that takes it, directly or through the shortest
+	// wrapping (filled with virtual nodes), and returns the parent. A list
+	// item or a table cell left where nothing takes it gets its list or its
+	// table and row back this way.
 	place := func(typ string) *FlatNode {
 		for k := len(stack) - 1; k >= 0; k-- {
 			anc := stack[k]
@@ -405,7 +435,7 @@ func (t *FlatTree) FlatView(rootType string) *FlatView {
 				stack = stack[:k+1]
 				return anc
 			}
-			if ch := schema.chain(anc.Type, typ); ch != nil {
+			if ch := schema.wrapping(anc.Type, typ); ch != nil {
 				stack = stack[:k+1]
 				p := anc
 				for _, c := range ch {
