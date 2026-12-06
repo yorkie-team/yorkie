@@ -19,7 +19,8 @@
 ## Scope kept narrow
 
 Several other WARN/ERROR lines lack context (webhook `reason`, `mongo FAIL`'s
-collection and call path, channel keys). They were left out on purpose: this
+collection and call path, channel keys). The webhook `reason` was added
+after review asked for it; the rest were left out on purpose: this
 change carries only what tracing a broken document back to its data needs.
 See the todo's Out list.
 

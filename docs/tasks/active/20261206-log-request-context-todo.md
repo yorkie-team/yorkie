@@ -55,6 +55,9 @@ In:
    harmless since SDKs branch on the code, not the message.
 3. A request naming more than five document keys logs their count instead,
    since the field repeats on every line logged under it.
+4. **Webhook reason in the RPC error line.** An auth webhook's denial carries
+   its `reason` only as error metadata, which reaches the client but not the
+   log; ~10k `unauthenticated` lines a day and a half said nothing more.
 
 Example, the `GetDocument` line above after the change:
 
@@ -64,7 +67,6 @@ WARN c108153985 RPC : "/yorkie.v1.ClusterService/GetDocument" 1.6ms => "apply ch
 
 Out (each is a separate change if wanted):
 
-- The auth webhook's `reason` (error metadata) in the RPC error line.
 - `mongo FAIL` printing the collection, filter and call path `SLOW` prints.
 - Channel keys in the request fields.
 - Log levels for `context canceled` noise (mongo `FAIL`, broadcast
@@ -76,6 +78,8 @@ Out (each is a separate change if wanted):
 - [x] `server/rpc/interceptors`: `requestLogger(ctx, name, msg)` builds the
   named logger with lazy fields; wired into the three `buildContext`s.
 - [x] `pkg/document`: wrap the replay error with the change's identity.
-- [x] Tests: `TestRequestFields`, `TestApplyChangeErrorNamesChange`.
-- [ ] `make verify`.
-- [ ] Self review, PR.
+- [x] `logRPC`: append the webhook `reason` when present.
+- [x] Tests: `TestRequestFields`, `TestApplyChangeErrorNamesChange`,
+  `TestApplyChangeErrorOmitsUnsetServerSeq`, `TestLogRPCWebhookReason`.
+- [x] `make verify`, `make test`.
+- [x] Self review, PR #2436.

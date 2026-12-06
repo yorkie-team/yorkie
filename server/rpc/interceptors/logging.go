@@ -23,6 +23,7 @@ import (
 	"go.uber.org/zap"
 
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
+	"github.com/yorkie-team/yorkie/pkg/errors"
 	"github.com/yorkie-team/yorkie/server/logging"
 	"github.com/yorkie-team/yorkie/server/projects"
 	"github.com/yorkie-team/yorkie/server/rpc/connecthelper"
@@ -106,17 +107,26 @@ func logRPC(logger *zap.SugaredLogger, procedure string, duration time.Duration,
 	}
 
 	template := "%s : %q %s => %q"
+	args := []any{prefix, procedure, duration, err}
+
+	// An auth webhook's denial carries its reason only as error metadata,
+	// which reaches the client but not the log.
+	if reason := errors.Metadata(err)["reason"]; reason != "" {
+		template += " (reason: %q)"
+		args = append(args, reason)
+	}
+
 	switch connecthelper.LogLevelOf(err) {
 	case logging.Debug:
-		logger.Debugf(template, prefix, procedure, duration, err)
+		logger.Debugf(template, args...)
 	case logging.Info:
-		logger.Infof(template, prefix, procedure, duration, err)
+		logger.Infof(template, args...)
 	case logging.Warn:
-		logger.Warnf(template, prefix, procedure, duration, err)
+		logger.Warnf(template, args...)
 	case logging.Error:
-		logger.Errorf(template, prefix, procedure, duration, err)
+		logger.Errorf(template, args...)
 	default:
-		logger.Warnf(template, prefix, procedure, duration, err)
+		logger.Warnf(template, args...)
 	}
 }
 

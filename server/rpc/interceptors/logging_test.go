@@ -18,15 +18,20 @@ package interceptors
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/yorkie-team/yorkie/api/types"
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
+	"github.com/yorkie-team/yorkie/pkg/errors"
 	"github.com/yorkie-team/yorkie/server/projects"
+	"github.com/yorkie-team/yorkie/server/rpc/auth"
 )
 
 // fieldMap encodes the given fields into a map for comparison.
@@ -94,4 +99,24 @@ func TestRequestFields(t *testing.T) {
 			assert.Equal(t, tt.want, fieldMap(requestFields(tt.ctx, tt.msg)))
 		})
 	}
+}
+
+// TestLogRPCWebhookReason pins that the reason an auth webhook gave for a
+// denial is logged with the RPC error, not only sent to the client.
+func TestLogRPCWebhookReason(t *testing.T) {
+	core, logs := observer.New(zapcore.DebugLevel)
+	logger := zap.New(core).Sugar()
+	procedure := "/yorkie.v1.YorkieService/PushPullChanges"
+
+	denied := fmt.Errorf("verify access: %w", errors.WithMetadata(
+		auth.ErrUnauthenticated, map[string]string{"reason": "token expired"},
+	))
+	logRPCError(logger, procedure, time.Millisecond, denied)
+
+	logRPCError(logger, procedure, time.Millisecond, auth.ErrUnauthenticated)
+
+	entries := logs.All()
+	assert.Len(t, entries, 2)
+	assert.Contains(t, entries[0].Message, `(reason: "token expired")`)
+	assert.NotContains(t, entries[1].Message, "reason")
 }
