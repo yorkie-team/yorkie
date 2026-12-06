@@ -1,0 +1,337 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package operations
+
+import (
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
+)
+
+// FlatTreeEdit deletes the tokens in [from, to) of a FlatTree and inserts
+// content at from, or, as an undo or redo, revives and re-removes token runs
+// by identity (restore and retombstone spans).
+type FlatTreeEdit struct {
+	parentCreatedAt  *time.Ticket
+	from             *crdt.RGATreeSplitNodePos
+	to               *crdt.RGATreeSplitNodePos
+	content          *crdt.FlatTokens
+	executedAt       *time.Ticket
+	restoreSpans     []*crdt.FlatRestoreSpan
+	restoreMode      crdt.RestoreMode
+	retombstoneSpans []*crdt.FlatRestoreSpan
+}
+
+// NewFlatTreeEdit creates a new instance of FlatTreeEdit.
+func NewFlatTreeEdit(
+	parentCreatedAt *time.Ticket,
+	from, to *crdt.RGATreeSplitNodePos,
+	content *crdt.FlatTokens,
+	executedAt *time.Ticket,
+	restoreSpans []*crdt.FlatRestoreSpan,
+	restoreMode crdt.RestoreMode,
+	retombstoneSpans []*crdt.FlatRestoreSpan,
+) *FlatTreeEdit {
+	return &FlatTreeEdit{
+		parentCreatedAt:  parentCreatedAt,
+		from:             from,
+		to:               to,
+		content:          content,
+		executedAt:       executedAt,
+		restoreSpans:     restoreSpans,
+		restoreMode:      restoreMode,
+		retombstoneSpans: retombstoneSpans,
+	}
+}
+
+// bookFlatSizeDelta books on the root how much the markers of tree changed
+// in place (see FlatTree.TakeSizeDelta).
+func bookFlatSizeDelta(root *crdt.Root, tree *crdt.FlatTree) {
+	delta := tree.TakeSizeDelta()
+	root.Acc(delta.Live)
+	root.AccGC(delta.GC)
+}
+
+// ValidateRestore checks the identity-preserving half of this edit against
+// the version vector of the change that carries it: every span identity,
+// and the edit's own ticket, must be causally known to that change, and
+// every span must address tokens an insertion can hold. An edit with no
+// restore mode passes.
+func (e *FlatTreeEdit) ValidateRestore(versionVector time.VersionVector) error {
+	if e.restoreMode == crdt.RestoreModeNone && len(e.restoreSpans) == 0 && len(e.retombstoneSpans) == 0 {
+		return nil
+	}
+	if err := validateFlatRestoreIdentities(e.restoreSpans, versionVector); err != nil {
+		return err
+	}
+	if err := validateFlatRestoreIdentities(e.retombstoneSpans, versionVector); err != nil {
+		return err
+	}
+	return validateRestoreTickets([]*time.Ticket{e.executedAt}, versionVector)
+}
+
+func validateFlatRestoreIdentities(spans []*crdt.FlatRestoreSpan, versionVector time.VersionVector) error {
+	createdAts := make([]*time.Ticket, 0, len(spans))
+	for _, span := range spans {
+		if span.Start < 0 || span.End < span.Start {
+			return ErrInvalidRestoreSpanOffset
+		}
+		createdAts = append(createdAts, span.CreatedAt)
+	}
+	return validateRestoreTickets(createdAts, versionVector)
+}
+
+// Execute executes this operation on the given FlatTree.
+func (e *FlatTreeEdit) Execute(root *crdt.Root, source OpSource, vv time.VersionVector) (ExecutionResult, error) {
+	tree, ok := root.FindByCreatedAt(e.parentCreatedAt).(*crdt.FlatTree)
+	if !ok {
+		return ExecutionResult{}, ErrNotApplicableDataType
+	}
+
+	if e.restoreMode != crdt.RestoreModeNone || len(e.restoreSpans) > 0 || len(e.retombstoneSpans) > 0 {
+		if err := e.ValidateRestore(vv); err != nil {
+			return ExecutionResult{}, err
+		}
+		return e.executeRestore(root, tree, source, vv)
+	}
+
+	var content *crdt.FlatTokens
+	if e.content != nil {
+		content = e.content.DeepCopy().(*crdt.FlatTokens)
+	}
+	pairs, diff, removedSpans, err := tree.Edit(e.from, e.to, content, e.executedAt, vv)
+	root.Acc(diff)
+	bookFlatSizeDelta(root, tree)
+	for _, pair := range pairs {
+		root.RegisterGCPair(pair)
+	}
+	if err != nil {
+		return ExecutionResult{}, err
+	}
+	observable := (e.content != nil && e.content.Len() > 0) || len(removedSpans) > 0
+	if !source.NeedsReverse() {
+		return ExecutionResult{Observable: observable}, nil
+	}
+
+	var inserted []*crdt.FlatRestoreSpan
+	if e.content != nil && e.content.Len() > 0 {
+		inserted = []*crdt.FlatRestoreSpan{{
+			CreatedAt: e.executedAt,
+			Start:     0,
+			End:       e.content.Len(),
+			Value:     e.content.DeepCopy().(*crdt.FlatTokens),
+		}}
+	}
+	if len(removedSpans) == 0 && inserted == nil {
+		return ExecutionResult{Observable: observable}, nil
+	}
+	anchor, err := tree.NormalizePos(e.from)
+	if err != nil {
+		return ExecutionResult{}, err
+	}
+	return ExecutionResult{
+		Reverse: NewFlatTreeEdit(e.parentCreatedAt, anchor, anchor, nil, nil,
+			removedSpans, crdt.RestoreModeRestore, inserted),
+		Observable: observable,
+	}, nil
+}
+
+// executeRestore runs an undo or redo: it re-removes one span set and
+// revives the other, by identity.
+func (e *FlatTreeEdit) executeRestore(
+	root *crdt.Root,
+	tree *crdt.FlatTree,
+	source OpSource,
+	vv time.VersionVector,
+) (ExecutionResult, error) {
+	isRetombstone := e.restoreMode == crdt.RestoreModeRetombstone
+	toRestore, toRetombstone := e.restoreSpans, e.retombstoneSpans
+	if isRetombstone {
+		toRestore, toRetombstone = e.retombstoneSpans, e.restoreSpans
+	}
+
+	// The reverse names only the pieces the removal was recorded on, as
+	// Edit does: naming it on a piece someone else removed would cancel a
+	// removal that piece never had.
+	observable := false
+	var recorded []*crdt.FlatRestoreSpan
+	if len(toRetombstone) > 0 {
+		pairs, tombstoned, diff, spans, err := tree.Retombstone(toRetombstone, e.executedAt, vv)
+		if err != nil {
+			return ExecutionResult{}, err
+		}
+		recorded = spans
+		observable = tombstoned
+		root.Acc(diff)
+		for _, pair := range pairs {
+			root.RegisterGCPair(pair)
+		}
+	}
+	if len(toRestore) > 0 {
+		untombstoned, recreated, stillTombstoned, ghostDiff, err := tree.Restore(toRestore, e.executedAt, e.from)
+		if err != nil {
+			return ExecutionResult{}, err
+		}
+		if tree.HasCancelledRemovals() {
+			root.RegisterLedgerHolder(tree)
+		}
+		observable = observable || len(untombstoned) > 0 || len(recreated) > 0
+		for _, pair := range stillTombstoned {
+			root.RegisterGCPair(pair)
+		}
+		diff := ghostDiff
+		for _, node := range untombstoned {
+			root.UnregisterGCPair(crdt.GCPair{Parent: tree.RGATreeSplit(), Child: node})
+			diff.Add(node.DataSize())
+		}
+		for _, node := range recreated {
+			diff.Add(node.DataSize())
+		}
+		root.Acc(diff)
+	}
+	bookFlatSizeDelta(root, tree)
+
+	if !source.NeedsReverse() {
+		return ExecutionResult{Observable: observable}, nil
+	}
+	// The reverse keeps the span sets and flips the direction; the
+	// re-removed set is the pieces the removal was recorded on.
+	restoreSpans, retombstoneSpans := e.restoreSpans, e.retombstoneSpans
+	mode := crdt.RestoreModeRetombstone
+	if isRetombstone {
+		mode = crdt.RestoreModeRestore
+	}
+	if len(toRetombstone) > 0 {
+		if isRetombstone {
+			restoreSpans = recorded
+		} else {
+			retombstoneSpans = recorded
+		}
+	}
+	return ExecutionResult{
+		Reverse: NewFlatTreeEdit(e.parentCreatedAt, e.from, e.to, nil, nil,
+			restoreSpans, mode, retombstoneSpans),
+		Observable: observable,
+	}, nil
+}
+
+// ExecutedAt returns execution time of this operation.
+func (e *FlatTreeEdit) ExecutedAt() *time.Ticket { return e.executedAt }
+
+// SetActor sets the given actor to this operation.
+func (e *FlatTreeEdit) SetActor(actorID time.ActorID) {
+	e.executedAt = e.executedAt.SetActorID(actorID)
+}
+
+// SetExecutedAt sets the given execution time to this operation.
+func (e *FlatTreeEdit) SetExecutedAt(executedAt *time.Ticket) { e.executedAt = executedAt }
+
+// ParentCreatedAt returns the creation time of the FlatTree.
+func (e *FlatTreeEdit) ParentCreatedAt() *time.Ticket { return e.parentCreatedAt }
+
+// From returns the start of the range.
+func (e *FlatTreeEdit) From() *crdt.RGATreeSplitNodePos { return e.from }
+
+// To returns the end of the range.
+func (e *FlatTreeEdit) To() *crdt.RGATreeSplitNodePos { return e.to }
+
+// Content returns the inserted tokens (nil: none). Its Scope is the scope of
+// the insertion.
+func (e *FlatTreeEdit) Content() *crdt.FlatTokens { return e.content }
+
+// RestoreSpans returns the spans an undo revives.
+func (e *FlatTreeEdit) RestoreSpans() []*crdt.FlatRestoreSpan { return e.restoreSpans }
+
+// RestoreMode returns the restore direction.
+func (e *FlatTreeEdit) RestoreMode() crdt.RestoreMode { return e.restoreMode }
+
+// RetombstoneSpans returns the spans an undo re-removes.
+func (e *FlatTreeEdit) RetombstoneSpans() []*crdt.FlatRestoreSpan { return e.retombstoneSpans }
+
+// FlatTreeStyle writes attributes on one marker with last-writer-wins. A
+// non-nil last makes it a range write (see crdt.FlatStyleRegion). Its
+// reverse writes back the previous values, over the same range.
+type FlatTreeStyle struct {
+	parentCreatedAt *time.Ticket
+	markerID        *crdt.RGATreeSplitNodeID
+	writes          []crdt.FlatAttrWrite
+	last            *crdt.RGATreeSplitNodeID
+	executedAt      *time.Ticket
+}
+
+// NewFlatTreeStyle creates a new instance of FlatTreeStyle.
+func NewFlatTreeStyle(
+	parentCreatedAt *time.Ticket,
+	markerID *crdt.RGATreeSplitNodeID,
+	writes []crdt.FlatAttrWrite,
+	last *crdt.RGATreeSplitNodeID,
+	executedAt *time.Ticket,
+) *FlatTreeStyle {
+	return &FlatTreeStyle{
+		parentCreatedAt: parentCreatedAt,
+		markerID:        markerID,
+		writes:          writes,
+		last:            last,
+		executedAt:      executedAt,
+	}
+}
+
+// Execute executes this operation on the given FlatTree.
+func (e *FlatTreeStyle) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
+	tree, ok := root.FindByCreatedAt(e.parentCreatedAt).(*crdt.FlatTree)
+	if !ok {
+		return ExecutionResult{}, ErrNotApplicableDataType
+	}
+	prev, pairs := tree.SetAttrs(e.markerID, e.writes, e.executedAt, e.last)
+	for _, pair := range pairs {
+		root.RegisterGCPair(pair)
+	}
+	bookFlatSizeDelta(root, tree)
+	// a range write may change other markers even when its own kept a newer
+	// value
+	observable := len(prev) > 0 || e.last != nil
+	if !source.NeedsReverse() || len(prev) == 0 {
+		return ExecutionResult{Observable: observable}, nil
+	}
+	return ExecutionResult{
+		Reverse:    NewFlatTreeStyle(e.parentCreatedAt, e.markerID, prev, e.last, nil),
+		Observable: true,
+	}, nil
+}
+
+// ExecutedAt returns execution time of this operation.
+func (e *FlatTreeStyle) ExecutedAt() *time.Ticket { return e.executedAt }
+
+// SetActor sets the given actor to this operation.
+func (e *FlatTreeStyle) SetActor(actorID time.ActorID) {
+	e.executedAt = e.executedAt.SetActorID(actorID)
+}
+
+// SetExecutedAt sets the given execution time to this operation.
+func (e *FlatTreeStyle) SetExecutedAt(executedAt *time.Ticket) { e.executedAt = executedAt }
+
+// ParentCreatedAt returns the creation time of the FlatTree.
+func (e *FlatTreeStyle) ParentCreatedAt() *time.Ticket { return e.parentCreatedAt }
+
+// MarkerID returns the id of the marker this operation writes on.
+func (e *FlatTreeStyle) MarkerID() *crdt.RGATreeSplitNodeID { return e.markerID }
+
+// Writes returns the attribute writes.
+func (e *FlatTreeStyle) Writes() []crdt.FlatAttrWrite { return e.writes }
+
+// Last returns the end of a range write, or nil for a write on the marker
+// alone.
+func (e *FlatTreeStyle) Last() *crdt.RGATreeSplitNodeID { return e.last }
