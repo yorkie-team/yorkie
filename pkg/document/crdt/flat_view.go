@@ -62,7 +62,16 @@ type FlatTok struct {
 
 // After is the RGA position right after this token.
 func (t *FlatTok) After() *RGATreeSplitNodePos {
-	return NewRGATreeSplitNodePos(t.Node.id, t.Offset+1)
+	// The node may have been split since the view was built (the block
+	// index keeps the tokens of the blocks a change did not touch): name
+	// the piece holding the token, as a view built now would, so that the
+	// position is written the same whatever the view's history.
+	node, at := t.Node, t.Node.id.offset+t.Offset
+	for node.insNext != nil && node.insNext.id.createdAt.Compare(node.id.createdAt) == 0 &&
+		node.insNext.id.offset <= at {
+		node = node.insNext
+	}
+	return NewRGATreeSplitNodePos(node.id, at-node.id.offset+1)
 }
 
 // ID is the id of this token (its node's id plus its offset).

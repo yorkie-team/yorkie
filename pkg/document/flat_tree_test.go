@@ -27,6 +27,7 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/change"
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
+	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
@@ -295,4 +296,35 @@ func TestFlatTreeGridWithoutTableType(t *testing.T) {
 		`<row>`+empty+blockC+empty+`</row>`+
 		`<row>`+empty+`<cell><block><inline>d</inline></block></cell><cell><block><inline>e</inline></block></cell></row>`+
 		`</block></doc>`, flatXML(d1, "t"), "every row has three cells")
+}
+
+// TestFlatTreePositionAfterSplit checks that the position after a token a
+// kept view still holds names the piece of the node the token is in now,
+// not the node it was read from before a later edit split it: the same
+// edit is written the same whatever the view's history.
+func TestFlatTreePositionAfterSplit(t *testing.T) {
+	d := document.New("flat-position")
+	require.NoError(t, d.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetNewFlatTree("f", flatParas("abc", "def"))
+		return nil
+	}))
+	// typing after "a" splits the run of tokens after a view of them was
+	// kept
+	require.NoError(t, d.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.GetFlatTree("f").Edit(2, 2, &json.TreeNode{Type: "text", Value: "x"}, 0)
+		return nil
+	}))
+	require.NoError(t, d.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.GetFlatTree("f").Edit(4, 4, nil, 1)
+		return nil
+	}))
+	pack := d.CreateChangePack()
+	last := pack.Changes[len(pack.Changes)-1].Operations()
+	edit, ok := last[len(last)-1].(*operations.FlatTreeEdit)
+	require.True(t, ok)
+	// the split after "b" is offset 1 of the piece that starts at "b"
+	// (offset 3 of the run: p, text, a, b, c)
+	assert.Equal(t, 3, edit.From().ID().Offset())
+	assert.Equal(t, 1, edit.From().RelativeOffset())
+	assert.Equal(t, `<root><p>axb</p><p>c</p><p>def</p></root>`, flatXML(d, "f"))
 }
