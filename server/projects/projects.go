@@ -389,8 +389,11 @@ func RotateProjectKeys(
 }
 
 // RotateWebhookSigningKey replaces the key that signs the project's event and
-// auth webhook requests. Receivers verifying with the old key reject every
-// request from then on, until they are given the new one.
+// auth webhook requests. Requests made from then on are signed with the new
+// key, so receivers verifying with the old one reject them until they are
+// given the new one. An event webhook request queued before the rotation keeps
+// the key it was queued with, retries included, so after a suspected leak it
+// stays valid to old-key receivers until its retries end.
 // Only users with Admin or Owner role can rotate it.
 func RotateWebhookSigningKey(
 	ctx context.Context,

@@ -41,7 +41,12 @@ surface.
   separately in `webhook-signing-key.md`: webhooks are now signed with a key
   of their own, and rotating the secret key no longer changes their signature.
   Rotation is still left to the owner rather than run automatically, because
-  every integration holding the key has to be updated with it.
+  every integration holding the key has to be updated with it. Rotating the
+  secret key revokes admin API authority only: the signing key survives it
+  (on a project created before the split, rotation turns the old secret key
+  into the signing key). To revoke a copied key's power to forge webhook
+  requests as well, the owner also runs `RotateWebhookSigningKey` and updates
+  the receivers, which reject requests until they have the new key.
 
 ## Design
 
@@ -174,7 +179,7 @@ allowed through any proxy that filters request headers — the istio
 |------|------------|
 | Non-Go clients break for `member` users the moment the server ships | Documented here and in the changelog as a breaking change; the Go client and the chart ship the fallback in the same change |
 | A key copied before the change keeps full project authority | `RotateProjectKeys`; owners are told to run it after demoting or removing an admin |
-| A demoted admin keeps the key | Same; automatic rotation was dropped because it cut the webhooks off, which the separate signing key (`webhook-signing-key.md`) has since removed. It stays manual because the integrations holding the key must be updated with it |
+| A demoted admin keeps the key | Same; automatic rotation was dropped because it cut the webhooks off, which the separate signing key (`webhook-signing-key.md`) has since removed. It stays manual because the integrations holding the key must be updated with it. It revokes admin API authority only; a demoted admin who read the signing key, or the secret key of a project that rotation then pinned as the signing key, can still forge webhook requests until the owner also runs `RotateWebhookSigningKey` (no overlap: receivers must be updated at once) |
 | An admin self-deletes and keeps the key | `DeleteAccount` removes their memberships and the invites they created, so the owner sees the role loss and can rotate; the orphan row used to hide the whole member list |
 | The project *owner* self-deletes and keeps the key | `DeleteAccount` refuses while the account owns a project, so no project is left with an owner ID naming no user. Handing the project over still needs ownership transfer or project deletion, neither of which exists |
 | An invite the deleted admin created keeps granting roles | `DeleteInviteInfosByCreator` removes the account's invites on both sweeps; `invites.Accept` never consults the creator, so the token is the only thing to revoke |

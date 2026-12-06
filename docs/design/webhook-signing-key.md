@@ -99,8 +99,15 @@ under receivers), and broadcasts a project cache invalidation so other nodes
 stop signing with the old key. The local MongoDB client drops its own cached
 project in the write.
 
-There is no overlap: receivers holding the old key reject every request from
-the rotation until they are given the new key.
+There is no overlap: receivers holding the old key reject new requests from
+the rotation until they are given the new key. An event webhook request
+queued before the rotation carries the key it was queued with, retries
+included, so it still verifies against the old key until its retries end.
+
+Rotating the secret key does not revoke the power to forge webhook requests:
+the signing key survives `RotateProjectKeys`, and on a legacy project it is
+the old secret key. An owner revoking a demoted admin's copies runs both
+rotations.
 
 The auth webhook decision cache is keyed on the public key and the request
 body. A rotated signing key does not change any decision, so the cache is not
@@ -123,7 +130,7 @@ before sending a project to another node (`toWireProject`).
 | A legacy project's receivers keep holding an admin credential until the owner rotates | Documented in the changelog; the dashboard can prompt for the rotation once it shows the signing key |
 | Rotating the signing key cuts receivers off | Same as rotating the secret key used to be, but now an explicit, separate action; overlap header is a follow-up |
 | A client reads `SecretKey` to verify webhooks and breaks on new projects | Receivers must use `webhook_signing_key`; legacy projects keep working until rotated, and the changelog calls it out |
-| An older node in a rolling upgrade signs with the secret key | It reads a project without the field and signs with the secret key, which a receiver configured with the new key rejects. New projects created mid-upgrade are the only ones affected, and only until the upgrade completes |
+| An older node in a rolling upgrade signs with the secret key | An older node ignores the field and signs every project with its secret key. That breaks receivers of a project created mid-upgrade, and of any project whose keys are rotated mid-upgrade: after the pin, new nodes sign with the old secret key and older nodes with the new one. Complete the server rollout before rotating project keys or signing keys |
 
 ### Design Decisions
 
