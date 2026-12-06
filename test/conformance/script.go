@@ -160,6 +160,11 @@ const (
 	// opPick makes one edit an editor user could make on the replica's view
 	// when the step runs, taken by its seed (the structured fuzz set).
 	opPick = "pick"
+	// opMergeCells and opSetCellSpan merge table cells, from the cell that
+	// starts at index from to the one that starts at index to. No engine
+	// runs them yet: a script that holds one is reported unsupported.
+	opMergeCells  = "mergeCells"
+	opSetCellSpan = "setCellSpan"
 )
 
 // nearDos are the actions a near step may take: type its text right after
@@ -188,18 +193,25 @@ var opFields = map[string]map[string]bool{
 	opGen:         {"k": true, "f": true, "g": true, "h": true, "v": true},
 	opNear:        {"find": true, "do": true, "text": false, "attrs": false},
 	opPick:        {"seed": true},
+	opMergeCells:  {"from": true, "to": true},
+	opSetCellSpan: {"from": true, "to": true},
 }
 
 // v2Ops are the ops, and v2Fields the fields, that format v1 does not have.
 var (
-	v2Ops    = map[string]bool{opUpdate: true, opExchange: true, opExpect: true, opNear: true, opPick: true}
+	v2Ops = map[string]bool{
+		opUpdate: true, opExchange: true, opExpect: true, opNear: true, opPick: true,
+		opMergeCells: true, opSetCellSpan: true,
+	}
 	v2Fields = map[string]bool{"contents": true}
 )
 
 // replicaless ops take no `r`; nestable ops are the ones an `update` holds.
 var (
 	replicaless = map[string]bool{opExchange: true, opExpect: true}
-	nestable    = map[string]bool{opEdit: true, opStyle: true, opRemoveStyle: true}
+	nestable    = map[string]bool{
+		opEdit: true, opStyle: true, opRemoveStyle: true, opMergeCells: true, opSetCellSpan: true,
+	}
 )
 
 // deliveryOps are the ops valid in one delivery mode only.

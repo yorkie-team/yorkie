@@ -55,18 +55,18 @@ type spanSlot struct {
 func (rn *run) spanSlots(r int) []spanSlot {
 	var out []spanSlot
 	idx := 0
-	for _, p := range tree(rn.docs[r]).Root().Children() {
+	for _, p := range rootKids(rn.docs[r]) {
 		idx++ // <p>
-		for _, sp := range p.Children() {
-			if sp.IsText() {
-				idx += len(utf16.Encode([]rune(sp.Value)))
+		for _, sp := range p.kids {
+			if sp.text {
+				idx += len(utf16.Encode([]rune(sp.value)))
 				continue
 			}
 			idx++ // <span>
 			size := 0
-			for _, c := range sp.Children() {
-				if c.IsText() {
-					size += len(utf16.Encode([]rune(c.Value)))
+			for _, c := range sp.kids {
+				if c.text {
+					size += len(utf16.Encode([]rune(c.value)))
 				}
 			}
 			for k := 0; k <= size; k++ {
@@ -101,7 +101,7 @@ func (rn *run) genSpan(st Step) string {
 		rn.edit(st.R, s.idx, s.idx, "", 2)
 		return describeEdit(s.idx, s.idx, "", 2)
 	case "senter11":
-		rn.update(st.R, func(t *json.Tree) {
+		rn.update(st.R, func(t treeEditor) {
 			t.Edit(s.idx, s.idx, nil, 1)
 			t.Edit(s.idx+1, s.idx+1, nil, 1)
 		})

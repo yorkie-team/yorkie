@@ -19,6 +19,7 @@ package conformance
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	gojson "encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -35,6 +36,27 @@ import (
 
 // docKey is the key of every replica's document.
 const docKey = key.Key("conformance")
+
+// flatEngine makes a run build its tree as a FlatTree instead of a Tree
+// (the tree space's SPACE_ENGINE=flat). The FlatTree view is corrected with
+// crdt.FlatTestSchema.
+var flatEngine bool
+
+// treeEditor is the edit API Tree and FlatTree share.
+type treeEditor interface {
+	Edit(fromIdx, toIdx int, content *json.TreeNode, splitLevel int) bool
+	EditBulk(fromIdx, toIdx int, contents []*json.TreeNode, splitLevel int) bool
+	Style(fromIdx, toIdx int, attributes map[string]string) bool
+	RemoveStyle(fromIdx, toIdx int, attributesToRemove []string) bool
+}
+
+// editorOf returns the tree under "t", whichever engine holds it.
+func editorOf(root *json.Object) treeEditor {
+	if _, ok := root.Get("t").(*crdt.FlatTree); ok {
+		return root.GetFlatTree("t")
+	}
+	return root.GetTree("t")
+}
 
 // Results of a run.
 const (
@@ -295,7 +317,11 @@ func (rn *run) setup(n int, init Init) {
 		}
 	}
 	must(rn.docs[0].Update(func(r *json.Object, p *presence.Presence) error {
-		r.SetNewTree("t", *root)
+		if flatEngine {
+			r.SetNewFlatTree("t", *root)
+		} else {
+			r.SetNewTree("t", *root)
+		}
 		return nil
 	}))
 	initChanges := rn.take(0)
@@ -367,7 +393,28 @@ func (rn *run) apply(r int, changes []*change.Change, cp change.Checkpoint, vv t
 	must(err)
 	pack, err := converter.FromChangePack(pb)
 	must(err)
+	before := flatSnap(rn.docs[r])
 	must(rn.docs[r].ApplyChangePack(pack))
+	if flatEventHook != nil && before != nil {
+		flatEventHook("remote", before, flatSnap(rn.docs[r]))
+	}
+}
+
+// flatEventHook, when set, sees the FlatTree view before and after every
+// remote pack and every undo or redo: what a binding would be told.
+var flatEventHook func(kind string, before, after *json.TreeNode)
+
+// flatSnap is the FlatTree view of doc's tree as TreeNodes (nil: no hook,
+// or not a FlatTree).
+func flatSnap(doc *document.Document) *json.TreeNode {
+	if flatEventHook == nil {
+		return nil
+	}
+	ft, ok := doc.RootObject().Get("t").(*crdt.FlatTree)
+	if !ok {
+		return nil
+	}
+	return json.FlatTreeOf(ft.View())
 }
 
 // take collects replica r's local changes through the converter and acks
@@ -458,10 +505,10 @@ func (rn *run) local(st Step) string {
 	doc := rn.docs[st.R]
 	switch st.Op {
 	case opEdit, opStyle, opRemoveStyle:
-		rn.update(st.R, func(t *json.Tree) { treeOp(t, st) })
+		rn.update(st.R, func(t treeEditor) { treeOp(t, st) })
 		return describeOp(st)
 	case opUpdate:
-		rn.update(st.R, func(t *json.Tree) {
+		rn.update(st.R, func(t treeEditor) {
 			for _, op := range st.Ops {
 				treeOp(t, op)
 			}
@@ -471,12 +518,17 @@ func (rn *run) local(st Step) string {
 			descs[i] = describeOp(op)
 		}
 		return "update[" + strings.Join(descs, ";") + "]"
-	case opUndo:
-		must(doc.Undo())
-		return "undo"
-	case opRedo:
-		must(doc.Redo())
-		return "redo"
+	case opUndo, opRedo:
+		before := flatSnap(doc)
+		if st.Op == opUndo {
+			must(doc.Undo())
+		} else {
+			must(doc.Redo())
+		}
+		if flatEventHook != nil && before != nil {
+			flatEventHook(st.Op, before, flatSnap(doc))
+		}
+		return st.Op
 	case opGen:
 		return rn.gen(st)
 	case opNear:
@@ -484,35 +536,35 @@ func (rn *run) local(st Step) string {
 		if !ok {
 			return ""
 		}
-		rn.update(st.R, func(t *json.Tree) { treeOp(t, op) })
+		rn.update(st.R, func(t treeEditor) { treeOp(t, op) })
 		return "near(" + st.Find + ")." + describeOp(op)
 	case opPick:
 		op, ok := pickStep(treeXML(doc), st)
 		if !ok {
 			return ""
 		}
-		rn.update(st.R, func(t *json.Tree) { treeOp(t, op) })
+		rn.update(st.R, func(t treeEditor) { treeOp(t, op) })
 		return fmt.Sprintf("pick(%d).%s", st.Seed, describeOp(op))
 	}
 	panic(fmt.Sprintf("unknown op %q", st.Op))
 }
 
-func (rn *run) update(r int, fn func(t *json.Tree)) {
+func (rn *run) update(r int, fn func(t treeEditor)) {
 	must(rn.docs[r].Update(func(root *json.Object, p *presence.Presence) error {
-		fn(root.GetTree("t"))
+		fn(editorOf(root))
 		return nil
 	}))
 }
 
 // edit runs an edit with optional text on replica r.
 func (rn *run) edit(r, from, to int, text string, split int) {
-	rn.update(r, func(t *json.Tree) {
+	rn.update(r, func(t treeEditor) {
 		treeOp(t, Step{Op: opEdit, From: from, To: to, Text: text, Split: split})
 	})
 }
 
 // treeOp runs one edit, style or removeStyle op on the tree.
-func treeOp(t *json.Tree, st Step) {
+func treeOp(t treeEditor, st Step) {
 	switch st.Op {
 	case opEdit:
 		switch {
@@ -527,6 +579,8 @@ func treeOp(t *json.Tree, st Step) {
 		t.Style(st.From, st.To, st.Attrs)
 	case opRemoveStyle:
 		t.RemoveStyle(st.From, st.To, st.Keys)
+	case opMergeCells, opSetCellSpan:
+		panic(fmt.Sprintf("%s is not supported", st.Op))
 	}
 }
 
@@ -641,7 +695,7 @@ func (rn *run) expect(st Step) {
 	}
 	rn.expects++
 	for r, d := range rn.docs {
-		if got := tree(d).ToXML(); got != st.XML[r] {
+		if got := treeXML(d); got != st.XML[r] {
 			rn.expectFails = append(rn.expectFails, fmt.Sprintf(
 				"expect %q (step line %d): d%d is %s, want %s", st.Label, len(rn.lines), r+1, got, st.XML[r]))
 		}
@@ -676,6 +730,9 @@ func (rn *run) snapAll() {
 
 // treeXML is the XML of doc's tree as a replica shows it.
 func treeXML(doc *document.Document) string {
+	if ft, ok := doc.RootObject().Get("t").(*crdt.FlatTree); ok {
+		return ft.ToXML()
+	}
 	return tree(doc).ToXML()
 }
 
@@ -708,7 +765,7 @@ func (rn *run) snapshotMatches(r int) (rebuilt *document.Document, ok bool) {
 		}
 	}()
 	rebuilt = rn.rebuild(r)
-	ok = tree(rebuilt).ToXML() == tree(rn.docs[r]).ToXML() && shape(rebuilt) == shape(rn.docs[r])
+	ok = treeXML(rebuilt) == treeXML(rn.docs[r]) && shape(rebuilt) == shape(rn.docs[r])
 	return rebuilt, ok
 }
 
@@ -734,7 +791,7 @@ func (rn *run) snapshot(r int) {
 
 func (rn *run) state() (xml, shapes []string) {
 	for _, d := range rn.docs {
-		xml = append(xml, tree(d).ToXML())
+		xml = append(xml, treeXML(d))
 		shapes = append(shapes, shape(d))
 	}
 	return xml, shapes
@@ -750,8 +807,58 @@ func nodeID(n *crdt.TreeNode) string {
 	return fmt.Sprintf("%d:%s:%d", id.CreatedAt.Lamport(), id.CreatedAt.ActorID().String(), id.Offset)
 }
 
+// gNode is a live node as the generators read it, on either engine.
+type gNode struct {
+	text  bool
+	value string
+	kids  []gNode
+}
+
+// rootKids lists the live children of the root, on either engine.
+func rootKids(doc *document.Document) []gNode {
+	if ft, ok := doc.RootObject().Get("t").(*crdt.FlatTree); ok {
+		var conv func(n *crdt.FlatNode) gNode
+		conv = func(n *crdt.FlatNode) gNode {
+			g := gNode{text: n.IsText(), value: n.Value()}
+			for _, c := range n.Children {
+				g.kids = append(g.kids, conv(c))
+			}
+			return g
+		}
+		var out []gNode
+		for _, c := range ft.View().Root.Children {
+			out = append(out, conv(c))
+		}
+		return out
+	}
+	var conv func(n *crdt.TreeNode) gNode
+	conv = func(n *crdt.TreeNode) gNode {
+		g := gNode{text: n.IsText(), value: n.Value}
+		if !n.IsText() {
+			for _, c := range n.Children() {
+				g.kids = append(g.kids, conv(c))
+			}
+		}
+		return g
+	}
+	var out []gNode
+	for _, c := range tree(doc).Root().Children() {
+		out = append(out, conv(c))
+	}
+	return out
+}
+
 // shape is the canonical identity string of the tree, tombstones included.
+// For a FlatTree it is its live tokens, with the attributes of a marker as
+// a map: their order is not state.
 func shape(doc *document.Document) string {
+	if ft, ok := doc.RootObject().Get("t").(*crdt.FlatTree); ok {
+		var v any
+		must(gojson.Unmarshal([]byte(ft.MarshalTokens()), &v))
+		b, err := gojson.Marshal(v)
+		must(err)
+		return string(b)
+	}
 	var walk func(n *crdt.TreeNode) string
 	walk = func(n *crdt.TreeNode) string {
 		removed := ""

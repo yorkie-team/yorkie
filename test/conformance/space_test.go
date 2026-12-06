@@ -28,6 +28,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
+	"github.com/yorkie-team/yorkie/pkg/document/json"
 	yjson "github.com/yorkie-team/yorkie/pkg/document/yson"
 )
 
@@ -36,7 +38,7 @@ import (
 //
 //	SPACE_IN=<dir>[,<dir>...]  scripts to run (every *.json)
 //	SPACE_OUT=<file>           one JSON line per script
-//	SPACE_ENGINE=tree          engine under test (only tree exists yet)
+//	SPACE_ENGINE=tree|flat     engine under test: Tree, or FlatTree (Tree v3)
 //
 // Judgments: L0 converge (the same XML on every replica, and in minvv mode), L1 no error (I2), L2 preserve (no text
 // lost or duplicated; computed when every replica makes at most one op before
@@ -62,9 +64,17 @@ type SpaceRecord struct {
 	L3s      *SpaceSchemaL3 `json:"L3s,omitempty"`
 	L4       *bool          `json:"L4,omitempty"`
 	L4Detail string         `json:"L4detail,omitempty"`
-	XML      []string       `json:"xml"`
-	Vis      string         `json:"vis"`
-	Internal string         `json:"internal"`
+	// L5 is the change events judgment (flat engine only, see eventsJudge).
+	L5       *bool  `json:"L5,omitempty"`
+	L5Detail string `json:"L5detail,omitempty"`
+	// Mat and Clash count the materializations of the run and the ones
+	// where a real node inside the virtual ones has a level their markers
+	// close (flat engine only).
+	Mat      int      `json:"mat,omitempty"`
+	Clash    int      `json:"clash,omitempty"`
+	XML      []string `json:"xml"`
+	Vis      string   `json:"vis"`
+	Internal string   `json:"internal"`
 	// Steps are the step lines of the run (SPACE_STEPS=1): what each near
 	// or pick step resolved to.
 	Steps []string `json:"steps,omitempty"`
@@ -87,8 +97,24 @@ func TestSpaceRun(t *testing.T) {
 	if engine == "" {
 		engine = "tree"
 	}
-	if engine != "tree" {
-		t.Fatalf("SPACE_ENGINE=%s: only tree exists yet", engine)
+	switch engine {
+	case "tree":
+	case spaceEngineFlat:
+		flatEngine = true
+		if os.Getenv("SPACE_SCHEMA") != "none" {
+			crdt.FlatTestSchema = spaceSchema()
+		}
+		json.FlatMaterializeHook = func(clash, _ bool) {
+			flatMaterializations++
+			if clash {
+				flatLevelClashes++
+			}
+		}
+		defer func() {
+			flatEngine, crdt.FlatTestSchema, json.FlatMaterializeHook = false, nil, nil
+		}()
+	default:
+		t.Fatalf("SPACE_ENGINE=%s: tree or flat", engine)
 	}
 	var files []string
 	for _, dir := range strings.Split(in, ",") {
@@ -115,6 +141,9 @@ func TestSpaceRun(t *testing.T) {
 		_, _ = w.Write(append(b, '\n'))
 	}
 	t.Logf("%d scripts → %s", len(files), out)
+	if engine == spaceEngineFlat {
+		t.Logf("materializations %d, level clashes %d", flatMaterializations, flatLevelClashes)
+	}
 }
 
 func runSpace(file, engine string) SpaceRecord {
@@ -125,7 +154,16 @@ func runSpace(file, engine string) SpaceRecord {
 		return rec
 	}
 	rec.ID = s.ID
+	if usesCellOps(s.Steps) {
+		rec.Result, rec.Err = "unsupported", "cell ops are not supported"
+		return rec
+	}
+	if engine == spaceEngineFlat && os.Getenv("SPACE_SCHEMA") == "" {
+		crdt.FlatTestSchema = flatSchemaFor(s.ID)
+	}
+	m0, c0 := flatMaterializations, flatLevelClashes
 	r := Run(s)
+	rec.Mat, rec.Clash = flatMaterializations-m0, flatLevelClashes-c0
 	rec.Result, rec.Checks, rec.XML, rec.Err = r.Result, r.Checks.String(), r.XML, r.Err
 	xmlSame := len(r.XML) > 0
 	for i := 1; i < len(r.XML); i++ {
@@ -152,6 +190,10 @@ func runSpace(file, engine string) SpaceRecord {
 		if r.Result != ResultError && !hasHistory(s) && os.Getenv("SPACE_NO_L4") == "" {
 			ok, detail := snapContinues(s, r.XML)
 			rec.L4, rec.L4Detail = &ok, detail
+		}
+		if engine == spaceEngineFlat && os.Getenv("SPACE_NO_L5") == "" {
+			ok, detail := eventsJudge(s)
+			rec.L5, rec.L5Detail = &ok, detail
 		}
 	}
 	h := sha256.New()
