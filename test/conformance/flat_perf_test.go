@@ -138,7 +138,18 @@ func TestFlatPerf(t *testing.T) {
 		b.SetActor(time.ActorID{2})
 		require.NoError(t, b.ApplyChangePack(change.NewPack("perf", change.NewCheckpoint(0, 0), nil,
 			a.VersionVector(), bytes)))
-		_ = a.CreateChangePack()
+		// take returns a's local changes and acks them, so the next pack
+		// holds only what came after (an unacked pack keeps every change)
+		take := func() []*change.Change {
+			changes := a.CreateChangePack().Changes
+			if len(changes) > 0 {
+				seq := changes[len(changes)-1].ClientSeq()
+				require.NoError(t, a.ApplyChangePack(change.NewPack("perf", change.NewCheckpoint(0, seq),
+					nil, nil, nil)))
+			}
+			return changes
+		}
+		_ = take()
 		_ = b.Root().GetFlatTree("t").View()
 
 		tree := func() *json.FlatTree {
@@ -159,14 +170,17 @@ func TestFlatPerf(t *testing.T) {
 				return nil
 			}))
 			local = append(local, gotime.Since(t0))
-			pack := a.CreateChangePack()
+			changes := take()
+			require.Len(t, changes, 1)
 			t1 := gotime.Now()
 			require.NoError(t, b.ApplyChangePack(change.NewPack("perf", change.NewCheckpoint(0, 0),
-				pack.Changes, nil, nil)))
+				changes, nil, nil)))
 			remote = append(remote, gotime.Since(t1))
 			_ = b.Root().GetFlatTree("t").View()
 			remoteView = append(remoteView, gotime.Since(t1))
 		}
+		// b took every keystroke
+		require.Equal(t, tree().ToXML(), b.Root().GetFlatTree("t").ToXML())
 		for k := range enters {
 			t0 := gotime.Now()
 			require.NoError(t, a.Update(func(r *json.Object, _ *presence.Presence) error {
