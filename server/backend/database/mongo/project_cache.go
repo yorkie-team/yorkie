@@ -99,12 +99,14 @@ func (pc *ProjectCache) GetByAPIKey(apiKey string) (*database.ProjectInfo, bool)
 
 	id := idVal.(types.ID)
 
-	// Get from primary cache
+	// Get from primary cache. The entry must still carry this key: an index
+	// entry can outlive a key rotation, and serving it would let a revoked
+	// key authenticate.
 	info, found := pc.cache.Get(id)
-	if !found {
-		// Primary cache entry was evicted but secondary index still exists
-		// Clean up the stale secondary index entry
-		pc.apiKeyToID.Delete(apiKey)
+	if !found || info.PublicKey != apiKey {
+		// The primary entry was evicted or no longer carries this key.
+		// Clean up the stale secondary index entry.
+		pc.apiKeyToID.CompareAndDelete(apiKey, id)
 		return nil, false
 	}
 
@@ -121,20 +123,32 @@ func (pc *ProjectCache) GetBySecretKey(secretKey string) (*database.ProjectInfo,
 
 	id := idVal.(types.ID)
 
-	// Get from primary cache
+	// Get from primary cache. The entry must still carry this key: an index
+	// entry can outlive a key rotation, and serving it would let a revoked
+	// secret key authenticate.
 	info, found := pc.cache.Get(id)
-	if !found {
-		// Primary cache entry was evicted but third index still exists
-		// Clean up the stale third index entry
-		pc.secretKeyToID.Delete(secretKey)
+	if !found || info.SecretKey != secretKey {
+		// The primary entry was evicted or no longer carries this key.
+		// Clean up the stale third index entry.
+		pc.secretKeyToID.CompareAndDelete(secretKey, id)
 		return nil, false
 	}
 	return info, true
 }
 
-// Add adds a project to the cache.
+// Add adds a project to the cache. If the cache already holds the project
+// with different keys (e.g. after a key rotation), the old keys' index
+// entries are dropped, because replacing a value in the LRU does not run the
+// eviction callback.
+//
+// Add is not atomic across the LRU and the two indexes, so concurrent Adds
+// and Removes of the same project can still leave an index entry whose
+// project now carries other keys. Those entries are harmless: GetByAPIKey and
+// GetBySecretKey only serve an entry whose current key equals the looked-up
+// key, and drop the stale index entry otherwise.
 func (pc *ProjectCache) Add(info *database.ProjectInfo) {
 	project := info.DeepCopy()
+	prev, hadPrev := pc.cache.Peek(info.ID)
 
 	// Add to primary cache
 	pc.cache.Add(info.ID, project)
@@ -144,6 +158,16 @@ func (pc *ProjectCache) Add(info *database.ProjectInfo) {
 
 	// Update third index
 	pc.secretKeyToID.Store(info.SecretKey, info.ID)
+
+	// Drop the index entries of the replaced keys.
+	if hadPrev {
+		if prev.PublicKey != info.PublicKey {
+			pc.apiKeyToID.CompareAndDelete(prev.PublicKey, info.ID)
+		}
+		if prev.SecretKey != info.SecretKey {
+			pc.secretKeyToID.CompareAndDelete(prev.SecretKey, info.ID)
+		}
+	}
 }
 
 // Remove removes a project from the cache using both API key and ID.
