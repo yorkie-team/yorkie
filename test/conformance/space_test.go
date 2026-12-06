@@ -28,6 +28,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	yjson "github.com/yorkie-team/yorkie/pkg/document/yson"
 )
@@ -146,6 +147,17 @@ func TestSpaceRun(t *testing.T) {
 	t.Logf("%d scripts → %s", len(files), out)
 	if engine == spaceEngineFlat {
 		t.Logf("materializations %d, level clashes %d, view moved %d", flatMaterializations, flatLevelClashes, flatMoved)
+		// what the block index did, next to the records
+		st := crdt.FlatIndexStats()
+		b, err := gojson.MarshalIndent(st, "", " ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(out+".index.json", b, 0o600); err != nil { // #nosec G703 -- test output path from SPACE_OUT
+			t.Fatal(err)
+		}
+		t.Logf("block index: scripts' views %d incremental, %d full, check %d/%d mismatches",
+			st.Incremental, st.Full, st.Mismatches, st.Checked)
 	}
 }
 
