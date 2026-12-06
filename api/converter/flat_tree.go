@@ -23,6 +23,7 @@ package converter
 import (
 	goerrors "errors"
 	"fmt"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -130,11 +131,67 @@ func toFlatTreeMarker(m *crdt.FlatMarker) *api.FlatTreeMarker {
 	return pbMarker
 }
 
-func fromFlatTreeTokens(pbTokens *api.FlatTreeTokens) (*crdt.FlatTokens, error) {
+// MaxFlatTreeTokens is the most tokens one FlatTree, or one token run of
+// an operation, may decode into. A run of ghost characters travels as its
+// length, so a few bytes could otherwise ask for any number of tokens: the
+// count is checked before anything is allocated.
+const MaxFlatTreeTokens = 1 << 24
+
+// flatTokensRule is what a decoded token run may hold: ghosts tells
+// whether it may hold ghost characters and the ghost flag (only a removed
+// node of a snapshot, where the purge made them), and budget how many
+// tokens it may still decode into, shared by the runs of one tree.
+type flatTokensRule struct {
+	ghosts bool
+	budget *int
+}
+
+// newFlatTokensRule returns a rule allowing at most limit tokens.
+func newFlatTokensRule(ghosts bool, limit int) flatTokensRule {
+	return flatTokensRule{ghosts: ghosts, budget: &limit}
+}
+
+// countFlatTreeTokens counts the tokens the run decodes into, refusing a
+// body it may not hold before any of them is made.
+func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (int, error) {
+	if pbTokens.Ghost && !rule.ghosts {
+		return 0, fmt.Errorf("ghost flag where no ghost may be: %w", ErrInvalidFlatTreeTokens)
+	}
+	count := 0
+	for _, pbToken := range pbTokens.Tokens {
+		switch body := pbToken.GetBody().(type) {
+		case *api.FlatTreeToken_Chars:
+			count += utf8.RuneCountInString(body.Chars)
+		case *api.FlatTreeToken_Ghost:
+			if !rule.ghosts {
+				return 0, fmt.Errorf("ghost characters where no ghost may be: %w", ErrInvalidFlatTreeTokens)
+			}
+			if uint64(body.Ghost) > uint64(*rule.budget) {
+				return 0, fmt.Errorf("more than %d tokens: %w", MaxFlatTreeTokens, ErrInvalidFlatTreeTokens)
+			}
+			count += int(body.Ghost)
+		case *api.FlatTreeToken_Marker:
+			count++
+		default:
+			return 0, fmt.Errorf("token body missing: %w", ErrInvalidFlatTreeTokens)
+		}
+		if count > *rule.budget {
+			return 0, fmt.Errorf("more than %d tokens: %w", MaxFlatTreeTokens, ErrInvalidFlatTreeTokens)
+		}
+	}
+	return count, nil
+}
+
+func fromFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (*crdt.FlatTokens, error) {
 	if pbTokens == nil {
 		return nil, goerrors.New("flat tree tokens missing")
 	}
-	var tokens []crdt.FlatToken
+	count, err := countFlatTreeTokens(pbTokens, rule)
+	if err != nil {
+		return nil, err
+	}
+	*rule.budget -= count
+	tokens := make([]crdt.FlatToken, 0, count)
 	for _, pbToken := range pbTokens.Tokens {
 		switch body := pbToken.GetBody().(type) {
 		case *api.FlatTreeToken_Chars:
@@ -151,8 +208,6 @@ func fromFlatTreeTokens(pbTokens *api.FlatTreeTokens) (*crdt.FlatTokens, error) 
 				return nil, err
 			}
 			tokens = append(tokens, crdt.FlatToken{Marker: marker})
-		default:
-			return nil, goerrors.New("flat tree token body missing")
 		}
 	}
 	scope, err := fromTextNodeID(pbTokens.Scope)
@@ -264,7 +319,9 @@ func fromFlatTreeRestoreSpans(pbSpans []*api.FlatTreeRestoreSpan) ([]*crdt.FlatR
 		if pbSpan.Start < 0 || pbSpan.End < pbSpan.Start {
 			return nil, ErrInvalidRestoreSpan
 		}
-		value, err := fromFlatTreeTokens(pbSpan.Value)
+		// A span names what its tokens were when removed, never a ghost,
+		// and holds exactly End-Start of them.
+		value, err := fromFlatTreeTokens(pbSpan.Value, newFlatTokensRule(false, int(pbSpan.End-pbSpan.Start)))
 		if err != nil {
 			return nil, err
 		}
@@ -324,7 +381,8 @@ func fromFlatTreeEdit(pbEdit *api.Operation_FlatTreeEdit) (*operations.FlatTreeE
 	}
 	var content *crdt.FlatTokens
 	if pbEdit.Content != nil {
-		if content, err = fromFlatTreeTokens(pbEdit.Content); err != nil {
+		// What an edit inserts is new, so it holds no ghost.
+		if content, err = fromFlatTreeTokens(pbEdit.Content, newFlatTokensRule(false, MaxFlatTreeTokens)); err != nil {
 			return nil, err
 		}
 		if content.Scope, err = fromTextNodeID(pbEdit.Scope); err != nil {
@@ -495,6 +553,20 @@ func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree) (*crdt.FlatTree, error) 
 	rga := crdt.NewRGATreeSplit(crdt.InitialFlatTreeNode())
 	decoded := make(map[string]*crdt.RGATreeSplitNode[*crdt.FlatTokens])
 	current := rga.InitialHead()
+	// The tokens of every node count against one limit, checked before any
+	// node is decoded.
+	total := 0
+	for _, pbNode := range pbTree.Nodes {
+		if pbNode == nil || pbNode.Value == nil {
+			continue
+		}
+		count, err := countFlatTreeTokens(pbNode.Value, newFlatTokensRule(true, MaxFlatTreeTokens-total))
+		if err != nil {
+			return nil, err
+		}
+		total += count
+	}
+	rule := newFlatTokensRule(true, MaxFlatTreeTokens)
 	for _, pbNode := range pbTree.Nodes {
 		if pbNode == nil {
 			return nil, goerrors.New("flat tree node missing")
@@ -506,7 +578,7 @@ func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree) (*crdt.FlatTree, error) 
 		if id == nil {
 			return nil, goerrors.New("flat tree node id missing")
 		}
-		value, err := fromFlatTreeTokens(pbNode.Value)
+		value, err := fromFlatTreeTokens(pbNode.Value, rule)
 		if err != nil {
 			return nil, err
 		}
@@ -514,6 +586,10 @@ func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree) (*crdt.FlatTree, error) 
 		nodeRemovedAt, err := fromTimeTicket(pbNode.RemovedAt)
 		if err != nil {
 			return nil, err
+		}
+		// Only GC makes a ghost, of a removed node.
+		if value.Ghost && nodeRemovedAt == nil {
+			return nil, fmt.Errorf("ghost on a live node: %w", ErrInvalidFlatTreeTokens)
 		}
 		node.SetRemovedAt(nodeRemovedAt)
 		if len(pbNode.RemovalEvents) > 0 {

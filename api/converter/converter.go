@@ -84,4 +84,13 @@ var (
 	ErrInvalidFlatTreeMarker = errors.InvalidArgument(
 		"invalid flat tree marker",
 	).WithCode("ErrInvalidFlatTreeMarker")
+
+	// ErrInvalidFlatTreeTokens is returned when a FlatTree token run is
+	// malformed: a token without a body, ghost characters or the ghost flag
+	// where only a snapshot may hold them (the content of an edit, the value
+	// of a restore span, a live node), or more tokens than the message may
+	// hold.
+	ErrInvalidFlatTreeTokens = errors.InvalidArgument(
+		"invalid flat tree tokens",
+	).WithCode("ErrInvalidFlatTreeTokens")
 )

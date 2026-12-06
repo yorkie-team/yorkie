@@ -314,3 +314,119 @@ func TestFlatTreeMarkerValidation(t *testing.T) {
 		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeMarker)
 	})
 }
+
+func TestFlatTreeTokenValidation(t *testing.T) {
+	created := flatTick(1)
+	pbTick := converter.ToTimeTicket
+	ghosts := func(n uint32) *api.FlatTreeToken {
+		return &api.FlatTreeToken{Body: &api.FlatTreeToken_Ghost{Ghost: n}}
+	}
+	chars := func(s string) *api.FlatTreeToken {
+		return &api.FlatTreeToken{Body: &api.FlatTreeToken_Chars{Chars: s}}
+	}
+	edit := func(content *api.FlatTreeTokens, spans ...*api.FlatTreeRestoreSpan) *api.Operation {
+		pbEdit := &api.Operation_FlatTreeEdit{
+			ParentCreatedAt: pbTick(created),
+			From:            &api.TextNodePos{CreatedAt: pbTick(created)},
+			To:              &api.TextNodePos{CreatedAt: pbTick(created)},
+			ExecutedAt:      pbTick(flatTick(2)),
+			Content:         content,
+			RestoreSpans:    spans,
+		}
+		if len(spans) > 0 {
+			pbEdit.RestoreMode = api.RestoreMode_RESTORE_MODE_RESTORE
+		}
+		return &api.Operation{Body: &api.Operation_FlatTreeEdit_{FlatTreeEdit: pbEdit}}
+	}
+	span := func(start, end int32, value *api.FlatTreeTokens) *api.FlatTreeRestoreSpan {
+		return &api.FlatTreeRestoreSpan{CreatedAt: pbTick(created), Start: start, End: end, Value: value}
+	}
+
+	for name, op := range map[string]*api.Operation{
+		// a ghost count asks for a token each before anything else is read
+		"edit content asking for 2^32-1 ghosts": edit(&api.FlatTreeTokens{
+			Tokens: []*api.FlatTreeToken{ghosts(^uint32(0))},
+		}),
+		"edit content asking for more tokens than the limit": edit(&api.FlatTreeTokens{
+			Tokens: []*api.FlatTreeToken{ghosts(converter.MaxFlatTreeTokens + 1)},
+		}),
+		"ghost characters in edit content": edit(&api.FlatTreeTokens{
+			Tokens: []*api.FlatTreeToken{chars("a"), ghosts(2)},
+		}),
+		"ghost flag on edit content": edit(&api.FlatTreeTokens{
+			Ghost: true, Tokens: []*api.FlatTreeToken{chars("a")},
+		}),
+		"ghost characters in a restore span": edit(nil, span(0, 2, &api.FlatTreeTokens{
+			Tokens: []*api.FlatTreeToken{ghosts(2)},
+		})),
+		"a restore span asking for 2^32-1 ghosts": edit(nil, span(0, 1<<30, &api.FlatTreeTokens{
+			Tokens: []*api.FlatTreeToken{ghosts(^uint32(0))},
+		})),
+		"ghost flag on a restore span": edit(nil, span(0, 1, &api.FlatTreeTokens{
+			Ghost: true, Tokens: []*api.FlatTreeToken{chars("a")},
+		})),
+		"a token without a body": edit(&api.FlatTreeTokens{
+			Tokens: []*api.FlatTreeToken{{}},
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := converter.FromOperations([]*api.Operation{op})
+			assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+		})
+	}
+
+	t.Run("a restore span longer than its range is refused", func(t *testing.T) {
+		op := edit(nil, span(0, 1, &api.FlatTreeTokens{Tokens: []*api.FlatTreeToken{chars("ab")}}))
+		_, err := converter.FromOperations([]*api.Operation{op})
+		assert.Error(t, err)
+	})
+
+	snapshot := func(nodes ...*api.FlatTreeNode) []byte {
+		bytes, err := proto.Marshal(&api.JSONElement{Body: &api.JSONElement_FlatTree_{
+			FlatTree: &api.JSONElement_FlatTree{CreatedAt: pbTick(created), Nodes: nodes},
+		}})
+		require.NoError(t, err)
+		return bytes
+	}
+	node := func(offset int32, removed bool, tokens ...*api.FlatTreeToken) *api.FlatTreeNode {
+		n := &api.FlatTreeNode{
+			Id:    &api.TextNodeID{CreatedAt: pbTick(created), Offset: offset},
+			Value: &api.FlatTreeTokens{Tokens: tokens},
+		}
+		if removed {
+			n.RemovedAt = pbTick(flatTick(3))
+		}
+		return n
+	}
+	decodeTree := func(bytes []byte) error {
+		_, err := converter.FromOperations([]*api.Operation{{Body: &api.Operation_Set_{Set: &api.Operation_Set{
+			ParentCreatedAt: pbTick(time.InitialTicket),
+			Key:             "t",
+			Value: &api.JSONElementSimple{
+				Type: api.ValueType_VALUE_TYPE_FLAT_TREE, Value: bytes, CreatedAt: pbTick(created),
+			},
+			ExecutedAt: pbTick(created),
+		}}}})
+		return err
+	}
+
+	t.Run("a snapshot asking for 2^32-1 ghosts is refused", func(t *testing.T) {
+		err := decodeTree(snapshot(node(0, true, ghosts(^uint32(0)))))
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	t.Run("the limit counts the tokens of every node of a snapshot", func(t *testing.T) {
+		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
+		err := decodeTree(snapshot(node(0, true, ghosts(half)), node(int32(half), true, ghosts(half))))
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	t.Run("a ghost on a live node of a snapshot is refused", func(t *testing.T) {
+		err := decodeTree(snapshot(node(0, false, ghosts(2))))
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+	})
+
+	t.Run("a ghost on a removed node of a snapshot passes", func(t *testing.T) {
+		assert.NoError(t, decodeTree(snapshot(node(0, true, chars("a")), node(1, true, ghosts(2)))))
+	})
+}
