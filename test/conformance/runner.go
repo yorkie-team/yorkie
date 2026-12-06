@@ -38,9 +38,12 @@ import (
 const docKey = key.Key("conformance")
 
 // flatEngine makes a run build its tree as a FlatTree instead of a Tree
-// (the tree space's SPACE_ENGINE=flat). The FlatTree view is corrected with
-// crdt.FlatTestSchema.
+// (the tree space's SPACE_ENGINE=flat), with flatRules as its view schema
+// (none: the view is not corrected).
 var flatEngine bool
+
+// flatRules is the view schema a run's FlatTree is made with.
+var flatRules []json.FlatTreeRule
 
 // treeEditor is the edit API Tree and FlatTree share.
 type treeEditor interface {
@@ -318,7 +321,7 @@ func (rn *run) setup(n int, init Init) {
 	}
 	must(rn.docs[0].Update(func(r *json.Object, p *presence.Presence) error {
 		if flatEngine {
-			r.SetNewFlatTree("t", *root)
+			r.SetNewFlatTreeWithOptions("t", *root, json.FlatTreeOptions{Rules: flatRules})
 		} else {
 			r.SetNewTree("t", *root)
 		}

@@ -150,18 +150,23 @@ func TestFlatTreePendingRange(t *testing.T) {
 }
 
 func TestFlatViewWrapping(t *testing.T) {
-	crdt.FlatTestSchema = &crdt.FlatSchema{
-		Accept: map[string][]string{
-			"root": {"p", "h1", "ul", "table"},
-			"p":    {"text", "span", "img"}, "h1": {"text", "span", "img"},
-			"span": {"text"}, "ul": {"li"}, "li": {"p", "ul"},
-			"table": {"tr"}, "tr": {"td"}, "td": {"p"},
-		},
-		Atomic:   map[string]bool{"img": true},
-		Default:  map[string]string{"root": "p", "ul": "li", "li": "p", "table": "tr", "tr": "td", "td": "p"},
-		Required: map[string]bool{"ul": true, "li": true, "table": true, "tr": true, "td": true},
+	rules := []crdt.FlatTreeRule{
+		{NodeType: "root", Content: "(p | h1 | ul | table)*"},
+		{NodeType: "p", Content: "(text | span | img)*"},
+		{NodeType: "h1", Content: "(text | span | img)*"},
+		{NodeType: "span", Content: "text*"},
+		{NodeType: "ul", Content: "li+"},
+		{NodeType: "li", Content: "(p | ul)+"},
+		{NodeType: "table", Content: "tr+"},
+		{NodeType: "tr", Content: "td+"},
+		{NodeType: "td", Content: "p+"},
+		{NodeType: "img"},
 	}
-	defer func() { crdt.FlatTestSchema = nil }()
+	newTree := func(tokens []crdt.FlatToken) *crdt.FlatTree {
+		tree := crdt.NewFlatTree(tick(1), tokens, "root")
+		require.NoError(t, tree.SetRules(rules))
+		return tree
+	}
 	block := func(types ...string) []crdt.FlatToken {
 		var out []crdt.FlatToken
 		for i, typ := range types {
@@ -171,12 +176,12 @@ func TestFlatViewWrapping(t *testing.T) {
 	}
 
 	t.Run("text left at the root gets the default chain", func(t *testing.T) {
-		tree := crdt.NewFlatTree(tick(1), block(crdt.FlatTextType), "root")
+		tree := newTree(block(crdt.FlatTextType))
 		assert.Equal(t, "<root><p>x</p></root>", tree.ToXML())
 	})
 
 	t.Run("a list item left at the root gets its list", func(t *testing.T) {
-		tree := crdt.NewFlatTree(tick(1), block("li", "p", crdt.FlatTextType), "root")
+		tree := newTree(block("li", "p", crdt.FlatTextType))
 		assert.Equal(t, "<root><ul><li><p>x</p></li></ul></root>", tree.ToXML())
 	})
 
@@ -186,12 +191,12 @@ func TestFlatViewWrapping(t *testing.T) {
 			crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(3))},
 			crdt.FlatToken{Char: 'y'},
 		)
-		tree := crdt.NewFlatTree(tick(1), tokens, "root")
+		tree := newTree(tokens)
 		assert.Equal(t, "<root><p>x</p><ul><li><p>y</p></li></ul></root>", tree.ToXML())
 	})
 
 	t.Run("an orphan cell gets its table and row", func(t *testing.T) {
-		tree := crdt.NewFlatTree(tick(1), block("td", "p", crdt.FlatTextType), "root")
+		tree := newTree(block("td", "p", crdt.FlatTextType))
 		assert.Equal(t, "<root><table><tr><td><p>x</p></td></tr></table></root>", tree.ToXML())
 	})
 }

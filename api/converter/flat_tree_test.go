@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/yorkie-team/yorkie/api/converter"
+	"github.com/yorkie-team/yorkie/api/types"
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/operations"
@@ -65,6 +66,7 @@ func flatSample(t *testing.T) *crdt.FlatTree {
 		{Marker: keyed}, {Char: 'c'}, {Char: 'd'},
 	}
 	tree := crdt.NewFlatTree(created, tokens, "root")
+	require.NoError(t, tree.SetRules(flatSampleRules))
 
 	// a range write on the cell, still pending
 	cellID := crdt.NewRGATreeSplitNodeID(created, 5)
@@ -89,6 +91,17 @@ func flatSample(t *testing.T) *crdt.FlatTree {
 	return tree
 }
 
+// flatSampleRules is the view schema of the sample: a grid, a scoped type
+// and every field of a rule.
+var flatSampleRules = []crdt.FlatTreeRule{
+	{NodeType: "root", Content: "(p | table)*"},
+	{NodeType: "p", Content: "text*", Marks: "bold", Group: "block"},
+	{NodeType: "table", Content: "tr+", Group: "block", TableRole: crdt.FlatTableRoleTable},
+	{NodeType: "tr", Content: "td+", TableRole: crdt.FlatTableRoleRow},
+	{NodeType: "td", Content: "p+", TableRole: crdt.FlatTableRoleCell},
+	{NodeType: "li", Content: "p+", Scoped: true},
+}
+
 func flatRoundTrip(t *testing.T, tree *crdt.FlatTree) *crdt.FlatTree {
 	t.Helper()
 	obj := crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket)
@@ -109,6 +122,9 @@ func TestFlatTreeSnapshot(t *testing.T) {
 	assert.Equal(t, tree.ToTestString(), got.ToTestString())
 	assert.Equal(t, tree.MarshalTokens(), got.MarshalTokens())
 	assert.Equal(t, tree.DataSize(), got.DataSize())
+	assert.Equal(t, flatSampleRules, got.Rules())
+	assert.Equal(t, tree.Schema(), got.Schema())
+	assert.Equal(t, tree.ToXML(), got.ToXML())
 	assert.Equal(t, len(tree.GCPairs()), len(got.GCPairs()), "the pending range write comes back as GC")
 
 	ghosts, scoped := 0, 0
@@ -190,6 +206,67 @@ func TestFlatTreeOperations(t *testing.T) {
 	assert.Equal(t, crdt.IntLevel(2), edit.Content().Tokens[0].Marker.Level())
 	assert.Nil(t, got[3].(*operations.FlatTreeStyle).Last())
 	assert.True(t, got[2].(*operations.FlatTreeStyle).Last().Equal(crdt.NewRGATreeSplitNodeID(created, 9)))
+}
+
+func TestFlatTreeRules(t *testing.T) {
+	t.Run("a Set carries the rules", func(t *testing.T) {
+		tree := crdt.NewFlatTree(flatTick(2), nil, "root")
+		require.NoError(t, tree.SetRules(flatSampleRules))
+		set := operations.NewSet(time.InitialTicket, "t", tree, flatTick(2))
+		pbOps, err := converter.ToOperations([]operations.Operation{set})
+		require.NoError(t, err)
+		ops, err := converter.FromOperations(pbOps)
+		require.NoError(t, err)
+		got, ok := ops[0].(*operations.Set).Value().(*crdt.FlatTree)
+		require.True(t, ok)
+		assert.Equal(t, flatSampleRules, got.Rules())
+		assert.NotNil(t, got.Schema().Grid)
+	})
+
+	t.Run("a project schema's rules carry table_role and scoped", func(t *testing.T) {
+		rules := []types.Rule{{Path: "$.t", Type: "yorkie.Tree", TreeNodes: []types.TreeNodeRule{
+			{NodeType: "tr", Content: "td+", TableRole: "row"},
+			{NodeType: "body", Content: "p+", Scoped: true},
+			{NodeType: "p", Content: "text*", Marks: "bold", Group: "block"},
+		}}}
+		assert.Equal(t, rules, converter.FromRules(converter.ToRules(rules)))
+	})
+
+	t.Run("no rules stay none", func(t *testing.T) {
+		got := flatRoundTrip(t, crdt.NewFlatTree(flatTick(1), nil, "root"))
+		assert.Nil(t, got.Rules())
+		assert.Nil(t, got.Schema())
+	})
+
+	t.Run("rules that make no schema are refused", func(t *testing.T) {
+		for name, rules := range map[string][]*api.TreeNodeRule{
+			"unparsable content": {{NodeType: "p", Content: "(text"}},
+			"bad table role":     {{NodeType: "t", TableRole: "column"}},
+			"partial grid":       {{NodeType: "tr", Content: "x+", TableRole: "row"}},
+			"no node type":       {{Content: "p*"}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				pbTree := &api.JSONElement_FlatTree{
+					CreatedAt: converter.ToTimeTicket(flatTick(1)),
+					RootType:  "root",
+					Rules:     rules,
+				}
+				bytes, err := proto.Marshal(&api.JSONElement{Body: &api.JSONElement_FlatTree_{FlatTree: pbTree}})
+				require.NoError(t, err)
+				_, err = converter.FromOperations([]*api.Operation{{Body: &api.Operation_Set_{Set: &api.Operation_Set{
+					ParentCreatedAt: converter.ToTimeTicket(time.InitialTicket),
+					Key:             "t",
+					Value: &api.JSONElementSimple{
+						Type:      api.ValueType_VALUE_TYPE_FLAT_TREE,
+						CreatedAt: converter.ToTimeTicket(flatTick(1)),
+						Value:     bytes,
+					},
+					ExecutedAt: converter.ToTimeTicket(flatTick(1)),
+				}}}})
+				assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeRules)
+			})
+		}
+	})
 }
 
 func TestFlatTreeMarkerValidation(t *testing.T) {

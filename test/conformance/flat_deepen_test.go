@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 )
 
@@ -44,7 +43,7 @@ var deepenOrders = []string{`[[1, 2], [0, 2], [0, 1]]`, `[[1, 2], [0, 2], [1, 0]
 // deepenRun runs the script made of init, r0's steps, r1's steps and the
 // steps after the first exchange, in each delivery order, and checks that
 // the result is want and that no materialization left a level clash.
-func deepenRun(t *testing.T, schema *crdt.FlatSchema, init string, r0, r1, after []string, want string) {
+func deepenRun(t *testing.T, rules []json.FlatTreeRule, init string, r0, r1, after []string, want string) {
 	t.Helper()
 	for k, orders := range deepenOrders {
 		var steps []string
@@ -57,7 +56,7 @@ func deepenRun(t *testing.T, schema *crdt.FlatSchema, init string, r0, r1, after
 		steps = append(steps, `{"op": "exchange"}`, `{"r": 0, "op": "snapshot"}`, `{"r": 2, "op": "snapshot"}`)
 		raw := fmt.Sprintf(`{"v": 2, "id": "deepen/%s/%d", "replicas": 3, "delivery": "exchange",
 			"init": %s, "steps": [%s]}`, strings.ReplaceAll(t.Name(), "/", "_"), k, init, strings.Join(steps, ",\n"))
-		r, clashes := levelScript(t, schema, raw)
+		r, clashes := levelScript(t, rules, raw)
 		require.Equal(t, ResultPass, r.Result, "order %d: %s %v %s", k, r.Err, r.Expects, r.Checks)
 		assert.Equal(t, want, r.XML[0], "order %d", k)
 		assert.Zero(t, clashes, "order %d", k)
@@ -90,21 +89,21 @@ const styleItem = `{"r": 0, "op": "style", "from": 1, "to": 2, "attrs": {"k": "f
 // extent and are deepened with it.
 func TestFlatDeepenConcurrentInside(t *testing.T) {
 	t.Run("an image into the paragraph of an item made real", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInList,
+		deepenRun(t, plainRules(), pInList,
 			[]string{styleItem},
 			[]string{`{"r": 1, "op": "edit", "from": 4, "to": 4, "contents": [{"type": "img"}]}`},
 			nil, `<root><ul><li k="f0"><p>q<img></img>r</p></li></ul></root>`)
 	})
 
 	t.Run("a split of the paragraph of an item made real", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInList,
+		deepenRun(t, plainRules(), pInList,
 			[]string{styleItem},
 			[]string{`{"r": 1, "op": "edit", "from": 4, "to": 4, "split": 1}`},
 			nil, `<root><ul><li k="f0"><p>q</p><p>r</p></li></ul></root>`)
 	})
 
 	t.Run("a span around a character of the paragraph", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInList,
+		deepenRun(t, plainRules(), pInList,
 			[]string{styleItem},
 			[]string{`{"r": 1, "op": "edit", "from": 3, "to": 4,
 				"contents": [{"type": "span", "children": [{"type": "text", "value": "Q"}]}]}`},
@@ -114,7 +113,7 @@ func TestFlatDeepenConcurrentInside(t *testing.T) {
 
 	t.Run("an image in text typed at the root, made real twice", func(t *testing.T) {
 		// r1 makes the same paragraph real to put the image in: one node.
-		deepenRun(t, plainSchema(), pInText,
+		deepenRun(t, plainRules(), pInText,
 			[]string{`{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`},
 			[]string{`{"r": 1, "op": "edit", "from": 6, "to": 6, "contents": [{"type": "img"}]}`},
 			nil, `<root><p>ab</p><p k="f0">y<img></img>z</p></root>`)
@@ -123,7 +122,7 @@ func TestFlatDeepenConcurrentInside(t *testing.T) {
 	t.Run("a split of text typed at the root while it is styled", func(t *testing.T) {
 		// The split copy is made where r1 made the paragraph real too, so
 		// it is the same node and the range write reaches the copy.
-		deepenRun(t, plainSchema(), pInText,
+		deepenRun(t, plainRules(), pInText,
 			[]string{`{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`},
 			[]string{`{"r": 1, "op": "edit", "from": 6, "to": 6, "split": 1}`},
 			nil, `<root><p>ab</p><p k="f0">y</p><p k="f0">z</p></root>`)
@@ -134,7 +133,7 @@ func TestFlatDeepenConcurrentInside(t *testing.T) {
 		// made real; r1's copy is written at 3, stored at 2 (less the
 		// deepening it knew), the paragraph's stored level: the range
 		// write on the paragraph reaches it.
-		deepenRun(t, plainSchema(), pInList,
+		deepenRun(t, plainRules(), pInList,
 			[]string{styleItem}, nil,
 			[]string{
 				`{"r": 0, "op": "style", "from": 2, "to": 3, "attrs": {"m": "f1"}}`,
@@ -143,7 +142,7 @@ func TestFlatDeepenConcurrentInside(t *testing.T) {
 	})
 
 	t.Run("text typed after the paragraph while another styles it", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText,
+		deepenRun(t, plainRules(), pInText,
 			[]string{`{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`},
 			[]string{`{"r": 1, "op": "edit", "from": 8, "to": 8, "text": "w"}`},
 			nil, `<root><p>ab</p><p k="f0">yz</p><p>w</p></root>`)
@@ -155,14 +154,14 @@ func TestFlatDeepenConcurrentInside(t *testing.T) {
 // virtual parent, and the same node with different ends.
 func TestFlatDeepenOverlap(t *testing.T) {
 	t.Run("one makes the item real, one the paragraph and the item", func(t *testing.T) {
-		deepenRun(t, plainSchema(), textInList,
+		deepenRun(t, plainRules(), textInList,
 			[]string{styleItem},
 			[]string{`{"r": 1, "op": "style", "from": 2, "to": 3, "attrs": {"m": "f1"}}`},
 			nil, `<root><ul><li k="f0"><p m="f1">y</p></li></ul></root>`)
 	})
 
 	t.Run("both make the item and the paragraph real", func(t *testing.T) {
-		deepenRun(t, plainSchema(), textInList,
+		deepenRun(t, plainRules(), textInList,
 			[]string{`{"r": 0, "op": "edit", "from": 4, "to": 4, "split": 2}`},
 			[]string{`{"r": 1, "op": "style", "from": 2, "to": 3, "attrs": {"m": "f1"}}`},
 			nil, `<root><ul><li><p m="f1">y</p></li><li><p></p></li></ul></root>`)
@@ -171,7 +170,7 @@ func TestFlatDeepenOverlap(t *testing.T) {
 	t.Run("the same paragraph with more text on one side", func(t *testing.T) {
 		// r1 has typed after z before it styles, so its paragraph ends
 		// later than r0's: the two extents are one node's, deepened once.
-		deepenRun(t, plainSchema(), pInText,
+		deepenRun(t, plainRules(), pInText,
 			[]string{`{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`},
 			[]string{
 				`{"r": 1, "op": "edit", "from": 7, "to": 7, "contents": [{"type": "img"}]}`,
@@ -184,7 +183,7 @@ func TestFlatDeepenOverlap(t *testing.T) {
 		init := `{"type": "root", "children": [
 			{"type": "p", "children": [{"type": "text", "value": "ab"}]},
 			{"type": "text", "value": "y"}, {"type": "text", "value": "z"}]}`
-		deepenRun(t, plainSchema(), init,
+		deepenRun(t, plainRules(), init,
 			[]string{`{"r": 0, "op": "near", "find": "y", "do": "style", "attrs": {"k": "f0"}}`},
 			[]string{`{"r": 1, "op": "near", "find": "z", "do": "style", "attrs": {"m": "f1"}}`},
 			nil, `<root><p>ab</p><p k="f0">y</p><p m="f1">z</p></root>`)
@@ -202,7 +201,7 @@ func TestFlatDeepenWrap(t *testing.T) {
 	// empty, and nothing they deepen is left. Key levels (d79e68e3) give
 	// the same views.
 	t.Run("style", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText,
+		deepenRun(t, plainRules(), pInText,
 			[]string{`{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`},
 			[]string{wrap}, nil,
 			`<root><p>ab</p><ul><li><p>yz</p></li></ul><p k="f0"></p></root>`)
@@ -210,7 +209,7 @@ func TestFlatDeepenWrap(t *testing.T) {
 
 	t.Run("enter", func(t *testing.T) {
 		// r0's empty paragraph and the one its split made for yz.
-		deepenRun(t, plainSchema(), pInText,
+		deepenRun(t, plainRules(), pInText,
 			[]string{`{"r": 0, "op": "edit", "from": 5, "to": 5, "split": 1}`},
 			[]string{wrap}, nil,
 			`<root><p>ab</p><ul><li><p>yz</p></li></ul><p></p><p></p></root>`)
@@ -230,7 +229,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 	style := `{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`
 
 	t.Run("undo and redo", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText, []string{style}, nil,
+		deepenRun(t, plainRules(), pInText, []string{style}, nil,
 			[]string{
 				`{"r": 0, "op": "undo"}`,
 				`{"op": "expect", "xml": [
@@ -242,7 +241,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 	})
 
 	t.Run("undo while the other made the same paragraph real", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText, []string{style},
+		deepenRun(t, plainRules(), pInText, []string{style},
 			[]string{`{"r": 1, "op": "edit", "from": 6, "to": 6, "contents": [{"type": "img"}]}`},
 			[]string{`{"r": 0, "op": "undo"}`},
 			`<root><p>ab</p><p>y<img></img>z</p></root>`)
@@ -250,7 +249,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 
 	t.Run("undo of an item made real while the other split its paragraph", func(t *testing.T) {
 		// The item stays real, so both halves stay in it.
-		deepenRun(t, plainSchema(), pInList, []string{styleItem},
+		deepenRun(t, plainRules(), pInList, []string{styleItem},
 			[]string{`{"r": 1, "op": "edit", "from": 4, "to": 4, "split": 1}`},
 			[]string{`{"r": 0, "op": "undo"}`},
 			`<root><ul><li><p>q</p><p>r</p></li></ul></root>`)
@@ -261,7 +260,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 		// the undo to remove the paragraph's marker, the copy would be read
 		// one level too shallow and take w, typed after it at the root, in
 		// (it does with key levels, d79e68e3).
-		deepenRun(t, plainSchema(), pInText, []string{style}, nil,
+		deepenRun(t, plainRules(), pInText, []string{style}, nil,
 			[]string{
 				`{"r": 1, "op": "edit", "from": 6, "to": 6, "split": 1}`,
 				`{"op": "exchange"}`,
@@ -274,7 +273,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 	t.Run("undo while the other puts an image inside", func(t *testing.T) {
 		// r1 knows the paragraph is real and writes the image less its
 		// deepening; the marker the undo keeps still holds it.
-		deepenRun(t, plainSchema(), pInText, []string{style}, nil,
+		deepenRun(t, plainRules(), pInText, []string{style}, nil,
 			[]string{
 				`{"op": "exchange"}`,
 				`{"r": 0, "op": "undo"}`,
@@ -284,7 +283,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 
 	t.Run("undo, the other styles the paragraph, redo", func(t *testing.T) {
 		// The kept marker is the node r1 styles; redo writes k on it again.
-		deepenRun(t, plainSchema(), pInText, []string{style}, nil,
+		deepenRun(t, plainRules(), pInText, []string{style}, nil,
 			[]string{
 				`{"r": 0, "op": "undo"}`,
 				`{"op": "exchange"}`,
@@ -297,7 +296,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 	t.Run("undo of an item made real, then a split in it", func(t *testing.T) {
 		// The kept item holds both halves; split in the virtual item before
 		// it was made real, the copy would open an item of its own.
-		deepenRun(t, plainSchema(), pInList, []string{styleItem}, nil,
+		deepenRun(t, plainRules(), pInList, []string{styleItem}, nil,
 			[]string{
 				`{"r": 0, "op": "undo"}`,
 				`{"op": "exchange"}`,
@@ -306,7 +305,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 	})
 
 	t.Run("redo after GC", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText, []string{style}, nil,
+		deepenRun(t, plainRules(), pInText, []string{style}, nil,
 			[]string{
 				`{"r": 0, "op": "undo"}`,
 				`{"op": "exchange"}`,
@@ -317,7 +316,7 @@ func TestFlatDeepenUndo(t *testing.T) {
 	})
 
 	t.Run("undo after the end of the extent was removed and collected", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText, []string{style},
+		deepenRun(t, plainRules(), pInText, []string{style},
 			[]string{`{"r": 1, "op": "edit", "from": 6, "to": 7}`},
 			[]string{
 				`{"op": "exchange"}`,
@@ -339,7 +338,7 @@ func TestFlatDeepenMerge(t *testing.T) {
 	style := `{"r": 0, "op": "style", "from": 4, "to": 5, "attrs": {"k": "f0"}}`
 
 	t.Run("backspace at the start of the paragraph", func(t *testing.T) {
-		deepenRun(t, plainSchema(), pInText, []string{style},
+		deepenRun(t, plainRules(), pInText, []string{style},
 			[]string{`{"r": 1, "op": "edit", "from": 1, "to": 1, "text": "x"}`},
 			[]string{
 				`{"r": 0, "op": "edit", "from": 7, "to": 7, "contents": [{"type": "img"}]}`,
@@ -354,7 +353,7 @@ func TestFlatDeepenMerge(t *testing.T) {
 		init := `{"type": "root", "children": [{"type": "ul", "children": [
 			{"type": "li", "children": [{"type": "p", "children": [{"type": "text", "value": "ab"}]}]},
 			{"type": "p", "children": [{"type": "text", "value": "qr"}]}]}]}`
-		deepenRun(t, plainSchema(), init,
+		deepenRun(t, plainRules(), init,
 			[]string{`{"r": 0, "op": "style", "from": 7, "to": 8, "attrs": {"k": "f0"}}`},
 			[]string{`{"r": 1, "op": "edit", "from": 3, "to": 3, "text": "x"}`},
 			[]string{
@@ -383,13 +382,13 @@ func TestFlatDeepenCost(t *testing.T) {
 		"steps": [{"r": 0, "op": "style", "from": 1, "to": 2, "attrs": {"k": "f0"}}]}`))
 	require.NoError(t, err)
 	written := 0
-	flatEngine, crdt.FlatTestSchema = true, plainSchema()
+	flatEngine, flatRules = true, plainRules()
 	json.FlatMaterializeHook = func(clash, moved bool) {
 		assert.False(t, clash)
 		assert.False(t, moved)
 		written++
 	}
-	defer func() { flatEngine, crdt.FlatTestSchema, json.FlatMaterializeHook = false, nil, nil }()
+	defer func() { flatEngine, flatRules, json.FlatMaterializeHook = false, nil, nil }()
 	r := Run(s)
 	require.Equal(t, ResultPass, r.Result, r.Err)
 	assert.Equal(t, `<root><ul><li k="f0"><p>y`+strings.Repeat(`<img></img>`, n)+`</p></li></ul></root>`, r.XML[0])
@@ -411,7 +410,7 @@ func TestFlatDeepenSplitThrough(t *testing.T) {
 		`[[1, 2], [0, 2], [0, 1]]`, `[[2, 1], [2, 0], [1, 0]]`,
 		`[[1, 2], [2, 0], [1, 0]]`, `[[2, 1], [0, 2], [0, 1]]`,
 	} {
-		r, clashes := levelScript(t, plainSchema(), fmt.Sprintf(`{"v": 2, "id": "deepen/split-through/%d",
+		r, clashes := levelScript(t, plainRules(), fmt.Sprintf(`{"v": 2, "id": "deepen/split-through/%d",
 			"replicas": 3, "delivery": "exchange", "init": %s, "steps": [
 			{"r": 0, "op": "style", "from": 1, "to": 2, "attrs": {"k": "f0"}},
 			{"r": 1, "op": "style", "from": 2, "to": 3, "attrs": {"m": "f1"}},
@@ -438,7 +437,7 @@ func TestFlatDeepenSplitThrough(t *testing.T) {
 // compared by levels in the tree, the copy had the write on the replicas
 // that had it before the deepening marker and not on the others.
 func TestFlatDeepenUnseen(t *testing.T) {
-	r, clashes := levelScript(t, plainSchema(), `{"v": 2, "id": "deepen/unseen", "replicas": 4,
+	r, clashes := levelScript(t, plainRules(), `{"v": 2, "id": "deepen/unseen", "replicas": 4,
 		"init": {"type": "root", "children": [{"type": "p", "children": []}]},
 		"steps": [
 			{"r": 1, "op": "edit", "from": 1, "to": 1, "text": "yz"},
@@ -489,7 +488,7 @@ func logPerms(t *testing.T, replicas int, init string, before []string, blocks [
 			steps = append(steps, fmt.Sprintf(`{"r": %d, "op": "sync"}`, r))
 		}
 		steps = append(steps, `{"r": 0, "op": "snapshot"}`, fmt.Sprintf(`{"r": %d, "op": "snapshot"}`, replicas-1))
-		r, clashes := levelScript(t, plainSchema(), fmt.Sprintf(`{"v": 2, "id": "deepen/perm/%v", "replicas": %d,
+		r, clashes := levelScript(t, plainRules(), fmt.Sprintf(`{"v": 2, "id": "deepen/perm/%v", "replicas": %d,
 			"init": %s, "steps": [%s]}`, perm, replicas, init, strings.Join(steps, ",\n")))
 		require.Equal(t, ResultPass, r.Result, "order %v: %s %v %s", perm, r.Err, r.Expects, r.Checks)
 		assert.Equal(t, want, r.XML[0], "order %v", perm)
@@ -571,7 +570,7 @@ func TestFlatDeepenPaddedCells(t *testing.T) {
 			{"type": "td", "children": [{"type": "p", "children": [{"type": "text", "value": "a"}]}]},
 			{"type": "td", "children": [{"type": "p", "children": [{"type": "text", "value": "b"}]}]}]},
 		{"type": "tr", "children": []}]}]}`
-	deepenRun(t, plainSchema(), init,
+	deepenRun(t, plainRules(), init,
 		[]string{
 			`{"r": 0, "op": "edit", "from": 19, "to": 19, "text": "x"}`,
 			`{"r": 0, "op": "style", "from": 14, "to": 15, "attrs": {"k": "f0"}}`,
@@ -735,7 +734,7 @@ func TestFlatDeepenNeighbours(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			deepenRun(t, plainSchema(), c.init, c.r0, c.r1, nil, c.want)
+			deepenRun(t, plainRules(), c.init, c.r0, c.r1, nil, c.want)
 		})
 	}
 }

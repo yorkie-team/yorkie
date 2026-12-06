@@ -24,8 +24,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 )
 
 // TestSpaceSnapContinue runs every script twice in each GC mode: as is, and
@@ -41,8 +39,8 @@ func TestSpaceSnapContinue(t *testing.T) {
 		t.Skip("set SPACE_IN and SPACE_OUT")
 	}
 	if os.Getenv("SPACE_ENGINE") == spaceEngineFlat {
-		flatEngine, crdt.FlatTestSchema = true, spaceSchema()
-		defer func() { flatEngine, crdt.FlatTestSchema = false, nil }()
+		flatEngine, flatRules = true, spaceRules()
+		defer func() { flatEngine, flatRules = false, nil }()
 	}
 	stats := map[string]int{}
 	examples := map[string][]string{}

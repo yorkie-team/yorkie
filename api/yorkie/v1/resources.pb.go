@@ -4235,11 +4235,15 @@ func (x *Schema) GetCreatedAt() *timestamppb.Timestamp {
 }
 
 type TreeNodeRule struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeType      string                 `protobuf:"bytes,1,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`
-	Content       string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
-	Marks         string                 `protobuf:"bytes,3,opt,name=marks,proto3" json:"marks,omitempty"`
-	Group         string                 `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	NodeType string                 `protobuf:"bytes,1,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`
+	Content  string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	Marks    string                 `protobuf:"bytes,3,opt,name=marks,proto3" json:"marks,omitempty"`
+	Group    string                 `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
+	// table_role ("table", "row" or "cell") and scoped are read by the view
+	// schema of a FlatTree; the project schema validator ignores them.
+	TableRole     string `protobuf:"bytes,5,opt,name=table_role,json=tableRole,proto3" json:"table_role,omitempty"`
+	Scoped        bool   `protobuf:"varint,6,opt,name=scoped,proto3" json:"scoped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4300,6 +4304,20 @@ func (x *TreeNodeRule) GetGroup() string {
 		return x.Group
 	}
 	return ""
+}
+
+func (x *TreeNodeRule) GetTableRole() string {
+	if x != nil {
+		return x.TableRole
+	}
+	return ""
+}
+
+func (x *TreeNodeRule) GetScoped() bool {
+	if x != nil {
+		return x.Scoped
+	}
+	return false
 }
 
 type Rule struct {
@@ -5992,13 +6010,16 @@ func (x *JSONElement_Tree) GetRevivedAt() *TimeTicket {
 // FlatTree is the token line of a FlatTree: the open markers and the
 // characters of the document in order, as one RGATreeSplit.
 type JSONElement_FlatTree struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Nodes         []*FlatTreeNode        `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	CreatedAt     *TimeTicket            `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	MovedAt       *TimeTicket            `protobuf:"bytes,3,opt,name=moved_at,json=movedAt,proto3" json:"moved_at,omitempty"`
-	RemovedAt     *TimeTicket            `protobuf:"bytes,4,opt,name=removed_at,json=removedAt,proto3" json:"removed_at,omitempty"`
-	RevivedAt     *TimeTicket            `protobuf:"bytes,5,opt,name=revived_at,json=revivedAt,proto3" json:"revived_at,omitempty"`
-	RootType      string                 `protobuf:"bytes,6,opt,name=root_type,json=rootType,proto3" json:"root_type,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Nodes     []*FlatTreeNode        `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	CreatedAt *TimeTicket            `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	MovedAt   *TimeTicket            `protobuf:"bytes,3,opt,name=moved_at,json=movedAt,proto3" json:"moved_at,omitempty"`
+	RemovedAt *TimeTicket            `protobuf:"bytes,4,opt,name=removed_at,json=removedAt,proto3" json:"removed_at,omitempty"`
+	RevivedAt *TimeTicket            `protobuf:"bytes,5,opt,name=revived_at,json=revivedAt,proto3" json:"revived_at,omitempty"`
+	RootType  string                 `protobuf:"bytes,6,opt,name=root_type,json=rootType,proto3" json:"root_type,omitempty"`
+	// rules is the view schema the tree carries (none: no schema), in the
+	// format of a project schema's yorkie.Tree rules.
+	Rules         []*TreeNodeRule `protobuf:"bytes,7,rep,name=rules,proto3" json:"rules,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6073,6 +6094,13 @@ func (x *JSONElement_FlatTree) GetRootType() string {
 		return x.RootType
 	}
 	return ""
+}
+
+func (x *JSONElement_FlatTree) GetRules() []*TreeNodeRule {
+	if x != nil {
+		return x.Rules
+	}
+	return nil
 }
 
 type UpdatableProjectFields_AuthWebhookMethods struct {
@@ -6407,7 +6435,7 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\n" +
 	"removed_at\x18\x03 \x01(\v2\x15.yorkie.v1.TimeTicketB\x02\x18\x01R\tremovedAt\x12(\n" +
 	"\x04type\x18\x04 \x01(\x0e2\x14.yorkie.v1.ValueTypeR\x04type\x12\x14\n" +
-	"\x05value\x18\x05 \x01(\fR\x05value\"\x85\x13\n" +
+	"\x05value\x18\x05 \x01(\fR\x05value\"\xb4\x13\n" +
 	"\vJSONElement\x12D\n" +
 	"\vjson_object\x18\x01 \x01(\v2!.yorkie.v1.JSONElement.JSONObjectH\x00R\n" +
 	"jsonObject\x12A\n" +
@@ -6475,7 +6503,7 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\n" +
 	"removed_at\x18\x04 \x01(\v2\x15.yorkie.v1.TimeTicketR\tremovedAt\x124\n" +
 	"\n" +
-	"revived_at\x18\x05 \x01(\v2\x15.yorkie.v1.TimeTicketR\trevivedAt\x1a\xaa\x02\n" +
+	"revived_at\x18\x05 \x01(\v2\x15.yorkie.v1.TimeTicketR\trevivedAt\x1a\xd9\x02\n" +
 	"\bFlatTree\x12-\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x17.yorkie.v1.FlatTreeNodeR\x05nodes\x124\n" +
 	"\n" +
@@ -6485,7 +6513,8 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"removed_at\x18\x04 \x01(\v2\x15.yorkie.v1.TimeTicketR\tremovedAt\x124\n" +
 	"\n" +
 	"revived_at\x18\x05 \x01(\v2\x15.yorkie.v1.TimeTicketR\trevivedAt\x12\x1b\n" +
-	"\troot_type\x18\x06 \x01(\tR\brootTypeB\x06\n" +
+	"\troot_type\x18\x06 \x01(\tR\brootType\x12-\n" +
+	"\x05rules\x18\a \x03(\v2\x17.yorkie.v1.TreeNodeRuleR\x05rulesB\x06\n" +
 	"\x04body\"M\n" +
 	"\aRHTNode\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x120\n" +
@@ -6797,12 +6826,15 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12%\n" +
 	"\x05rules\x18\x05 \x03(\v2\x0f.yorkie.v1.RuleR\x05rules\x129\n" +
 	"\n" +
-	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"q\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xa8\x01\n" +
 	"\fTreeNodeRule\x12\x1b\n" +
 	"\tnode_type\x18\x01 \x01(\tR\bnodeType\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\x12\x14\n" +
 	"\x05marks\x18\x03 \x01(\tR\x05marks\x12\x14\n" +
-	"\x05group\x18\x04 \x01(\tR\x05group\"f\n" +
+	"\x05group\x18\x04 \x01(\tR\x05group\x12\x1d\n" +
+	"\n" +
+	"table_role\x18\x05 \x01(\tR\ttableRole\x12\x16\n" +
+	"\x06scoped\x18\x06 \x01(\bR\x06scoped\"f\n" +
 	"\x04Rule\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x126\n" +
@@ -7198,15 +7230,16 @@ var file_yorkie_v1_resources_proto_depIdxs = []int32{
 	44,  // 237: yorkie.v1.JSONElement.FlatTree.moved_at:type_name -> yorkie.v1.TimeTicket
 	44,  // 238: yorkie.v1.JSONElement.FlatTree.removed_at:type_name -> yorkie.v1.TimeTicket
 	44,  // 239: yorkie.v1.JSONElement.FlatTree.revived_at:type_name -> yorkie.v1.TimeTicket
-	15,  // 240: yorkie.v1.TextNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	15,  // 241: yorkie.v1.TreeNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	38,  // 242: yorkie.v1.DocumentSummary.PresencesEntry.value:type_name -> yorkie.v1.Presence
-	15,  // 243: yorkie.v1.TreeRestoreSpan.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	244, // [244:244] is the sub-list for method output_type
-	244, // [244:244] is the sub-list for method input_type
-	244, // [244:244] is the sub-list for extension type_name
-	244, // [244:244] is the sub-list for extension extendee
-	0,   // [0:244] is the sub-list for field type_name
+	51,  // 240: yorkie.v1.JSONElement.FlatTree.rules:type_name -> yorkie.v1.TreeNodeRule
+	15,  // 241: yorkie.v1.TextNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	15,  // 242: yorkie.v1.TreeNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	38,  // 243: yorkie.v1.DocumentSummary.PresencesEntry.value:type_name -> yorkie.v1.Presence
+	15,  // 244: yorkie.v1.TreeRestoreSpan.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	245, // [245:245] is the sub-list for method output_type
+	245, // [245:245] is the sub-list for method input_type
+	245, // [245:245] is the sub-list for extension type_name
+	245, // [245:245] is the sub-list for extension extendee
+	0,   // [0:245] is the sub-list for field type_name
 }
 
 func init() { file_yorkie_v1_resources_proto_init() }

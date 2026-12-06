@@ -88,6 +88,11 @@ type FlatTree struct {
 	// rootType is the type of the root element of the view.
 	rootType string
 
+	// rules is the view schema as it was given (nil: none), and schema what
+	// NewFlatSchema derives of it, the view is corrected with.
+	rules  []FlatTreeRule
+	schema *FlatSchema
+
 	// pending is the range style writes still pending, by ticket key, read
 	// from the markers that keep them the first time it is needed.
 	pending map[string]*FlatStyleRegion
@@ -120,6 +125,32 @@ func NewFlatTree(createdAt *time.Ticket, tokens []FlatToken, rootType string) *F
 func NewFlatTreeFromRGA(elements *RGATreeSplit[*FlatTokens], createdAt *time.Ticket, rootType string) *FlatTree {
 	elements.SetGhostPurge(true)
 	return &FlatTree{rgaTreeSplit: elements, createdAt: createdAt, rootType: rootType}
+}
+
+// SetRules sets the view schema of the tree. The rules must make a schema
+// (see NewFlatSchema); nil or none clears it.
+func (t *FlatTree) SetRules(rules []FlatTreeRule) error {
+	schema, err := NewFlatSchema(rules)
+	if err != nil {
+		return err
+	}
+	if len(rules) == 0 {
+		t.rules, t.schema = nil, nil
+		return nil
+	}
+	t.rules, t.schema = slices.Clone(rules), schema
+	return nil
+}
+
+// Rules returns the rules of the view schema (nil: none). The caller must
+// not change them.
+func (t *FlatTree) Rules() []FlatTreeRule {
+	return t.rules
+}
+
+// Schema returns the view schema derived from the rules (nil: none).
+func (t *FlatTree) Schema() *FlatSchema {
+	return t.schema
 }
 
 // RootType is the type of the root element, as the tree was made with.
@@ -228,6 +259,7 @@ func (t *FlatTree) DataSize() resource.DataSize {
 			size.Meta += s.Meta
 		}
 	}
+	size.Add(flatRulesDataSize(t.rules))
 	size.Meta += t.MetaSize()
 	return size
 }
@@ -247,6 +279,8 @@ func (t *FlatTree) DeepCopy() (Element, error) {
 		}
 	}
 	tree := NewFlatTreeFromRGA(rga, t.createdAt, t.rootType)
+	// The schema is never changed once derived, so the copy shares it.
+	tree.rules, tree.schema = t.rules, t.schema
 	tree.movedAt = t.movedAt
 	tree.removedAt = t.removedAt
 	return tree, nil

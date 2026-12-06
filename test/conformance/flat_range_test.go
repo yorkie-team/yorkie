@@ -39,8 +39,8 @@ import (
 // rangeRun starts n flat replicas of root.
 func rangeRun(t *testing.T, n int, root *json.TreeNode) *rangeReplicas {
 	t.Helper()
-	flatEngine, crdt.FlatTestSchema = true, spaceSchema()
-	t.Cleanup(func() { flatEngine, crdt.FlatTestSchema = false, nil })
+	flatEngine, flatRules = true, spaceRules()
+	t.Cleanup(func() { flatEngine, flatRules = false, nil })
 	rn := &run{minVVMode: true, snapshotOK: true}
 	rn.setup(n, Init{Node: root})
 	return &rangeReplicas{t: t, rn: rn}

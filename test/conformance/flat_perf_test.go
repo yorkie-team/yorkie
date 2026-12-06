@@ -28,7 +28,6 @@ import (
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
@@ -42,8 +41,8 @@ func TestFlatPerf(t *testing.T) {
 	if os.Getenv("FLAT_PERF") == "" {
 		t.Skip("set FLAT_PERF")
 	}
-	crdt.FlatTestSchema = plainSchema()
-	defer func() { crdt.FlatTestSchema = nil }()
+	flatRules = plainRules()
+	defer func() { flatRules = nil }()
 	text := "The quick brown fox jumps over the lazy dog."
 
 	plain := func(paras int) json.TreeNode {
@@ -97,7 +96,7 @@ func TestFlatPerf(t *testing.T) {
 		a := document.New("perf")
 		a.SetActor(time.ActorID{1})
 		require.NoError(t, a.Update(func(r *json.Object, _ *presence.Presence) error {
-			r.SetNewFlatTree("t", s.root)
+			r.SetNewFlatTreeWithOptions("t", s.root, json.FlatTreeOptions{Rules: flatRules})
 			return nil
 		}))
 		if s.after != nil {

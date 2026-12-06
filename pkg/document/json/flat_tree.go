@@ -33,6 +33,7 @@ package json
 //     is in the range.
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -47,6 +48,20 @@ import (
 // that closes their new markers, moved that the view changed by it. It is
 // for measurements and tests, and costs two views per call while set.
 var FlatMaterializeHook func(levelClash, moved bool)
+
+// FlatTreeRule is a tree node rule of a FlatTree's view schema: the format
+// of a project schema's yorkie.Tree rules (node_type, content, marks, group)
+// with table_role and scoped. See crdt.NewFlatSchema for what the view
+// takes of it.
+type FlatTreeRule = crdt.FlatTreeRule
+
+// FlatTreeOptions are the options of a new FlatTree, as the JS SDK's
+// `new yorkie.FlatTree(root, { rules })`.
+type FlatTreeOptions struct {
+	// Rules is the view schema the tree carries with it (in its snapshots
+	// and in the operation that sets it). None: the view is not corrected.
+	Rules []FlatTreeRule
+}
 
 // FlatTree is the token-line Tree (Tree v3) with the API of Tree.
 type FlatTree struct {
@@ -124,23 +139,20 @@ func (t *FlatTree) IndexToPath(index int) ([]int, error) {
 	return t.View().IndexToPath(index)
 }
 
-// flatSchema is the schema the view is corrected with.
-func flatSchema() *crdt.FlatSchema {
-	return crdt.FlatTestSchema
-}
-
 // flatGrid names the table types of the schema (nil: none).
-func flatGrid() *crdt.FlatGrid {
-	if s := flatSchema(); s != nil {
+func flatGrid(s *crdt.FlatSchema) *crdt.FlatGrid {
+	if s != nil {
 		return s.Grid
 	}
 	return nil
 }
 
 // flatTokensOf flattens nodes into tokens starting at level. With omit (a
-// text-only parent holding nothing but text), a text node carries no text
-// marker. cols are the column keys of the cells among the nodes.
+// text-only parent of the schema holding nothing but text), a text node
+// carries no text marker. cols are the column keys of the cells among the
+// nodes.
 func flatTokensOf(
+	schema *crdt.FlatSchema,
 	nodes []*TreeNode,
 	level crdt.FlatLevel,
 	ticket *time.Ticket,
@@ -168,8 +180,8 @@ func flatTokensOf(
 		for i := range n.Children {
 			kids = append(kids, &n.Children[i])
 		}
-		textOnly := flatSchema().TextOnly(n.Type) && allText(kids)
-		out = append(out, flatTokensOf(kids, level.Next(), ticket, textOnly, cols)...)
+		textOnly := schema.TextOnly(n.Type) && allText(kids)
+		out = append(out, flatTokensOf(schema, kids, level.Next(), ticket, textOnly, cols)...)
 	}
 	return out
 }
@@ -187,17 +199,17 @@ func flatMarker(typ string, level crdt.FlatLevel, attrs map[string]string, ticke
 	return m
 }
 
-// assignCols gives the cells of the tables and rows in nodes column keys:
-// a new table gets <ticket>.<index>, a new row the keys of ref (a row next
-// to it), and a new cell of a row the group key of its index.
+// assignCols gives the cells of the tables and rows of grid g in nodes
+// column keys: a new table gets <ticket>.<index>, a new row the keys of ref
+// (a row next to it), and a new cell of a row the group key of its index.
 func assignCols(
+	g *crdt.FlatGrid,
 	nodes []*TreeNode,
 	ticket *time.Ticket,
 	ref []string,
 	cellKey func() string,
 ) map[*TreeNode]string {
 	cols := map[*TreeNode]string{}
-	g := flatGrid()
 	if g == nil {
 		return cols
 	}
@@ -264,8 +276,13 @@ func copyNodes(nodes []*TreeNode) []*TreeNode {
 	return out
 }
 
-// buildFlatTree builds the element of a new FlatTree holding root.
-func buildFlatTree(root *TreeNode, ticket *time.Ticket) *crdt.FlatTree {
+// buildFlatTree builds the element of a new FlatTree holding root, with the
+// view schema of the rules (none: no schema).
+func buildFlatTree(root *TreeNode, ticket *time.Ticket, rules []FlatTreeRule) (*crdt.FlatTree, error) {
+	schema, err := crdt.NewFlatSchema(rules)
+	if err != nil {
+		return nil, fmt.Errorf("build flat tree: %w", err)
+	}
 	rootType := "root"
 	var kids []*TreeNode
 	if root != nil {
@@ -275,9 +292,13 @@ func buildFlatTree(root *TreeNode, ticket *time.Ticket) *crdt.FlatTree {
 		}
 	}
 	kids = copyNodes(kids)
-	cols := assignCols(kids, ticket, nil, nil)
-	textOnly := flatSchema().TextOnly(rootType) && allText(kids)
-	return crdt.NewFlatTree(ticket, flatTokensOf(kids, crdt.IntLevel(1), ticket, textOnly, cols), rootType)
+	cols := assignCols(flatGrid(schema), kids, ticket, nil, nil)
+	textOnly := schema.TextOnly(rootType) && allText(kids)
+	tree := crdt.NewFlatTree(ticket, flatTokensOf(schema, kids, crdt.IntLevel(1), ticket, textOnly, cols), rootType)
+	if err := tree.SetRules(rules); err != nil {
+		return nil, fmt.Errorf("build flat tree: %w", err)
+	}
+	return tree, nil
 }
 
 // gapParent is the element a gap is in.
@@ -292,8 +313,8 @@ func gapParent(g *crdt.FlatGap) *crdt.FlatNode {
 // parent is text-only and holds nothing but text in the view (a parent that
 // holds an element, which only a schema-breaking edit leaves, keeps the
 // markers so the characters after the element are not read into it).
-func omitText(parent *crdt.FlatNode) bool {
-	if parent == nil || !flatSchema().TextOnly(parent.Type) {
+func omitText(schema *crdt.FlatSchema, parent *crdt.FlatNode) bool {
+	if parent == nil || !schema.TextOnly(parent.Type) {
 		return false
 	}
 	for _, c := range parent.Children {
@@ -320,6 +341,7 @@ func charsAfter(g *crdt.FlatGap) bool {
 
 // flatContent translates the inserted nodes at gap g.
 func flatContent(
+	schema *crdt.FlatSchema,
 	g *crdt.FlatGap,
 	contents []*TreeNode,
 	ticket *time.Ticket,
@@ -340,12 +362,13 @@ func flatContent(
 				}
 				continue
 			}
-			out = append(out, flatTokensOf([]*TreeNode{c}, level, ticket, omitText(parent) && allText(contents), cols)...)
+			omit := omitText(schema, parent) && allText(contents)
+			out = append(out, flatTokensOf(schema, []*TreeNode{c}, level, ticket, omit, cols)...)
 			// what follows continues in this new text node
 			inText = true
 			continue
 		}
-		out = append(out, flatTokensOf([]*TreeNode{c}, level, ticket, false, cols)...)
+		out = append(out, flatTokensOf(schema, []*TreeNode{c}, level, ticket, false, cols)...)
 		inText = false
 	}
 	// an element put inside a text node: the characters after it continue
@@ -357,7 +380,7 @@ func flatContent(
 }
 
 // flatSplit translates a split of the given number of ancestors at gap g.
-func flatSplit(g *crdt.FlatGap, splitLevel int) []crdt.FlatToken {
+func flatSplit(schema *crdt.FlatSchema, g *crdt.FlatGap, splitLevel int) []crdt.FlatToken {
 	var chain []*crdt.FlatNode
 	for n := gapParent(g); n != nil && n.Parent != nil && len(chain) < splitLevel; n = n.Parent {
 		chain = append(chain, n)
@@ -387,7 +410,7 @@ func flatSplit(g *crdt.FlatGap, splitLevel int) []crdt.FlatToken {
 	}
 	// the characters after the gap go on in the new copy's text node; a
 	// text-only parent's text node has no marker
-	if charsAfter(g) && !omitText(g.Text.Parent) {
+	if charsAfter(g) && !omitText(schema, g.Text.Parent) {
 		out = append(out, crdt.FlatToken{Marker: crdt.NewFlatMarker(crdt.FlatTextType, g.Text.Level)})
 	}
 	return out
@@ -440,16 +463,16 @@ func (t *FlatTree) edit(fromIdx, toIdx int, contents []*TreeNode, splitLevel int
 	ticket := t.context.IssueTimeTicket()
 	var tokens []crdt.FlatToken
 	if splitLevel > 0 {
-		tokens = append(tokens, flatSplit(gf, splitLevel)...)
+		tokens = append(tokens, flatSplit(t.Schema(), gf, splitLevel)...)
 	}
 	if len(contents) > 0 {
 		contents = copyNodes(contents)
 		cols := t.keyContents(gf, contents, ticket)
-		tokens = append(tokens, flatContent(gf, contents, ticket, cols)...)
+		tokens = append(tokens, flatContent(t.Schema(), gf, contents, ticket, cols)...)
 	}
 	t.deepen(tokens, v.Deepening(anchor))
 	t.trimSplitOf(tokens)
-	t.rawEdit(fromPos, toPos, crdt.NewFlatTokens(tokens, flatScope(gf)), ticket)
+	t.rawEdit(fromPos, toPos, crdt.NewFlatTokens(tokens, flatScope(t.Schema(), gf)), ticket)
 	return true
 }
 
@@ -549,7 +572,7 @@ func (t *FlatTree) materialize(v *crdt.FlatView, n *crdt.FlatNode) bool {
 		last.markers = append(last.markers, m)
 	}
 	var scope *crdt.RGATreeSplitNodeID
-	if s := flatSchema(); s != nil {
+	if s := t.Schema(); s != nil {
 		for p := real; p != nil; p = p.Parent {
 			if p.Marker != nil && s.Scoped[p.Type] {
 				scope = p.Marker.ID()
@@ -677,9 +700,9 @@ func innerMarkers(n *crdt.FlatNode) []string {
 
 // keyContents gives column keys to the tables, rows and cells inserted.
 func (t *FlatTree) keyContents(g *crdt.FlatGap, contents []*TreeNode, ticket *time.Ticket) map[*TreeNode]string {
-	grid := flatGrid()
+	grid := flatGrid(t.Schema())
 	if grid == nil || g.Text != nil {
-		return assignCols(contents, ticket, nil, nil)
+		return assignCols(grid, contents, ticket, nil, nil)
 	}
 	parent := g.Parent
 	var ref []string
@@ -714,7 +737,7 @@ func (t *FlatTree) keyContents(g *crdt.FlatGap, contents []*TreeNode, ticket *ti
 			return k
 		}
 	}
-	return assignCols(contents, ticket, ref, cellKey)
+	return assignCols(grid, contents, ticket, ref, cellKey)
 }
 
 // flatStyleTargets are the elements whose start or end token is in [from, to).
@@ -797,8 +820,7 @@ func removeWrites(keys []string) []crdt.FlatAttrWrite {
 
 // flatScope is the nearest live scoped marker enclosing gap g (nil when
 // none): what is inserted there lives only while that marker does.
-func flatScope(g *crdt.FlatGap) *crdt.RGATreeSplitNodeID {
-	schema := flatSchema()
+func flatScope(schema *crdt.FlatSchema, g *crdt.FlatGap) *crdt.RGATreeSplitNodeID {
 	if schema == nil {
 		return nil
 	}

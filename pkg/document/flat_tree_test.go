@@ -170,13 +170,11 @@ func TestFlatTreeUndoAfterGC(t *testing.T) {
 // marker however many real markers it holds (they are deepened, not
 // rewritten), and that a replica receiving it builds the same view.
 func TestFlatTreeDeepenCost(t *testing.T) {
-	crdt.FlatTestSchema = &crdt.FlatSchema{
-		Accept:   map[string][]string{"ul": {"li"}, "li": {"p", "ul"}},
-		Atomic:   map[string]bool{"img": true},
-		Default:  map[string]string{"ul": "li", "li": "p"},
-		Required: map[string]bool{"ul": true, "li": true},
+	rules := []json.FlatTreeRule{
+		{NodeType: "ul", Content: "li+"},
+		{NodeType: "li", Content: "(p | ul)+"},
+		{NodeType: "img"},
 	}
-	defer func() { crdt.FlatTestSchema = nil }()
 	const n = 2000
 	p := json.TreeNode{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "y"}}}
 	for range n {
@@ -186,7 +184,7 @@ func TestFlatTreeDeepenCost(t *testing.T) {
 	init := json.TreeNode{Type: "root", Children: []json.TreeNode{{Type: "ul", Children: []json.TreeNode{p}}}}
 	d1, d2 := document.New("deepen-cost"), document.New("deepen-cost")
 	require.NoError(t, d1.Update(func(r *json.Object, _ *presence.Presence) error {
-		r.SetNewFlatTree("f", init)
+		r.SetNewFlatTreeWithOptions("f", init, json.FlatTreeOptions{Rules: rules})
 		return nil
 	}))
 	deliverEncoded(t, d1, d2)

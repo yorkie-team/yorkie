@@ -212,14 +212,28 @@ func (p *Array) AddNewTree(initialRoot ...TreeNode) *Tree {
 	return v.(*Tree)
 }
 
-// AddNewFlatTree adds a new FlatTree at the last.
+// AddNewFlatTree adds a new FlatTree at the last, with no view schema.
 func (p *Array) AddNewFlatTree(initialRoot ...TreeNode) *FlatTree {
+	var root TreeNode
+	if len(initialRoot) > 0 {
+		root = initialRoot[0]
+	}
+	return p.AddNewFlatTreeWithOptions(root, FlatTreeOptions{})
+}
+
+// AddNewFlatTreeWithOptions adds a new FlatTree holding root at the last,
+// with the given options. It panics when the rules do not make a view
+// schema (see crdt.NewFlatSchema).
+func (p *Array) AddNewFlatTreeWithOptions(root TreeNode, opts FlatTreeOptions) *FlatTree {
+	if _, err := crdt.NewFlatSchema(opts.Rules); err != nil {
+		panic(err)
+	}
 	v := p.addInternal(func(ticket *time.Ticket) crdt.Element {
-		var root *TreeNode
-		if len(initialRoot) > 0 {
-			root = &initialRoot[0]
+		tree, err := buildFlatTree(&root, ticket, opts.Rules)
+		if err != nil {
+			panic(err)
 		}
-		return NewFlatTree(p.context, buildFlatTree(root, ticket))
+		return NewFlatTree(p.context, tree)
 	})
 	return v.(*FlatTree)
 }

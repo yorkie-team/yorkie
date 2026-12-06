@@ -413,6 +413,7 @@ func toFlatTree(tree *crdt.FlatTree) *api.JSONElement {
 		MovedAt:   ToTimeTicket(tree.MovedAt()),
 		RemovedAt: ToTimeTicket(tree.RemovedAt()),
 		RootType:  tree.RootType(),
+		Rules:     toFlatTreeRules(tree.Rules()),
 	}
 	emitted := make(map[string]bool)
 	for _, node := range tree.Nodes() {
@@ -433,6 +434,44 @@ func toFlatTree(tree *crdt.FlatTree) *api.JSONElement {
 		pbTree.Nodes = append(pbTree.Nodes, pbNode)
 	}
 	return &api.JSONElement{Body: &api.JSONElement_FlatTree_{FlatTree: pbTree}}
+}
+
+// toFlatTreeRules and fromFlatTreeRules carry the view schema of a
+// FlatTree as TreeNodeRule, the message of a project schema's rules.
+func toFlatTreeRules(rules []crdt.FlatTreeRule) []*api.TreeNodeRule {
+	if len(rules) == 0 {
+		return nil
+	}
+	pbRules := make([]*api.TreeNodeRule, 0, len(rules))
+	for _, r := range rules {
+		pbRules = append(pbRules, &api.TreeNodeRule{
+			NodeType:  r.NodeType,
+			Content:   r.Content,
+			Marks:     r.Marks,
+			Group:     r.Group,
+			TableRole: r.TableRole,
+			Scoped:    r.Scoped,
+		})
+	}
+	return pbRules
+}
+
+func fromFlatTreeRules(pbRules []*api.TreeNodeRule) []crdt.FlatTreeRule {
+	if len(pbRules) == 0 {
+		return nil
+	}
+	rules := make([]crdt.FlatTreeRule, 0, len(pbRules))
+	for _, r := range pbRules {
+		rules = append(rules, crdt.FlatTreeRule{
+			NodeType:  r.GetNodeType(),
+			Content:   r.GetContent(),
+			Marks:     r.GetMarks(),
+			Group:     r.GetGroup(),
+			TableRole: r.GetTableRole(),
+			Scoped:    r.GetScoped(),
+		})
+	}
+	return rules
 }
 
 func flatNodeIDKey(id *crdt.RGATreeSplitNodeID) string {
@@ -506,6 +545,9 @@ func fromJSONFlatTree(pbTree *api.JSONElement_FlatTree) (*crdt.FlatTree, error) 
 		decoded[flatNodeIDKey(id)] = current
 	}
 	tree := crdt.NewFlatTreeFromRGA(rga, createdAt, pbTree.RootType)
+	if err := tree.SetRules(fromFlatTreeRules(pbTree.Rules)); err != nil {
+		return nil, fmt.Errorf("json_flat_tree.rules: %w: %w", err, ErrInvalidFlatTreeRules)
+	}
 	tree.SetMovedAt(movedAt)
 	tree.SetRemovedAt(removedAt)
 	return tree, nil

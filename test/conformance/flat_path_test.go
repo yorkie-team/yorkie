@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	"github.com/yorkie-team/yorkie/pkg/document"
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 )
@@ -38,7 +37,7 @@ func TestSpacePaths(t *testing.T) {
 	if in == "" {
 		t.Skip("set SPACE_IN")
 	}
-	defer func() { flatEngine, crdt.FlatTestSchema = false, nil }()
+	defer func() { flatEngine, flatRules = false, nil }()
 	var files []string
 	for _, dir := range strings.Split(in, ",") {
 		m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -51,7 +50,7 @@ func TestSpacePaths(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		flatEngine, crdt.FlatTestSchema = true, spaceSchema()
+		flatEngine, flatRules = true, spaceRules()
 		rn, err := replay(s, false)
 		if err != nil || rn == nil || len(rn.docs) == 0 {
 			continue

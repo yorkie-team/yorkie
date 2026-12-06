@@ -43,8 +43,8 @@ func TestSpaceSnapExport(t *testing.T) {
 	if in == "" || out == "" {
 		t.Skip("set SNAP_IN and SNAP_OUT")
 	}
-	flatEngine, crdt.FlatTestSchema = true, spaceSchema()
-	defer func() { flatEngine, crdt.FlatTestSchema = false, nil }()
+	flatEngine, flatRules = true, spaceRules()
+	defer func() { flatEngine, flatRules = false, nil }()
 	f, err := os.Create(out) // #nosec G304 G703 -- test output path from SNAP_OUT
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +80,8 @@ func TestSpaceSnapImport(t *testing.T) {
 	if from == "" {
 		t.Skip("set SNAP_FROM")
 	}
-	crdt.FlatTestSchema = spaceSchema()
-	defer func() { crdt.FlatTestSchema = nil }()
+	flatRules = spaceRules()
+	defer func() { flatRules = nil }()
 	f, err := os.Open(from) // #nosec G304 G703 -- test input path from SNAP_FROM
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +108,10 @@ func TestSpaceSnapImport(t *testing.T) {
 			bad++
 			fmt.Println("not flat", r.ID)
 			continue
+		}
+		// A JS snapshot that carries no rules is read with the space's.
+		if ft.Rules() == nil {
+			must(ft.SetRules(flatRules))
 		}
 		if got := ft.View().ToXML(); got != r.XML {
 			bad++

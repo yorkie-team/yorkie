@@ -1,0 +1,187 @@
+{
+  "comment": "FlatTree view schema derivation (crdt.NewFlatSchema), shared with the JS SDK. Each case gives rules (TreeNodeRule plus table_role and scoped) and either the derived schema or error: true. In schema, accept keeps expression order; atomic, required and scoped are sorted sets; grid is null when there is none; schema is null for no rules.",
+  "cases": [
+    {
+      "name": "no rules: no schema",
+      "rules": [],
+      "schema": null
+    },
+    {
+      "name": "lists and leaves",
+      "rules": [
+        {"node_type": "ul", "content": "li+", "marks": "", "group": ""},
+        {"node_type": "li", "content": "(p | ul)+", "marks": "", "group": ""},
+        {"node_type": "img", "content": "", "marks": "", "group": ""},
+        {"node_type": "text", "content": "", "marks": "", "group": ""}
+      ],
+      "schema": {
+        "accept": {"li": ["p", "ul"], "ul": ["li"]},
+        "atomic": ["img"],
+        "default": {"li": "p", "ul": "li"},
+        "required": ["li", "ul"],
+        "scoped": [],
+        "grid": null
+      }
+    },
+    {
+      "name": "groups resolve in rule order, accept is deduplicated",
+      "rules": [
+        {"node_type": "root", "content": "heading? block* p", "marks": "", "group": ""},
+        {"node_type": "p", "content": "inline*", "marks": "", "group": "block"},
+        {"node_type": "heading", "content": "inline*", "marks": "", "group": "block"},
+        {"node_type": "text", "content": "", "marks": "", "group": "inline"},
+        {"node_type": "img", "content": "", "marks": "", "group": "inline media"}
+      ],
+      "schema": {
+        "accept": {"heading": ["text", "img"], "p": ["text", "img"], "root": ["heading", "p"]},
+        "atomic": ["img"],
+        "default": {"heading": "img", "p": "img", "root": "heading"},
+        "required": ["root"],
+        "scoped": [],
+        "grid": null
+      }
+    },
+    {
+      "name": "the default is never text, and comes from what can come first",
+      "rules": [
+        {"node_type": "a", "content": "text* img", "marks": "", "group": ""},
+        {"node_type": "b", "content": "text+ img", "marks": "", "group": ""},
+        {"node_type": "c", "content": "(text never?)*", "marks": "", "group": ""},
+        {"node_type": "d", "content": "text*", "marks": "", "group": ""},
+        {"node_type": "e", "content": "x? y | z", "marks": "", "group": ""}
+      ],
+      "schema": {
+        "accept": {"a": ["text", "img"], "b": ["text", "img"], "c": ["text", "never"], "d": ["text"], "e": ["x", "y", "z"]},
+        "atomic": [],
+        "default": {"a": "img", "e": "x"},
+        "required": ["a", "b", "e"],
+        "scoped": [],
+        "grid": null
+      }
+    },
+    {
+      "name": "required: the content matches no children",
+      "rules": [
+        {"node_type": "plus", "content": "p+", "marks": "", "group": ""},
+        {"node_type": "star", "content": "p*", "marks": "", "group": ""},
+        {"node_type": "opt", "content": "p?", "marks": "", "group": ""},
+        {"node_type": "seq", "content": "p q*", "marks": "", "group": ""},
+        {"node_type": "optseq", "content": "p? q?", "marks": "", "group": ""},
+        {"node_type": "alt", "content": "p | q*", "marks": "", "group": ""},
+        {"node_type": "nested", "content": "(p? q?)+", "marks": "", "group": ""}
+      ],
+      "schema": {
+        "accept": {
+          "alt": ["p", "q"], "nested": ["p", "q"], "opt": ["p"], "optseq": ["p", "q"],
+          "plus": ["p"], "seq": ["p", "q"], "star": ["p"]
+        },
+        "atomic": [],
+        "default": {"alt": "p", "nested": "p", "opt": "p", "optseq": "p", "plus": "p", "seq": "p", "star": "p"},
+        "required": ["plus", "seq"],
+        "scoped": [],
+        "grid": null
+      }
+    },
+    {
+      "name": "zero: hyphenated names, a grid of table roles",
+      "rules": [
+        {"node_type": "content", "content": "(paragraph | table)*", "marks": "", "group": ""},
+        {"node_type": "paragraph", "content": "(inline-text | inline-image)*", "marks": "", "group": ""},
+        {"node_type": "inline-text", "content": "text*", "marks": "bold italic", "group": ""},
+        {"node_type": "inline-image", "content": "", "marks": "", "group": ""},
+        {"node_type": "table", "content": "table-row+", "marks": "", "group": "", "table_role": "table"},
+        {"node_type": "table-row", "content": "table-cell+", "marks": "", "group": "", "table_role": "row"},
+        {"node_type": "table-cell", "content": "paragraph+", "marks": "", "group": "", "table_role": "cell"}
+      ],
+      "schema": {
+        "accept": {
+          "content": ["paragraph", "table"], "inline-text": ["text"],
+          "paragraph": ["inline-text", "inline-image"], "table": ["table-row"],
+          "table-cell": ["paragraph"], "table-row": ["table-cell"]
+        },
+        "atomic": ["inline-image"],
+        "default": {
+          "content": "paragraph", "paragraph": "inline-text", "table": "table-row",
+          "table-cell": "paragraph", "table-row": "table-cell"
+        },
+        "required": ["table", "table-cell", "table-row"],
+        "scoped": ["table", "table-cell", "table-row"],
+        "grid": {"table": "table", "row": "table-row", "cell": "table-cell"}
+      }
+    },
+    {
+      "name": "zero with a cell body: scoped without a table role",
+      "rules": [
+        {"node_type": "content", "content": "(paragraph | table)*", "marks": "", "group": ""},
+        {"node_type": "paragraph", "content": "(inline-text | inline-image)*", "marks": "", "group": ""},
+        {"node_type": "inline-text", "content": "text*", "marks": "", "group": ""},
+        {"node_type": "inline-image", "content": "", "marks": "", "group": ""},
+        {"node_type": "table", "content": "table-row+", "marks": "", "group": "", "table_role": "table"},
+        {"node_type": "table-row", "content": "table-cell+", "marks": "", "group": "", "table_role": "row"},
+        {"node_type": "table-cell", "content": "table-cell-body", "marks": "", "group": "", "table_role": "cell"},
+        {"node_type": "table-cell-body", "content": "paragraph+", "marks": "", "group": "", "scoped": true}
+      ],
+      "schema": {
+        "accept": {
+          "content": ["paragraph", "table"], "inline-text": ["text"],
+          "paragraph": ["inline-text", "inline-image"], "table": ["table-row"],
+          "table-cell": ["table-cell-body"], "table-cell-body": ["paragraph"], "table-row": ["table-cell"]
+        },
+        "atomic": ["inline-image"],
+        "default": {
+          "content": "paragraph", "paragraph": "inline-text", "table": "table-row",
+          "table-cell": "table-cell-body", "table-cell-body": "paragraph", "table-row": "table-cell"
+        },
+        "required": ["table", "table-cell", "table-cell-body", "table-row"],
+        "scoped": ["table", "table-cell", "table-cell-body", "table-row"],
+        "grid": {"table": "table", "row": "table-row", "cell": "table-cell"}
+      }
+    },
+    {
+      "name": "scoped on a leaf",
+      "rules": [
+        {"node_type": "mention", "content": "", "marks": "", "group": "", "scoped": true}
+      ],
+      "schema": {
+        "accept": {},
+        "atomic": ["mention"],
+        "default": {},
+        "required": [],
+        "scoped": ["mention"],
+        "grid": null
+      }
+    },
+    {"name": "error: unbalanced parenthesis", "rules": [{"node_type": "p", "content": "(text", "marks": "", "group": ""}], "error": true},
+    {"name": "error: stray parenthesis", "rules": [{"node_type": "p", "content": "text)", "marks": "", "group": ""}], "error": true},
+    {"name": "error: bad character", "rules": [{"node_type": "p", "content": "text & img", "marks": "", "group": ""}], "error": true},
+    {"name": "error: dangling quantifier", "rules": [{"node_type": "p", "content": "+", "marks": "", "group": ""}], "error": true},
+    {"name": "error: no node type", "rules": [{"node_type": "", "content": "p*", "marks": "", "group": ""}], "error": true},
+    {
+      "name": "error: two rules of one type",
+      "rules": [
+        {"node_type": "p", "content": "text*", "marks": "", "group": ""},
+        {"node_type": "p", "content": "", "marks": "", "group": ""}
+      ],
+      "error": true
+    },
+    {"name": "error: unknown table role", "rules": [{"node_type": "t", "content": "", "marks": "", "group": "", "table_role": "column"}], "error": true},
+    {
+      "name": "error: two types of one role",
+      "rules": [
+        {"node_type": "t1", "content": "r+", "marks": "", "group": "", "table_role": "table"},
+        {"node_type": "t2", "content": "r+", "marks": "", "group": "", "table_role": "table"},
+        {"node_type": "r", "content": "c+", "marks": "", "group": "", "table_role": "row"},
+        {"node_type": "c", "content": "", "marks": "", "group": "", "table_role": "cell"}
+      ],
+      "error": true
+    },
+    {
+      "name": "error: a grid without cells",
+      "rules": [
+        {"node_type": "t", "content": "r+", "marks": "", "group": "", "table_role": "table"},
+        {"node_type": "r", "content": "", "marks": "", "group": "", "table_role": "row"}
+      ],
+      "error": true
+    }
+  ]
+}

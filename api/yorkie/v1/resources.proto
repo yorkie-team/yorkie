@@ -303,6 +303,9 @@ message JSONElement {
     TimeTicket removed_at = 4;
     TimeTicket revived_at = 5;
     string root_type = 6;
+    // rules is the view schema the tree carries (none: no schema), in the
+    // format of a project schema's yorkie.Tree rules.
+    repeated TreeNodeRule rules = 7;
   }
 
   oneof body {
@@ -787,6 +790,10 @@ message TreeNodeRule {
   string content = 2;
   string marks = 3;
   string group = 4;
+  // table_role ("table", "row" or "cell") and scoped are read by the view
+  // schema of a FlatTree; the project schema validator ignores them.
+  string table_role = 5;
+  bool scoped = 6;
 }
 
 message Rule {

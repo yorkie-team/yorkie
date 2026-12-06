@@ -37,96 +37,96 @@ const spaceEngineFlat = "flat"
 // the ones that changed the view.
 var flatMaterializations, flatLevelClashes, flatMoved int
 
-// spaceSchema is the schema the flat runs are corrected with when no
-// context schema applies. The roots take text too, as Tree does, so
-// root-level text cells stay comparable.
-func spaceSchema() *crdt.FlatSchema {
+// spaceRules is the view schema the flat runs are corrected with when no
+// context schema applies (SPACE_SCHEMA=zero and zero-marked pick the Zero
+// editor's). The roots take text too, as Tree does, so root-level text
+// cells stay comparable.
+func spaceRules() []json.FlatTreeRule {
 	switch os.Getenv("SPACE_SCHEMA") {
 	case "zero":
-		return zeroSchema(false)
+		return zeroRules(false)
 	case "zero-marked":
-		return zeroSchema(true)
+		return zeroRules(true)
 	}
 	// Only the rules the contexts need: lists and tables are chains, an
 	// image (and the empty i and b of some sets) is a leaf, table parts are
-	// scoped. Every other type takes anything, as Tree does, so the first
-	// view of every script is the Tree's.
-	return &crdt.FlatSchema{
-		Accept: map[string][]string{
-			"ul": {"li"}, "li": {"p", "ul"},
-			"table": {"tr"}, "tr": {"td"}, "td": {"p"},
-		},
-		Atomic:   map[string]bool{"img": true, "i": true, "b": true},
-		Default:  map[string]string{"ul": "li", "li": "p", "table": "tr", "tr": "td", "td": "p"},
-		Required: map[string]bool{"ul": true, "li": true, "table": true, "tr": true, "td": true},
-		Scoped:   map[string]bool{"table": true, "tr": true, "td": true},
-		Grid:     &crdt.FlatGrid{Table: "table", Row: "tr", Cell: "td"},
+	// scoped. Every other type has no rule and takes anything, as Tree
+	// does, so the first view of every script is the Tree's.
+	return []json.FlatTreeRule{
+		{NodeType: "ul", Content: "li+"},
+		{NodeType: "li", Content: "(p | ul)+"},
+		{NodeType: "table", Content: "tr+", TableRole: crdt.FlatTableRoleTable},
+		{NodeType: "tr", Content: "td+", TableRole: crdt.FlatTableRoleRow},
+		{NodeType: "td", Content: "p+", TableRole: crdt.FlatTableRoleCell},
+		{NodeType: "img"},
+		{NodeType: "i"},
+		{NodeType: "b"},
 	}
 }
 
-// zeroSchema is the Zero editor's shape (content > paragraph > inline-text >
+// zeroRules is the Zero editor's shape (content > paragraph > inline-text >
 // text, an atomic inline-image, tables of rows of cells of paragraphs).
 // inline-text takes text only, so its characters carry no text marker. With
 // marked, inline-text also names a type no document has: it takes the same,
 // but is not text-only, so text markers are written (the control for the
-// implicit text node rule).
-func zeroSchema(marked bool) *crdt.FlatSchema {
-	it := []string{"text"}
+// implicit text node rule). never comes after text only, so it is no
+// default.
+func zeroRules(marked bool) []json.FlatTreeRule {
+	inlineText := "text*"
 	if marked {
-		it = append(it, "never")
+		inlineText = "(text never?)*"
 	}
-	return &crdt.FlatSchema{
-		Accept: map[string][]string{
-			"content":     {"paragraph", "table"},
-			"paragraph":   {"inline-text", "inline-image"},
-			"inline-text": it,
-			"table":       {"table-row"}, "table-row": {"table-cell"}, "table-cell": {"paragraph"},
-		},
-		Atomic: map[string]bool{"inline-image": true},
-		Default: map[string]string{
-			"content": "paragraph", "paragraph": "inline-text",
-			"table": "table-row", "table-row": "table-cell", "table-cell": "paragraph",
-		},
-		Required: map[string]bool{"table": true, "table-row": true, "table-cell": true},
-		Scoped:   map[string]bool{"table": true, "table-row": true, "table-cell": true},
-		Grid:     &crdt.FlatGrid{Table: "table", Row: "table-row", Cell: "table-cell"},
+	return []json.FlatTreeRule{
+		{NodeType: "content", Content: "(paragraph | table)*"},
+		{NodeType: "paragraph", Content: "(inline-text | inline-image)*"},
+		{NodeType: "inline-text", Content: inlineText},
+		{NodeType: "inline-image"},
+		{NodeType: "table", Content: "table-row+", TableRole: crdt.FlatTableRoleTable},
+		{NodeType: "table-row", Content: "table-cell+", TableRole: crdt.FlatTableRoleRow},
+		{NodeType: "table-cell", Content: "paragraph+", TableRole: crdt.FlatTableRoleCell},
 	}
 }
 
-// plainSchema is the flat schema of the contexts C1~C4: the same rules as
+// plainRules is the view schema of the contexts C1~C4: the same rules as
 // spaceDocSchemas["plain"] (the root takes blocks only, so text typed
 // between blocks gets a virtual paragraph).
-func plainSchema() *crdt.FlatSchema {
-	return &crdt.FlatSchema{
-		Accept: map[string][]string{
-			"root": {"p", "h1", "ul", "table"},
-			"p":    {"text", "span", "img"}, "h1": {"text", "span", "img"},
-			"span": {"text"}, "ul": {"li"}, "li": {"p", "ul"},
-			"table": {"tr"}, "tr": {"td"}, "td": {"p"},
-		},
-		Atomic: map[string]bool{"img": true},
-		Default: map[string]string{
-			"root": "p", "ul": "li", "li": "p", "table": "tr", "tr": "td", "td": "p", "span": "text",
-		},
-		Required: map[string]bool{"ul": true, "li": true, "table": true, "tr": true, "td": true},
-		Scoped:   map[string]bool{"table": true, "tr": true, "td": true},
-		Grid:     &crdt.FlatGrid{Table: "table", Row: "tr", Cell: "td"},
+func plainRules() []json.FlatTreeRule {
+	return []json.FlatTreeRule{
+		{NodeType: "root", Content: "block*"},
+		{NodeType: "p", Content: "(text | span | img)*", Group: "block"},
+		{NodeType: "h1", Content: "(text | span | img)*", Group: "block"},
+		{NodeType: "ul", Content: "li+", Group: "block"},
+		{NodeType: "table", Content: "tr+", Group: "block", TableRole: crdt.FlatTableRoleTable},
+		{NodeType: "span", Content: "text*"},
+		{NodeType: "li", Content: "(p | ul)+"},
+		{NodeType: "tr", Content: "td+", TableRole: crdt.FlatTableRoleRow},
+		{NodeType: "td", Content: "p+", TableRole: crdt.FlatTableRoleCell},
+		{NodeType: "img"},
+		{NodeType: "text"},
 	}
 }
 
-// flatSchemaFor is the schema a flat run of a script uses: the context's
-// own for sets a and fz (SPACE_A_SCHEMA=loose keeps the permissive one), the
-// permissive space schema otherwise.
-func flatSchemaFor(id string) *crdt.FlatSchema {
+// flatRulesFor is the view schema a flat run of a script uses: the
+// context's own for sets a and fz (SPACE_A_SCHEMA=loose keeps the
+// permissive one), the permissive space schema otherwise.
+func flatRulesFor(id string) []json.FlatTreeRule {
 	if (strings.HasPrefix(id, "a/") || strings.HasPrefix(id, "fz/")) && os.Getenv("SPACE_A_SCHEMA") != "loose" {
 		switch strings.Split(id, "/")[1] {
 		case "C5":
-			return zeroSchema(false)
+			return zeroRules(false)
 		default:
-			return plainSchema()
+			return plainRules()
 		}
 	}
-	return spaceSchema()
+	return spaceRules()
+}
+
+// flatSchemaOf is the view schema of the rules, for the event judges that
+// compare views without their tree.
+func flatSchemaOf(rules []json.FlatTreeRule) *crdt.FlatSchema {
+	s, err := crdt.NewFlatSchema(rules)
+	must(err)
+	return s
 }
 
 // usesCellOps tells whether steps merge cells, which no engine runs yet.
@@ -146,7 +146,7 @@ func usesCellOps(steps []Step) bool {
 func eventsJudge(s *Script) (ok bool, detail string) {
 	stats := map[string]int{}
 	flatEventHook = func(kind string, before, after *json.TreeNode) {
-		fine, block := json.FlatTreeChanges(before, after)
+		fine, block := json.FlatTreeChanges(flatSchemaOf(flatRules), before, after)
 		if block == nil {
 			return
 		}

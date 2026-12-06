@@ -3121,6 +3121,18 @@ components:
           description: ""
           title: node_type
           type: string
+        scoped:
+          additionalProperties: false
+          description: ""
+          title: scoped
+          type: boolean
+        tableRole:
+          additionalProperties: false
+          description: |-
+            table_role ("table", "row" or "cell") and scoped are read by the view
+             schema of a FlatTree; the project schema validator ignores them.
+          title: table_role
+          type: string
       title: TreeNodeRule
       type: object
     yorkie.v1.TreeNodes:

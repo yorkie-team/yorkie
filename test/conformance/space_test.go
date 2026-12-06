@@ -28,7 +28,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	yjson "github.com/yorkie-team/yorkie/pkg/document/yson"
 )
@@ -103,7 +102,7 @@ func TestSpaceRun(t *testing.T) {
 	case spaceEngineFlat:
 		flatEngine = true
 		if os.Getenv("SPACE_SCHEMA") != "none" {
-			crdt.FlatTestSchema = spaceSchema()
+			flatRules = spaceRules()
 		}
 		json.FlatMaterializeHook = func(clash, moved bool) {
 			flatMaterializations++
@@ -115,7 +114,7 @@ func TestSpaceRun(t *testing.T) {
 			}
 		}
 		defer func() {
-			flatEngine, crdt.FlatTestSchema, json.FlatMaterializeHook = false, nil, nil
+			flatEngine, flatRules, json.FlatMaterializeHook = false, nil, nil
 		}()
 	default:
 		t.Fatalf("SPACE_ENGINE=%s: tree or flat", engine)
@@ -163,7 +162,7 @@ func runSpace(file, engine string) SpaceRecord {
 		return rec
 	}
 	if engine == spaceEngineFlat && os.Getenv("SPACE_SCHEMA") == "" {
-		crdt.FlatTestSchema = flatSchemaFor(s.ID)
+		flatRules = flatRulesFor(s.ID)
 	}
 	m0, c0, v0 := flatMaterializations, flatLevelClashes, flatMoved
 	r := Run(s)

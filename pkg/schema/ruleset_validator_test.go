@@ -213,4 +213,28 @@ func TestRulesetValidator(t *testing.T) {
 		}))
 		assert.True(t, schema.ValidateYorkieRuleset(doc.RootObject(), ruleset).Valid)
 	})
+
+	t.Run("a FlatTree is checked by type only", func(t *testing.T) {
+		// The tree breaks both the project's rules and its own view schema
+		// (doc takes paragraphs only): its view repairs it, nothing rejects it.
+		treeNodes := []types.TreeNodeRule{
+			{NodeType: "doc", Content: "p+"},
+			{NodeType: "p", Content: "text*"},
+		}
+		ruleset := []types.Rule{
+			{Path: "$", Type: "object"},
+			{Path: "$.tree", Type: "yorkie.Tree", TreeNodes: treeNodes},
+		}
+		doc := document.New(helper.TestKey(t))
+		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetNewFlatTreeWithOptions("tree", json.TreeNode{Type: "doc", Children: []json.TreeNode{
+				{Type: "img"}, {Type: "text", Value: "loose"},
+			}}, json.FlatTreeOptions{Rules: []json.FlatTreeRule{
+				{NodeType: "doc", Content: "p+"},
+				{NodeType: "p", Content: "text*"},
+			}})
+			return nil
+		}))
+		assert.True(t, schema.ValidateYorkieRuleset(doc.RootObject(), ruleset).Valid)
+	})
 }

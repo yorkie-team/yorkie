@@ -43,8 +43,8 @@ func TestSpaceEvents(t *testing.T) {
 	if in == "" || out == "" {
 		t.Skip("set SPACE_IN and SPACE_OUT")
 	}
-	flatEngine, crdt.FlatTestSchema = true, spaceSchema()
-	defer func() { flatEngine, crdt.FlatTestSchema = false, nil }()
+	flatEngine, flatRules = true, spaceRules()
+	defer func() { flatEngine, flatRules = false, nil }()
 	stats := map[string]int{}
 	examples := map[string][]string{}
 	note := func(k, ex string) {
@@ -55,7 +55,7 @@ func TestSpaceEvents(t *testing.T) {
 	}
 	var cur string
 	flatEventHook = func(kind string, before, after *json.TreeNode) {
-		fine, block := json.FlatTreeChanges(before, after)
+		fine, block := json.FlatTreeChanges(flatSchemaOf(flatRules), before, after)
 		if block == nil {
 			stats["none"]++
 			return

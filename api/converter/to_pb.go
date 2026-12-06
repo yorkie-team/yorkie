@@ -832,10 +832,12 @@ func ToRules(rules []types.Rule) []*api.Rule {
 		var treeNodes []*api.TreeNodeRule
 		for _, tn := range rule.TreeNodes {
 			treeNodes = append(treeNodes, &api.TreeNodeRule{
-				NodeType: tn.NodeType,
-				Content:  tn.Content,
-				Marks:    tn.Marks,
-				Group:    tn.Group,
+				NodeType:  tn.NodeType,
+				Content:   tn.Content,
+				Marks:     tn.Marks,
+				Group:     tn.Group,
+				TableRole: tn.TableRole,
+				Scoped:    tn.Scoped,
 			})
 		}
 		pbRules = append(pbRules, &api.Rule{

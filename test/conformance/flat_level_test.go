@@ -23,25 +23,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 )
 
-// levelScript runs a script on flat replicas corrected with schema and
+// levelScript runs a script on flat replicas corrected with the rules and
 // returns the record, counting the materializations whose markers a real
 // node inside them closes.
-func levelScript(t *testing.T, schema *crdt.FlatSchema, raw string) (Record, int) {
+func levelScript(t *testing.T, rules []json.FlatTreeRule, raw string) (Record, int) {
 	t.Helper()
 	s, err := ParseScript([]byte(raw))
 	require.NoError(t, err)
 	clashes := 0
-	flatEngine, crdt.FlatTestSchema = true, schema
+	flatEngine, flatRules = true, rules
 	json.FlatMaterializeHook = func(clash, _ bool) {
 		if clash {
 			clashes++
 		}
 	}
-	defer func() { flatEngine, crdt.FlatTestSchema, json.FlatMaterializeHook = false, nil, nil }()
+	defer func() { flatEngine, flatRules, json.FlatMaterializeHook = false, nil, nil }()
 	return Run(s), clashes
 }
 
@@ -52,7 +51,7 @@ func levelScript(t *testing.T, schema *crdt.FlatSchema, raw string) (Record, int
 func TestFlatLevelBetween(t *testing.T) {
 	t.Run("text typed at the root, then styled and typed after", func(t *testing.T) {
 		// a3 C1 f-s: the styled virtual paragraph keeps its text
-		r, clashes := levelScript(t, plainSchema(), `{"v": 2, "id": "level/root-text", "replicas": 1,
+		r, clashes := levelScript(t, plainRules(), `{"v": 2, "id": "level/root-text", "replicas": 1,
 			"init": {"type": "root", "children": [
 				{"type": "p", "children": [{"type": "text", "value": "ab"}]}]},
 			"steps": [
@@ -70,7 +69,7 @@ func TestFlatLevelBetween(t *testing.T) {
 		// inline-texts. Enter after x makes both real; the inline-text's
 		// marker goes before its own first token, so it does not take in
 		// the empty inline-text before it.
-		r, clashes := levelScript(t, zeroSchema(false), `{"v": 2, "id": "level/chain", "replicas": 2,
+		r, clashes := levelScript(t, zeroRules(false), `{"v": 2, "id": "level/chain", "replicas": 2,
 			"delivery": "exchange",
 			"init": {"type": "content", "children": [
 				{"type": "paragraph", "attributes": {"id": "p1"}, "children": [
@@ -110,7 +109,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 		{"type": "li", "children": [{"type": "p", "children": [{"type": "text", "value": "x"}]}]}]}`
 
 	t.Run("both style the paragraph of text typed at the root", func(t *testing.T) {
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/same-style", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/same-style", "replicas": 2,
 			"delivery": "exchange", "init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "y"},
@@ -123,7 +122,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 	})
 
 	t.Run("one styles, one puts an image in its text", func(t *testing.T) {
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/same-img", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/same-img", "replicas": 2,
 			"delivery": "exchange", "init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "yz"},
@@ -136,7 +135,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 	})
 
 	t.Run("one has seen text typed before the paragraph", func(t *testing.T) {
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/same-before", "replicas": 3,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/same-before", "replicas": 3,
 			"init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "y"},
@@ -150,7 +149,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 	})
 
 	t.Run("one has seen the paragraph made real by a third", func(t *testing.T) {
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/same-third", "replicas": 3,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/same-third", "replicas": 3,
 			"init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "yz"},
@@ -164,7 +163,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 	})
 
 	t.Run("one styles the list, one the paragraph after it", func(t *testing.T) {
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/same-list", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/same-list", "replicas": 2,
 			"delivery": "exchange", "init": `+liInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 7, "to": 7, "text": "y"},
@@ -180,7 +179,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 		// Making the list real must not take the paragraph after it in on
 		// that replica only (as a key level once did), or its marker for the
 		// paragraph goes under the list and is another node than the other's.
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/same-list-seen", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/same-list-seen", "replicas": 2,
 			"delivery": "exchange", "init": `+liInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 7, "to": 7, "text": "y"},
@@ -201,7 +200,7 @@ func TestFlatLevelSameNode(t *testing.T) {
 		// r1 makes the paragraph real first and the inline-text after. Each
 		// marker carries the first token of its own node, so both
 		// inline-text markers are one node.
-		r, _ := levelScript(t, zeroSchema(false), `{"v": 2, "id": "level/same-chain", "replicas": 2,
+		r, _ := levelScript(t, zeroRules(false), `{"v": 2, "id": "level/same-chain", "replicas": 2,
 			"delivery": "exchange",
 			"init": {"type": "content", "children": [
 				{"type": "paragraph", "attributes": {"id": "p1"}, "children": [
@@ -238,7 +237,7 @@ func TestFlatLevelFollowers(t *testing.T) {
 		{"type": "p", "children": [{"type": "text", "value": "ab"}]}]}`
 
 	t.Run("two runs of text typed at the root, the first styled", func(t *testing.T) {
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/follow-root", "replicas": 1,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/follow-root", "replicas": 1,
 			"init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "y"},
@@ -259,7 +258,7 @@ func TestFlatLevelFollowers(t *testing.T) {
 				`<paragraph id="p1"><inline-text>ab</inline-text></paragraph></content>`
 		}
 		before := strconv.Quote(view(""))
-		r, _ := levelScript(t, zeroSchema(false), `{"v": 2, "id": "level/follow-inline", "replicas": 2,
+		r, _ := levelScript(t, zeroRules(false), `{"v": 2, "id": "level/follow-inline", "replicas": 2,
 			"delivery": "exchange",
 			"init": {"type": "content", "children": [
 				{"type": "paragraph", "attributes": {"id": "p1"}, "children": [
@@ -279,7 +278,7 @@ func TestFlatLevelFollowers(t *testing.T) {
 		// a3 C3 f-s enter2-0100@end~instext-before-1: the paragraph does not
 		// take the list's item, so the list closes it as before and stays
 		// virtual, and the paragraph after the list stays out of it.
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/follow-list", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/follow-list", "replicas": 2,
 			"delivery": "exchange",
 			"init": {"type": "root", "children": [
 				{"type": "ul", "children": [
@@ -302,7 +301,7 @@ func TestFlatLevelFollowers(t *testing.T) {
 		// styled paragraph (at that level too), so z gets a paragraph of its
 		// own. (With key levels the paragraph sat below that level and took
 		// z in.)
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/follow-typed", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/follow-typed", "replicas": 2,
 			"delivery": "exchange", "init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "y"},
@@ -317,7 +316,7 @@ func TestFlatLevelFollowers(t *testing.T) {
 		// The same with the typing concurrent: z goes in after the end of the
 		// extent the new paragraph deepens, so it is not deepened and
 		// closes the paragraph on both replicas.
-		r, _ := levelScript(t, plainSchema(), `{"v": 2, "id": "level/follow-concurrent", "replicas": 2,
+		r, _ := levelScript(t, plainRules(), `{"v": 2, "id": "level/follow-concurrent", "replicas": 2,
 			"delivery": "exchange", "init": `+pInit+`,
 			"steps": [
 				{"r": 0, "op": "edit", "from": 4, "to": 4, "text": "y"},

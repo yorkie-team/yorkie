@@ -185,9 +185,9 @@ func window(b, a []TreeNode) (p, s int) {
 	return p, s
 }
 
-// FlatTreeChanges compares two views. fine is nil when no candidate fits;
-// block is nil when the views look the same.
-func FlatTreeChanges(before, after *TreeNode) (fine, block []FlatTreeChange) {
+// FlatTreeChanges compares two views of a tree with the given schema. fine
+// is nil when no candidate fits; block is nil when the views look the same.
+func FlatTreeChanges(schema *crdt.FlatSchema, before, after *TreeNode) (fine, block []FlatTreeChange) {
 	bc, ac := before.Children, after.Children
 	p, s := window(bc, ac)
 	if p == len(bc)-s && p == len(ac)-s {
@@ -195,10 +195,10 @@ func FlatTreeChanges(before, after *TreeNode) (fine, block []FlatTreeChange) {
 	}
 	from := sizeOf(bc[:p])
 	block = replaceEdits("block", from, from+sizeOf(bc[p:len(bc)-s]), ac[p:len(ac)-s])
-	return diffChildren(bc, ac, 0), block
+	return diffChildren(schema, bc, ac, 0), block
 }
 
-func diffChildren(bc, ac []TreeNode, base int) []FlatTreeChange {
+func diffChildren(schema *crdt.FlatSchema, bc, ac []TreeNode, base int) []FlatTreeChange {
 	p, s := window(bc, ac)
 	b, a := bc[p:len(bc)-s], ac[p:len(ac)-s]
 	start := base + sizeOf(bc[:p])
@@ -209,7 +209,7 @@ func diffChildren(bc, ac []TreeNode, base int) []FlatTreeChange {
 	// one element on each side: look inside, or a style change
 	if len(b) == 1 && len(a) == 1 && b[0].Type == a[0].Type && b[0].Type != crdt.FlatTextType {
 		if attrsEqual(b[0].Attributes, a[0].Attributes) {
-			return diffChildren(b[0].Children, a[0].Children, start+1)
+			return diffChildren(schema, b[0].Children, a[0].Children, start+1)
 		}
 		if nodesEqual(b[0].Children, a[0].Children) {
 			return styleChanges(b[0].Attributes, a[0].Attributes, start, start+1)
@@ -230,7 +230,7 @@ func diffChildren(bc, ac []TreeNode, base int) []FlatTreeChange {
 	}
 	// a range deletion across element boundaries (the Tree merges the
 	// elements it cuts): reported as the Tree edit, with its merge level
-	if from, to, lvl, ok := rangeMergeOf(b, a); ok {
+	if from, to, lvl, ok := rangeMergeOf(schema, b, a); ok {
 		return []FlatTreeChange{{Kind: "rangeMerge", From: start + from, To: start + to, MergeLevel: lvl}}
 	}
 	// siblings changed one by one (a style over several of them, an edit in
@@ -240,14 +240,14 @@ func diffChildren(bc, ac []TreeNode, base int) []FlatTreeChange {
 		var out []FlatTreeChange
 		for i := len(b) - 1; i >= 0; i-- {
 			if !nodeEqual(&b[i], &a[i]) {
-				out = append(out, diffChildren(b[i:i+1], a[i:i+1], start+sizeOf(b[:i]))...)
+				out = append(out, diffChildren(schema, b[i:i+1], a[i:i+1], start+sizeOf(b[:i]))...)
 			}
 		}
 		return out
 	}
 	// one index range replaced by whole nodes (a deletion, merging what it
 	// cuts, with what survived or came in put back): one Tree edit
-	if from, to, lvl, nodes, ok := rangeEditOf(b, a); ok {
+	if from, to, lvl, nodes, ok := rangeEditOf(schema, b, a); ok {
 		out := replaceEdits("rangeEdit", start+from, start+to, nodes)
 		out[0].MergeLevel = lvl
 		return out
@@ -420,7 +420,7 @@ func evNodes(ts []evTok) ([]TreeNode, bool) {
 // opening tags of the same types (the elements the Tree's deletion merges;
 // none of them scoped), and what is put in is whole nodes. lvl is the number
 // of merged pairs.
-func rangeEditOf(b, a []TreeNode) (from, to, lvl int, nodes []TreeNode, ok bool) {
+func rangeEditOf(schema *crdt.FlatSchema, b, a []TreeNode) (from, to, lvl int, nodes []TreeNode, ok bool) {
 	tb, ta := evTokens(b, nil), evTokens(a, nil)
 	p := 0
 	for p < len(tb) && p < len(ta) && tb[p].key == ta[p].key {
@@ -460,7 +460,7 @@ func rangeEditOf(b, a []TreeNode) (from, to, lvl int, nodes []TreeNode, ok bool)
 		if closes[i] != opens[len(opens)-1-i] {
 			return 0, 0, 0, nil, false
 		}
-		if sc := flatSchema(); sc != nil && sc.Scoped[closes[i]] {
+		if schema != nil && schema.Scoped[closes[i]] {
 			return 0, 0, 0, nil, false
 		}
 	}
@@ -503,7 +503,7 @@ func indexTokens(ns []TreeNode, out []string) []string {
 // before and after the range join (a = b[:from] + b[to:]), and the range
 // holds closing tags matched by opening tags of the same types (the merged
 // pairs, at least one). It returns the range and the merge level.
-func rangeMergeOf(b, a []TreeNode) (from, to, lvl int, ok bool) {
+func rangeMergeOf(schema *crdt.FlatSchema, b, a []TreeNode) (from, to, lvl int, ok bool) {
 	tb, ta := indexTokens(b, nil), indexTokens(a, nil)
 	if len(ta) >= len(tb) {
 		return 0, 0, 0, false
@@ -556,7 +556,7 @@ func rangeMergeOf(b, a []TreeNode) (from, to, lvl int, ok bool) {
 			// scoped containers (table parts) are not merged by a range
 			// deletion in the view (the grid keeps them apart): no Tree edit
 			// describes that, so the window is replaced instead
-			if s := flatSchema(); s != nil && s.Scoped[closes[i]] {
+			if schema != nil && schema.Scoped[closes[i]] {
 				return 0, 0, 0, false
 			}
 		}

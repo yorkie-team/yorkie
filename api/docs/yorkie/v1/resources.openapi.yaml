@@ -1043,6 +1043,16 @@ components:
           description: ""
           title: root_type
           type: string
+        rules:
+          additionalProperties: false
+          description: |-
+            rules is the view schema the tree carries (none: no schema), in the
+             format of a project schema's yorkie.Tree rules.
+          items:
+            $ref: '#/components/schemas/yorkie.v1.TreeNodeRule'
+            type: object
+          title: rules
+          type: array
       title: FlatTree
       type: object
     yorkie.v1.JSONElement.JSONArray:
@@ -2867,6 +2877,18 @@ components:
           additionalProperties: false
           description: ""
           title: node_type
+          type: string
+        scoped:
+          additionalProperties: false
+          description: ""
+          title: scoped
+          type: boolean
+        tableRole:
+          additionalProperties: false
+          description: |-
+            table_role ("table", "row" or "cell") and scoped are read by the view
+             schema of a FlatTree; the project schema validator ignores them.
+          title: table_role
           type: string
       title: TreeNodeRule
       type: object

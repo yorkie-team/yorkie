@@ -182,7 +182,8 @@ type FlatView struct {
 	head *RGATreeSplitNode[*FlatTokens]
 }
 
-// FlatSchema is what the view corrects with. Accept[type] lists the
+// FlatSchema is what the view corrects with, derived from the tree's rules
+// by NewFlatSchema; nil corrects nothing. Accept[type] lists the
 // children a type takes (missing: any); Atomic types take none; Default is
 // the child a container is filled with; Required containers must hold one;
 // Scoped containers take what was put inside them away with them.
@@ -199,11 +200,6 @@ type FlatSchema struct {
 
 // FlatGrid names the table types.
 type FlatGrid struct{ Table, Row, Cell string }
-
-// FlatTestSchema is the schema every FlatTree view is corrected with. It is
-// a process-wide hook for tests until FlatTree takes its schema from the
-// document.
-var FlatTestSchema *FlatSchema
 
 // TextOnly tells whether a type takes text and nothing else (its content
 // names only the text type, e.g. inline-text: "text*"). Its characters are
@@ -419,12 +415,12 @@ func (t *FlatTree) View() *FlatView {
 }
 
 // FlatView builds the Yorkie Tree view with the given root type, corrected
-// with FlatTestSchema: an atomic element takes no children, a token whose
+// with the tree's schema (none: not corrected): an atomic element takes no children, a token whose
 // parent cannot take it goes under the nearest open ancestor that can
 // (directly or through the shortest wrapping, filled with virtual nodes),
 // and a required container left empty gets its default child.
 func (t *FlatTree) FlatView(rootType string) *FlatView {
-	schema := FlatTestSchema
+	schema := t.schema
 	toks := t.LiveTokens()
 	root := &FlatNode{Type: rootType}
 	stack := []*FlatNode{root}

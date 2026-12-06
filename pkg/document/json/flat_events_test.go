@@ -36,13 +36,13 @@ func eventParas(attrs map[string]string, texts ...string) *json.TreeNode {
 
 func TestFlatTreeChanges(t *testing.T) {
 	t.Run("same views have no change", func(t *testing.T) {
-		fine, block := json.FlatTreeChanges(eventParas(nil, "ab"), eventParas(nil, "ab"))
+		fine, block := json.FlatTreeChanges(nil, eventParas(nil, "ab"), eventParas(nil, "ab"))
 		assert.Nil(t, fine)
 		assert.Nil(t, block)
 	})
 
 	t.Run("typing is a text change", func(t *testing.T) {
-		fine, block := json.FlatTreeChanges(eventParas(nil, "ab"), eventParas(nil, "axb"))
+		fine, block := json.FlatTreeChanges(nil, eventParas(nil, "ab"), eventParas(nil, "axb"))
 		assert.Len(t, block, 1)
 		assert.Len(t, fine, 1)
 		assert.Equal(t, "text", fine[0].Kind)
@@ -52,17 +52,17 @@ func TestFlatTreeChanges(t *testing.T) {
 	})
 
 	t.Run("enter is a split", func(t *testing.T) {
-		fine, _ := json.FlatTreeChanges(eventParas(nil, "ab"), eventParas(nil, "a", "b"))
+		fine, _ := json.FlatTreeChanges(nil, eventParas(nil, "ab"), eventParas(nil, "a", "b"))
 		assert.Equal(t, []json.FlatTreeChange{{Kind: "split", From: 2, To: 2, SplitLevel: 1}}, fine)
 	})
 
 	t.Run("deleting a boundary is a merge", func(t *testing.T) {
-		fine, _ := json.FlatTreeChanges(eventParas(nil, "a", "b"), eventParas(nil, "ab"))
+		fine, _ := json.FlatTreeChanges(nil, eventParas(nil, "a", "b"), eventParas(nil, "ab"))
 		assert.Equal(t, []json.FlatTreeChange{{Kind: "merge", From: 2, To: 4, MergeLevel: 1}}, fine)
 	})
 
 	t.Run("an attribute is a style change", func(t *testing.T) {
-		fine, _ := json.FlatTreeChanges(eventParas(nil, "ab"), eventParas(map[string]string{"k": "v"}, "ab"))
+		fine, _ := json.FlatTreeChanges(nil, eventParas(nil, "ab"), eventParas(map[string]string{"k": "v"}, "ab"))
 		assert.Equal(t, []json.FlatTreeChange{{
 			Kind: "style", From: 0, To: 1, Attributes: map[string]string{"k": "v"},
 		}}, fine)

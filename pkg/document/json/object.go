@@ -154,14 +154,30 @@ func (p *Object) SetNewTree(k string, initialRoot ...TreeNode) *Tree {
 	return v.(*Tree)
 }
 
-// SetNewFlatTree sets a new FlatTree for the given key.
+// SetNewFlatTree sets a new FlatTree for the given key, with no view
+// schema.
 func (p *Object) SetNewFlatTree(k string, initialRoot ...TreeNode) *FlatTree {
+	var root TreeNode
+	if len(initialRoot) > 0 {
+		root = initialRoot[0]
+	}
+	return p.SetNewFlatTreeWithOptions(k, root, FlatTreeOptions{})
+}
+
+// SetNewFlatTreeWithOptions sets a new FlatTree holding root for the given
+// key, with the given options. It panics when the rules do not make a view
+// schema (see crdt.NewFlatSchema).
+func (p *Object) SetNewFlatTreeWithOptions(k string, root TreeNode, opts FlatTreeOptions) *FlatTree {
+	// Checked before the set, so a bad schema leaves no operation behind.
+	if _, err := crdt.NewFlatSchema(opts.Rules); err != nil {
+		panic(err)
+	}
 	v := p.setInternal(k, func(ticket *time.Ticket) crdt.Element {
-		var root *TreeNode
-		if len(initialRoot) > 0 {
-			root = &initialRoot[0]
+		tree, err := buildFlatTree(&root, ticket, opts.Rules)
+		if err != nil {
+			panic(err)
 		}
-		return NewFlatTree(p.context, buildFlatTree(root, ticket))
+		return NewFlatTree(p.context, tree)
 	})
 
 	return v.(*FlatTree)

@@ -25,7 +25,6 @@ import (
 
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/pkg/document"
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 )
@@ -37,11 +36,11 @@ func TestSpaceSize(t *testing.T) {
 	if in == "" {
 		t.Skip("set SPACE_IN")
 	}
-	defer func() { flatEngine, crdt.FlatTestSchema = false, nil }()
+	defer func() { flatEngine, flatRules = false, nil }()
 	size := func(flat bool, f func() *document.Document) int {
-		flatEngine, crdt.FlatTestSchema = flat, nil
+		flatEngine, flatRules = flat, nil
 		if flat {
-			crdt.FlatTestSchema = spaceSchema()
+			flatRules = spaceRules()
 		}
 		doc := f()
 		if doc == nil {
@@ -104,7 +103,7 @@ func TestSpaceSize(t *testing.T) {
 			root.Children = append(root.Children, json.TreeNode{Type: "table", Children: []json.TreeNode{tr, tr, tr}})
 			must(doc.Update(func(r *json.Object, _ *presence.Presence) error {
 				if flatEngine {
-					r.SetNewFlatTree("t", root)
+					r.SetNewFlatTreeWithOptions("t", root, json.FlatTreeOptions{Rules: flatRules})
 				} else {
 					r.SetNewTree("t", root)
 				}

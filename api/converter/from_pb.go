@@ -1976,10 +1976,12 @@ func FromRule(pbRule *api.Rule) types.Rule {
 	var treeNodes []types.TreeNodeRule
 	for _, tn := range pbRule.TreeNodes {
 		treeNodes = append(treeNodes, types.TreeNodeRule{
-			NodeType: tn.NodeType,
-			Content:  tn.Content,
-			Marks:    tn.Marks,
-			Group:    tn.Group,
+			NodeType:  tn.NodeType,
+			Content:   tn.Content,
+			Marks:     tn.Marks,
+			Group:     tn.Group,
+			TableRole: tn.TableRole,
+			Scoped:    tn.Scoped,
 		})
 	}
 	return types.Rule{

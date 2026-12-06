@@ -40,8 +40,8 @@ func TestSpaceFuzz(t *testing.T) {
 	if n == 0 {
 		t.Skip("set SPACE_FUZZ")
 	}
-	flatEngine, crdt.FlatTestSchema = true, spaceSchema()
-	defer func() { flatEngine, crdt.FlatTestSchema = false, nil }()
+	flatEngine, flatRules = true, spaceRules()
+	defer func() { flatEngine, flatRules = false, nil }()
 	p := func(v string) json.TreeNode {
 		return json.TreeNode{Type: "p", Children: []json.TreeNode{{Type: "text", Value: v}}}
 	}
