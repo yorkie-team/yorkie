@@ -7,6 +7,19 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Sign event and auth webhook requests with a per-project webhook signing key
+  instead of the project secret key, which is also the admin API credential:
+  a receiver that only verifies `X-Signature-256` no longer holds Admin
+  authority over the project. New projects get their own key. A project
+  created before this keeps signing with its secret key until its keys are
+  next rotated: `RotateProjectKeys` then keeps the old secret key as the
+  signing key, so the webhooks keep their signature and rotating the API keys
+  no longer cuts them off. The key is returned in `Project.webhook_signing_key`
+  to the same roles that see the secret key, and the new admin RPC
+  `RotateWebhookSigningKey` replaces it. The header format is unchanged.
+
 ### Fixed
 
 - Remove the user's project memberships and invites when the account is

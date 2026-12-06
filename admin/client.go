@@ -253,6 +253,22 @@ func (c *Client) RotateProjectKeys(
 	return converter.FromProject(response.Msg.Project), nil
 }
 
+// RotateWebhookSigningKey replaces the key that signs a project's webhooks.
+func (c *Client) RotateWebhookSigningKey(
+	ctx context.Context,
+	id string,
+) (*types.Project, error) {
+	response, err := c.client.RotateWebhookSigningKey(
+		ctx,
+		connect.NewRequest(&api.RotateWebhookSigningKeyRequest{Id: id}),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return converter.FromProject(response.Msg.Project), nil
+}
+
 // ListMembers lists all members of the project.
 func (c *Client) ListMembers(
 	ctx context.Context,

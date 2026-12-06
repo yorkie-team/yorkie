@@ -564,6 +564,38 @@ func TestClient_RotateProjectKeys(t *testing.T) {
 		assert.NotEqual(t, originalSecretKey, updatedProject.SecretKey)
 	})
 
+	t.Run("signing key pinning and rotation", func(t *testing.T) {
+		ctx := context.Background()
+
+		// One config for both clients: newTestConfig names a new database on
+		// every call within the same test.
+		config := newTestConfig(t)
+		require.NoError(t, config.Validate())
+		client, err := mongo.Dial(config)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, client.Close()) })
+
+		raw, err := mongodriver.Connect(options.Client().ApplyURI(config.ConnectionURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, raw.Disconnect(ctx)) })
+		projects := raw.Database(config.YorkieDatabase).Collection(mongo.ColProjects)
+
+		testcases.RunRotateProjectKeysTest(t, client, func(t *testing.T, id types.ID) {
+			// Unset rather than empty: a project written before the field
+			// existed has no such key at all.
+			// The raw driver has no codec for types.ID, so the filter names
+			// the stored ObjectID.
+			oid, err := bson.ObjectIDFromHex(id.String())
+			require.NoError(t, err)
+			res, err := projects.UpdateOne(ctx, bson.M{"_id": oid}, bson.M{
+				"$unset": bson.M{"webhook_signing_key": ""},
+			})
+			require.NoError(t, err)
+			require.Equal(t, int64(1), res.ModifiedCount)
+			client.InvalidateCache(types.CacheTypeProject, id.String())
+		})
+	})
+
 	t.Run("fail: should return error when project not found", func(t *testing.T) {
 		// Given
 		ctx := context.Background()

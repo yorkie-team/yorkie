@@ -106,6 +106,7 @@ func ToProject(project *types.Project) *api.Project {
 		AllowedOrigins:              project.AllowedOrigins,
 		PublicKey:                   project.PublicKey,
 		SecretKey:                   project.SecretKey,
+		WebhookSigningKey:           project.WebhookSigningKey,
 		CreatedAt:                   timestamppb.New(project.CreatedAt),
 		UpdatedAt:                   timestamppb.New(project.UpdatedAt),
 	}

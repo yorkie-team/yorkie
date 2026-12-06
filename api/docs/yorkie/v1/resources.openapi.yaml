@@ -1869,6 +1869,14 @@ components:
           description: ""
           title: updated_at
           type: object
+        webhookSigningKey:
+          additionalProperties: false
+          description: |-
+            webhook_signing_key is the HMAC-SHA256 key of the X-Signature-256 header
+             on event and auth webhook requests. Empty on a project created before it
+             existed, whose webhooks are then signed with secret_key.
+          title: webhook_signing_key
+          type: string
       title: Project
       type: object
     yorkie.v1.RGANode:

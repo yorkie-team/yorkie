@@ -37,9 +37,16 @@ surface.
 
 - Revoking a key already copied. The key is a bearer credential; a copy
   outlives the role it was read under. Only `RotateProjectKeys` revokes it.
-- Splitting the key's other meaning off (event-webhook signing). That keeps it
-  a shared, project-wide secret, which is why rotation is left to the owner
-  rather than run automatically.
+- Splitting the key's other meaning off (webhook signing). That is done
+  separately in `webhook-signing-key.md`: webhooks are now signed with a key
+  of their own, and rotating the secret key no longer changes their signature.
+  Rotation is still left to the owner rather than run automatically, because
+  every integration holding the key has to be updated with it. Rotating the
+  secret key revokes admin API authority only: the signing key survives it
+  (on a project created before the split, rotation turns the old secret key
+  into the signing key). To revoke a copied key's power to forge webhook
+  requests as well, the owner also runs `RotateWebhookSigningKey` and updates
+  the receivers, which reject requests until they have the new key.
 
 ## Design
 
@@ -83,6 +90,7 @@ the role is resolved, not in the handlers, so every present and future caller
 is covered:
 
 - `ProjectAndRole` clears the key when the resolved role is below `Admin`.
+  The webhook signing key is cleared with it (`Project.WithoutSecretKey`).
 - `ListProjects` keeps it for owned projects (being in that list is the owner
   role) and reads the membership role back for member-sourced ones. A role that
   cannot be read is treated as no role: the key is redacted and the rest of the
@@ -171,7 +179,7 @@ allowed through any proxy that filters request headers — the istio
 |------|------------|
 | Non-Go clients break for `member` users the moment the server ships | Documented here and in the changelog as a breaking change; the Go client and the chart ship the fallback in the same change |
 | A key copied before the change keeps full project authority | `RotateProjectKeys`; owners are told to run it after demoting or removing an admin |
-| A demoted admin keeps the key | Same; automatic rotation was dropped because the key also signs the event webhook |
+| A demoted admin keeps the key | Same; automatic rotation was dropped because it cut the webhooks off, which the separate signing key (`webhook-signing-key.md`) has since removed. It stays manual because the integrations holding the key must be updated with it. It revokes admin API authority only; a demoted admin who read the signing key, or the secret key of a project that rotation then pinned as the signing key, can still forge webhook requests until the owner also runs `RotateWebhookSigningKey` (no overlap: receivers must be updated at once) |
 | An admin self-deletes and keeps the key | `DeleteAccount` removes their memberships and the invites they created, so the owner sees the role loss and can rotate; the orphan row used to hide the whole member list |
 | The project *owner* self-deletes and keeps the key | `DeleteAccount` refuses while the account owns a project, so no project is left with an owner ID naming no user. Handing the project over still needs ownership transfer or project deletion, neither of which exists |
 | An invite the deleted admin created keeps granting roles | `DeleteInviteInfosByCreator` removes the account's invites on both sweeps; `invites.Accept` never consults the creator, so the token is the only thing to revoke |
@@ -190,7 +198,7 @@ allowed through any proxy that filters request headers — the istio
 
 | Alternative | Why not |
 |-------------|---------|
-| Rotate the keys whenever a membership changes | The same key signs the event webhook, so rotation silently broke that integration |
+| Rotate the keys whenever a membership changes | When this was decided the same key signed the event webhook, so rotation silently broke that integration; it still breaks every admin API integration without notice |
 | Give every member its own project-scoped key | A second credential type to issue, store and revoke, for what the session token already proves |
 | Leave the key visible and gate only the destructive procedures | The key is the credential; anything holding it can call whatever the key is allowed to call, including procedures added later |
 

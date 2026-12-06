@@ -591,6 +591,7 @@ func newProjectInfoDoc(info *database.ProjectInfo) bson.M {
 		"auto_revision_enabled":           info.AutoRevisionEnabled,
 		"public_key":                      info.PublicKey,
 		"secret_key":                      info.SecretKey,
+		"webhook_signing_key":             info.WebhookSigningKey,
 		"created_at":                      info.CreatedAt,
 		"updated_at":                      info.UpdatedAt,
 	}
@@ -814,14 +815,26 @@ func (c *Client) RotateProjectKeys(
 		c.projectCache.Remove(prevInfo.ID)
 	}
 
+	// An update pipeline, so that a project still signing its webhooks with
+	// the secret key gets that key pinned as its signing key in the same
+	// atomic write. Every expression in one $set stage reads the document as
+	// it was before the stage, so "$secret_key" is the key being replaced.
 	res = c.collection(ColProjects).FindOneAndUpdate(ctx, bson.M{
 		"_id": id,
-	}, bson.M{
-		"$set": bson.M{
-			"public_key": publicKey,
-			"secret_key": secretKey,
+	}, bson.A{
+		bson.M{"$set": bson.M{
+			"webhook_signing_key": bson.M{"$cond": bson.A{
+				bson.M{"$gt": bson.A{
+					bson.M{"$ifNull": bson.A{"$webhook_signing_key", ""}},
+					"",
+				}},
+				"$webhook_signing_key",
+				"$secret_key",
+			}},
+			"public_key": bson.M{"$literal": publicKey},
+			"secret_key": bson.M{"$literal": secretKey},
 			"updated_at": gotime.Now(),
-		},
+		}},
 	}, options.FindOneAndUpdate().SetReturnDocument(options.After))
 
 	// Handle errors and decode result
@@ -834,6 +847,39 @@ func (c *Client) RotateProjectKeys(
 	}
 
 	return info, prevInfo, nil
+}
+
+// RotateWebhookSigningKey replaces the webhook signing key of the project.
+func (c *Client) RotateWebhookSigningKey(
+	ctx context.Context,
+	id types.ID,
+	signingKey string,
+) (*database.ProjectInfo, *database.ProjectInfo, error) {
+	now := gotime.Now()
+	res := c.collection(ColProjects).FindOneAndUpdate(ctx, bson.M{
+		"_id": id,
+	}, bson.M{
+		"$set": bson.M{
+			"webhook_signing_key": signingKey,
+			"updated_at":          now,
+		},
+	}, options.FindOneAndUpdate().SetReturnDocument(options.Before))
+
+	prev := &database.ProjectInfo{}
+	if err := res.Decode(prev); err != nil {
+		if err == mongo.ErrNoDocuments {
+			return nil, nil, fmt.Errorf("%s: %w", id, database.ErrProjectNotFound)
+		}
+		return nil, nil, fmt.Errorf("rotate webhook signing key of %s: %w", id, err)
+	}
+
+	c.projectCache.Remove(prev.ID)
+
+	info := prev.DeepCopy()
+	info.WebhookSigningKey = signingKey
+	info.UpdatedAt = now
+
+	return info, prev, nil
 }
 
 // CreateUserInfo creates a new user.

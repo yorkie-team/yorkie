@@ -1138,13 +1138,18 @@ func TestAuthWebhookInitialWatchDenied(t *testing.T) {
 }
 
 // TestAuthWebhookSignature verifies that auth webhook requests carry an
-// X-Signature-256 over the request body, signed with the project's secret
-// key, so a receiver guarding both webhooks with one HMAC verifier accepts
-// the auth webhook as it already accepts the event webhook.
+// X-Signature-256 over the request body, signed with the project's webhook
+// signing key, so a receiver guarding both webhooks with one HMAC verifier
+// accepts the auth webhook as it already accepts the event webhook. Rotating
+// the API keys leaves that signature alone; rotating the signing key moves it.
 func TestAuthWebhookSignature(t *testing.T) {
 	ctx := context.Background()
 
-	svr, err := server.New(helper.TestConfig())
+	// Every call reaches the receiver, so each step below is checked against
+	// the key it holds at that point rather than a cached decision.
+	conf := helper.TestConfig()
+	conf.Backend.AuthWebhookCacheDisabled = true
+	svr, err := server.New(conf)
 	assert.NoError(t, err)
 	assert.NoError(t, svr.Start())
 	defer func() { assert.NoError(t, svr.Shutdown(true)) }()
@@ -1154,6 +1159,12 @@ func TestAuthWebhookSignature(t *testing.T) {
 
 	project, err := adminCli.CreateProject(ctx, "auth-webhook-signature")
 	assert.NoError(t, err)
+	assert.NotEmpty(t, project.WebhookSigningKey)
+	assert.NotEqual(t, project.SecretKey, project.WebhookSigningKey)
+
+	// receiverKey is the key the receiver verifies with.
+	var receiverKey atomic.Value
+	receiverKey.Store(project.WebhookSigningKey)
 
 	token := xid.New().String()
 	var verified atomic.Int32
@@ -1164,7 +1175,7 @@ func TestAuthWebhookSignature(t *testing.T) {
 		// The receiver refuses anything it cannot authenticate, as it does
 		// on the event webhook endpoint.
 		signature := r.Header.Get("X-Signature-256")
-		if err := helper.VerifySignature(signature, project.SecretKey, body); err != nil {
+		if err := helper.VerifySignature(signature, receiverKey.Load().(string), body); err != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, err := (&types.AuthWebhookResponse{Reason: "missing webhook signature"}).Write(w)
 			assert.NoError(t, err)
@@ -1196,10 +1207,43 @@ func TestAuthWebhookSignature(t *testing.T) {
 	assert.NoError(t, err)
 	defer func() { assert.NoError(t, cli.Close()) }()
 	assert.NoError(t, cli.Activate(ctx))
-	defer func() { assert.NoError(t, cli.Deactivate(ctx)) }()
 
 	doc := document.New(helper.TestKey(t))
 	assert.NoError(t, cli.Attach(ctx, doc))
 
 	assert.Positive(t, verified.Load())
+
+	// The rotation below revokes this client's public key, so it leaves first.
+	assert.NoError(t, cli.Deactivate(ctx))
+
+	// Rotating the API keys revokes the secret key but keeps the signature
+	// the receiver verifies.
+	rotated, err := adminCli.RotateProjectKeys(ctx, project.ID.String())
+	assert.NoError(t, err)
+	assert.NotEqual(t, project.SecretKey, rotated.SecretKey)
+	assert.Equal(t, project.WebhookSigningKey, rotated.WebhookSigningKey)
+
+	rotatedCli, err := client.Dial(
+		svr.RPCAddr(),
+		client.WithAPIKey(rotated.PublicKey),
+		client.WithToken(token),
+	)
+	assert.NoError(t, err)
+	defer func() { assert.NoError(t, rotatedCli.Close()) }()
+	assert.NoError(t, rotatedCli.Activate(ctx))
+	defer func() { assert.NoError(t, rotatedCli.Deactivate(ctx)) }()
+	assert.NoError(t, rotatedCli.Attach(ctx, document.New(helper.TestKey(t, 1))))
+
+	// Rotating the signing key moves the signature: a receiver still holding
+	// the old key refuses, and one given the new key accepts.
+	resigned, err := adminCli.RotateWebhookSigningKey(ctx, project.ID.String())
+	assert.NoError(t, err)
+	assert.NotEmpty(t, resigned.WebhookSigningKey)
+	assert.NotEqual(t, rotated.WebhookSigningKey, resigned.WebhookSigningKey)
+	assert.Equal(t, rotated.SecretKey, resigned.SecretKey)
+
+	assert.Error(t, rotatedCli.Attach(ctx, document.New(helper.TestKey(t, 2))))
+
+	receiverKey.Store(resigned.WebhookSigningKey)
+	assert.NoError(t, rotatedCli.Attach(ctx, document.New(helper.TestKey(t, 3))))
 }

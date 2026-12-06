@@ -406,6 +406,18 @@ paths:
           $ref: '#/components/responses/connect.error'
       tags:
       - yorkie.v1.AdminService
+  /yorkie.v1.AdminService/RotateWebhookSigningKey:
+    post:
+      description: ""
+      requestBody:
+        $ref: '#/components/requestBodies/yorkie.v1.AdminService.RotateWebhookSigningKey.yorkie.v1.RotateWebhookSigningKeyRequest'
+      responses:
+        "200":
+          $ref: '#/components/responses/yorkie.v1.AdminService.RotateWebhookSigningKey.yorkie.v1.RotateWebhookSigningKeyResponse'
+        default:
+          $ref: '#/components/responses/connect.error'
+      tags:
+      - yorkie.v1.AdminService
   /yorkie.v1.AdminService/SearchDocuments:
     post:
       description: ""
@@ -765,6 +777,15 @@ components:
           schema:
             $ref: '#/components/schemas/yorkie.v1.RotateProjectKeysRequest'
       required: true
+    yorkie.v1.AdminService.RotateWebhookSigningKey.yorkie.v1.RotateWebhookSigningKeyRequest:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/yorkie.v1.RotateWebhookSigningKeyRequest'
+        application/proto:
+          schema:
+            $ref: '#/components/schemas/yorkie.v1.RotateWebhookSigningKeyRequest'
+      required: true
     yorkie.v1.AdminService.SearchDocuments.yorkie.v1.SearchDocumentsRequest:
       content:
         application/json:
@@ -1116,6 +1137,15 @@ components:
         application/proto:
           schema:
             $ref: '#/components/schemas/yorkie.v1.RotateProjectKeysResponse'
+      description: ""
+    yorkie.v1.AdminService.RotateWebhookSigningKey.yorkie.v1.RotateWebhookSigningKeyResponse:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/yorkie.v1.RotateWebhookSigningKeyResponse'
+        application/proto:
+          schema:
+            $ref: '#/components/schemas/yorkie.v1.RotateWebhookSigningKeyResponse'
       description: ""
     yorkie.v1.AdminService.SearchDocuments.yorkie.v1.SearchDocumentsResponse:
       content:
@@ -3446,6 +3476,14 @@ components:
           description: ""
           title: updated_at
           type: object
+        webhookSigningKey:
+          additionalProperties: false
+          description: |-
+            webhook_signing_key is the HMAC-SHA256 key of the X-Signature-256 header
+             on event and auth webhook requests. Empty on a project created before it
+             existed, whose webhooks are then signed with secret_key.
+          title: webhook_signing_key
+          type: string
       title: Project
       type: object
     yorkie.v1.RemoveDocumentByAdminRequest:
@@ -3698,6 +3736,29 @@ components:
           title: project
           type: object
       title: RotateProjectKeysResponse
+      type: object
+    yorkie.v1.RotateWebhookSigningKeyRequest:
+      additionalProperties: false
+      description: ""
+      properties:
+        id:
+          additionalProperties: false
+          description: ""
+          title: id
+          type: string
+      title: RotateWebhookSigningKeyRequest
+      type: object
+    yorkie.v1.RotateWebhookSigningKeyResponse:
+      additionalProperties: false
+      description: ""
+      properties:
+        project:
+          $ref: '#/components/schemas/yorkie.v1.Project'
+          additionalProperties: false
+          description: ""
+          title: project
+          type: object
+      title: RotateWebhookSigningKeyResponse
       type: object
     yorkie.v1.Rule:
       additionalProperties: false

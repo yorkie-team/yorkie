@@ -250,7 +250,7 @@ func PushPull(
 				if err := be.EventWebhookManager.Send(ctx, types.NewEventWebhookInfo(
 					docKey,
 					events.DocRootChanged.WebhookType(),
-					project.SecretKey,
+					project.SigningKey(),
 					project.EventWebhookURL,
 					docInfo.Key.String(),
 					options,

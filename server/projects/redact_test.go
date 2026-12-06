@@ -44,18 +44,21 @@ func TestRedactForRole(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		project := &types.Project{Name: "yorkie", SecretKey: "secret"}
+		project := &types.Project{Name: "yorkie", SecretKey: "secret", WebhookSigningKey: "signing"}
 		redacted := redactForRole(project, tc.role)
 
 		if tc.visible {
 			assert.Equal(t, "secret", redacted.SecretKey, tc.name)
+			assert.Equal(t, "signing", redacted.WebhookSigningKey, tc.name)
 		} else {
 			assert.Empty(t, redacted.SecretKey, tc.name)
+			assert.Empty(t, redacted.WebhookSigningKey, tc.name)
 		}
 
 		// Redaction returns a copy; the project it was handed keeps its key, so
 		// a cached or shared project is not emptied for every later reader.
 		assert.Equal(t, "secret", project.SecretKey, tc.name)
+		assert.Equal(t, "signing", project.WebhookSigningKey, tc.name)
 		assert.Equal(t, "yorkie", redacted.Name, tc.name)
 	}
 }

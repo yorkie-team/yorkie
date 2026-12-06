@@ -75,6 +75,9 @@ const (
 	// AdminServiceRotateProjectKeysProcedure is the fully-qualified name of the AdminService's
 	// RotateProjectKeys RPC.
 	AdminServiceRotateProjectKeysProcedure = "/yorkie.v1.AdminService/RotateProjectKeys"
+	// AdminServiceRotateWebhookSigningKeyProcedure is the fully-qualified name of the AdminService's
+	// RotateWebhookSigningKey RPC.
+	AdminServiceRotateWebhookSigningKeyProcedure = "/yorkie.v1.AdminService/RotateWebhookSigningKey"
 	// AdminServiceRemoveMemberProcedure is the fully-qualified name of the AdminService's RemoveMember
 	// RPC.
 	AdminServiceRemoveMemberProcedure = "/yorkie.v1.AdminService/RemoveMember"
@@ -171,6 +174,7 @@ type AdminServiceClient interface {
 	GetProjectStats(context.Context, *connect.Request[v1.GetProjectStatsRequest]) (*connect.Response[v1.GetProjectStatsResponse], error)
 	UpdateProject(context.Context, *connect.Request[v1.UpdateProjectRequest]) (*connect.Response[v1.UpdateProjectResponse], error)
 	RotateProjectKeys(context.Context, *connect.Request[v1.RotateProjectKeysRequest]) (*connect.Response[v1.RotateProjectKeysResponse], error)
+	RotateWebhookSigningKey(context.Context, *connect.Request[v1.RotateWebhookSigningKeyRequest]) (*connect.Response[v1.RotateWebhookSigningKeyResponse], error)
 	RemoveMember(context.Context, *connect.Request[v1.RemoveMemberRequest]) (*connect.Response[v1.RemoveMemberResponse], error)
 	ListMembers(context.Context, *connect.Request[v1.ListMembersRequest]) (*connect.Response[v1.ListMembersResponse], error)
 	UpdateMemberRole(context.Context, *connect.Request[v1.UpdateMemberRoleRequest]) (*connect.Response[v1.UpdateMemberRoleResponse], error)
@@ -270,6 +274,12 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+AdminServiceRotateProjectKeysProcedure,
 			connect.WithSchema(adminServiceMethods.ByName("RotateProjectKeys")),
+			connect.WithClientOptions(opts...),
+		),
+		rotateWebhookSigningKey: connect.NewClient[v1.RotateWebhookSigningKeyRequest, v1.RotateWebhookSigningKeyResponse](
+			httpClient,
+			baseURL+AdminServiceRotateWebhookSigningKeyProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("RotateWebhookSigningKey")),
 			connect.WithClientOptions(opts...),
 		),
 		removeMember: connect.NewClient[v1.RemoveMemberRequest, v1.RemoveMemberResponse](
@@ -445,44 +455,45 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 
 // adminServiceClient implements AdminServiceClient.
 type adminServiceClient struct {
-	signUp                 *connect.Client[v1.SignUpRequest, v1.SignUpResponse]
-	logIn                  *connect.Client[v1.LogInRequest, v1.LogInResponse]
-	deleteAccount          *connect.Client[v1.DeleteAccountRequest, v1.DeleteAccountResponse]
-	changePassword         *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
-	createProject          *connect.Client[v1.CreateProjectRequest, v1.CreateProjectResponse]
-	listProjects           *connect.Client[v1.ListProjectsRequest, v1.ListProjectsResponse]
-	getProject             *connect.Client[v1.GetProjectRequest, v1.GetProjectResponse]
-	getProjectStats        *connect.Client[v1.GetProjectStatsRequest, v1.GetProjectStatsResponse]
-	updateProject          *connect.Client[v1.UpdateProjectRequest, v1.UpdateProjectResponse]
-	rotateProjectKeys      *connect.Client[v1.RotateProjectKeysRequest, v1.RotateProjectKeysResponse]
-	removeMember           *connect.Client[v1.RemoveMemberRequest, v1.RemoveMemberResponse]
-	listMembers            *connect.Client[v1.ListMembersRequest, v1.ListMembersResponse]
-	updateMemberRole       *connect.Client[v1.UpdateMemberRoleRequest, v1.UpdateMemberRoleResponse]
-	createInvite           *connect.Client[v1.CreateInviteRequest, v1.CreateInviteResponse]
-	acceptInvite           *connect.Client[v1.AcceptInviteRequest, v1.AcceptInviteResponse]
-	createDocument         *connect.Client[v1.CreateDocumentRequest, v1.CreateDocumentResponse]
-	listDocuments          *connect.Client[v1.ListDocumentsRequest, v1.ListDocumentsResponse]
-	getDocument            *connect.Client[v1.GetDocumentRequest, v1.GetDocumentResponse]
-	getDocuments           *connect.Client[v1.GetDocumentsRequest, v1.GetDocumentsResponse]
-	searchDocuments        *connect.Client[v1.SearchDocumentsRequest, v1.SearchDocumentsResponse]
-	updateDocument         *connect.Client[v1.UpdateDocumentRequest, v1.UpdateDocumentResponse]
-	removeDocumentByAdmin  *connect.Client[v1.RemoveDocumentByAdminRequest, v1.RemoveDocumentByAdminResponse]
-	getSnapshotMeta        *connect.Client[v1.GetSnapshotMetaRequest, v1.GetSnapshotMetaResponse]
-	listChanges            *connect.Client[v1.ListChangesRequest, v1.ListChangesResponse]
-	createSchema           *connect.Client[v1.CreateSchemaRequest, v1.CreateSchemaResponse]
-	listSchemas            *connect.Client[v1.ListSchemasRequest, v1.ListSchemasResponse]
-	getSchema              *connect.Client[v1.GetSchemaRequest, v1.GetSchemaResponse]
-	getSchemas             *connect.Client[v1.GetSchemasRequest, v1.GetSchemasResponse]
-	removeSchema           *connect.Client[v1.RemoveSchemaRequest, v1.RemoveSchemaResponse]
-	listRevisionsByAdmin   *connect.Client[v1.ListRevisionsByAdminRequest, v1.ListRevisionsByAdminResponse]
-	getRevisionByAdmin     *connect.Client[v1.GetRevisionByAdminRequest, v1.GetRevisionByAdminResponse]
-	restoreRevisionByAdmin *connect.Client[v1.RestoreRevisionByAdminRequest, v1.RestoreRevisionByAdminResponse]
-	listChannels           *connect.Client[v1.ListChannelsRequest, v1.ListChannelsResponse]
-	getChannels            *connect.Client[v1.GetChannelsRequest, v1.GetChannelsResponse]
-	broadcastByAdmin       *connect.Client[v1.BroadcastByAdminRequest, v1.BroadcastByAdminResponse]
-	revalidateAccess       *connect.Client[v1.RevalidateAccessRequest, v1.RevalidateAccessResponse]
-	getServerVersion       *connect.Client[v1.GetServerVersionRequest, v1.GetServerVersionResponse]
-	compactDocumentByAdmin *connect.Client[v1.CompactDocumentByAdminRequest, v1.CompactDocumentByAdminResponse]
+	signUp                  *connect.Client[v1.SignUpRequest, v1.SignUpResponse]
+	logIn                   *connect.Client[v1.LogInRequest, v1.LogInResponse]
+	deleteAccount           *connect.Client[v1.DeleteAccountRequest, v1.DeleteAccountResponse]
+	changePassword          *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
+	createProject           *connect.Client[v1.CreateProjectRequest, v1.CreateProjectResponse]
+	listProjects            *connect.Client[v1.ListProjectsRequest, v1.ListProjectsResponse]
+	getProject              *connect.Client[v1.GetProjectRequest, v1.GetProjectResponse]
+	getProjectStats         *connect.Client[v1.GetProjectStatsRequest, v1.GetProjectStatsResponse]
+	updateProject           *connect.Client[v1.UpdateProjectRequest, v1.UpdateProjectResponse]
+	rotateProjectKeys       *connect.Client[v1.RotateProjectKeysRequest, v1.RotateProjectKeysResponse]
+	rotateWebhookSigningKey *connect.Client[v1.RotateWebhookSigningKeyRequest, v1.RotateWebhookSigningKeyResponse]
+	removeMember            *connect.Client[v1.RemoveMemberRequest, v1.RemoveMemberResponse]
+	listMembers             *connect.Client[v1.ListMembersRequest, v1.ListMembersResponse]
+	updateMemberRole        *connect.Client[v1.UpdateMemberRoleRequest, v1.UpdateMemberRoleResponse]
+	createInvite            *connect.Client[v1.CreateInviteRequest, v1.CreateInviteResponse]
+	acceptInvite            *connect.Client[v1.AcceptInviteRequest, v1.AcceptInviteResponse]
+	createDocument          *connect.Client[v1.CreateDocumentRequest, v1.CreateDocumentResponse]
+	listDocuments           *connect.Client[v1.ListDocumentsRequest, v1.ListDocumentsResponse]
+	getDocument             *connect.Client[v1.GetDocumentRequest, v1.GetDocumentResponse]
+	getDocuments            *connect.Client[v1.GetDocumentsRequest, v1.GetDocumentsResponse]
+	searchDocuments         *connect.Client[v1.SearchDocumentsRequest, v1.SearchDocumentsResponse]
+	updateDocument          *connect.Client[v1.UpdateDocumentRequest, v1.UpdateDocumentResponse]
+	removeDocumentByAdmin   *connect.Client[v1.RemoveDocumentByAdminRequest, v1.RemoveDocumentByAdminResponse]
+	getSnapshotMeta         *connect.Client[v1.GetSnapshotMetaRequest, v1.GetSnapshotMetaResponse]
+	listChanges             *connect.Client[v1.ListChangesRequest, v1.ListChangesResponse]
+	createSchema            *connect.Client[v1.CreateSchemaRequest, v1.CreateSchemaResponse]
+	listSchemas             *connect.Client[v1.ListSchemasRequest, v1.ListSchemasResponse]
+	getSchema               *connect.Client[v1.GetSchemaRequest, v1.GetSchemaResponse]
+	getSchemas              *connect.Client[v1.GetSchemasRequest, v1.GetSchemasResponse]
+	removeSchema            *connect.Client[v1.RemoveSchemaRequest, v1.RemoveSchemaResponse]
+	listRevisionsByAdmin    *connect.Client[v1.ListRevisionsByAdminRequest, v1.ListRevisionsByAdminResponse]
+	getRevisionByAdmin      *connect.Client[v1.GetRevisionByAdminRequest, v1.GetRevisionByAdminResponse]
+	restoreRevisionByAdmin  *connect.Client[v1.RestoreRevisionByAdminRequest, v1.RestoreRevisionByAdminResponse]
+	listChannels            *connect.Client[v1.ListChannelsRequest, v1.ListChannelsResponse]
+	getChannels             *connect.Client[v1.GetChannelsRequest, v1.GetChannelsResponse]
+	broadcastByAdmin        *connect.Client[v1.BroadcastByAdminRequest, v1.BroadcastByAdminResponse]
+	revalidateAccess        *connect.Client[v1.RevalidateAccessRequest, v1.RevalidateAccessResponse]
+	getServerVersion        *connect.Client[v1.GetServerVersionRequest, v1.GetServerVersionResponse]
+	compactDocumentByAdmin  *connect.Client[v1.CompactDocumentByAdminRequest, v1.CompactDocumentByAdminResponse]
 }
 
 // SignUp calls yorkie.v1.AdminService.SignUp.
@@ -533,6 +544,11 @@ func (c *adminServiceClient) UpdateProject(ctx context.Context, req *connect.Req
 // RotateProjectKeys calls yorkie.v1.AdminService.RotateProjectKeys.
 func (c *adminServiceClient) RotateProjectKeys(ctx context.Context, req *connect.Request[v1.RotateProjectKeysRequest]) (*connect.Response[v1.RotateProjectKeysResponse], error) {
 	return c.rotateProjectKeys.CallUnary(ctx, req)
+}
+
+// RotateWebhookSigningKey calls yorkie.v1.AdminService.RotateWebhookSigningKey.
+func (c *adminServiceClient) RotateWebhookSigningKey(ctx context.Context, req *connect.Request[v1.RotateWebhookSigningKeyRequest]) (*connect.Response[v1.RotateWebhookSigningKeyResponse], error) {
+	return c.rotateWebhookSigningKey.CallUnary(ctx, req)
 }
 
 // RemoveMember calls yorkie.v1.AdminService.RemoveMember.
@@ -687,6 +703,7 @@ type AdminServiceHandler interface {
 	GetProjectStats(context.Context, *connect.Request[v1.GetProjectStatsRequest]) (*connect.Response[v1.GetProjectStatsResponse], error)
 	UpdateProject(context.Context, *connect.Request[v1.UpdateProjectRequest]) (*connect.Response[v1.UpdateProjectResponse], error)
 	RotateProjectKeys(context.Context, *connect.Request[v1.RotateProjectKeysRequest]) (*connect.Response[v1.RotateProjectKeysResponse], error)
+	RotateWebhookSigningKey(context.Context, *connect.Request[v1.RotateWebhookSigningKeyRequest]) (*connect.Response[v1.RotateWebhookSigningKeyResponse], error)
 	RemoveMember(context.Context, *connect.Request[v1.RemoveMemberRequest]) (*connect.Response[v1.RemoveMemberResponse], error)
 	ListMembers(context.Context, *connect.Request[v1.ListMembersRequest]) (*connect.Response[v1.ListMembersResponse], error)
 	UpdateMemberRole(context.Context, *connect.Request[v1.UpdateMemberRoleRequest]) (*connect.Response[v1.UpdateMemberRoleResponse], error)
@@ -782,6 +799,12 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		AdminServiceRotateProjectKeysProcedure,
 		svc.RotateProjectKeys,
 		connect.WithSchema(adminServiceMethods.ByName("RotateProjectKeys")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceRotateWebhookSigningKeyHandler := connect.NewUnaryHandler(
+		AdminServiceRotateWebhookSigningKeyProcedure,
+		svc.RotateWebhookSigningKey,
+		connect.WithSchema(adminServiceMethods.ByName("RotateWebhookSigningKey")),
 		connect.WithHandlerOptions(opts...),
 	)
 	adminServiceRemoveMemberHandler := connect.NewUnaryHandler(
@@ -974,6 +997,8 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceUpdateProjectHandler.ServeHTTP(w, r)
 		case AdminServiceRotateProjectKeysProcedure:
 			adminServiceRotateProjectKeysHandler.ServeHTTP(w, r)
+		case AdminServiceRotateWebhookSigningKeyProcedure:
+			adminServiceRotateWebhookSigningKeyHandler.ServeHTTP(w, r)
 		case AdminServiceRemoveMemberProcedure:
 			adminServiceRemoveMemberHandler.ServeHTTP(w, r)
 		case AdminServiceListMembersProcedure:
@@ -1077,6 +1102,10 @@ func (UnimplementedAdminServiceHandler) UpdateProject(context.Context, *connect.
 
 func (UnimplementedAdminServiceHandler) RotateProjectKeys(context.Context, *connect.Request[v1.RotateProjectKeysRequest]) (*connect.Response[v1.RotateProjectKeysResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("yorkie.v1.AdminService.RotateProjectKeys is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) RotateWebhookSigningKey(context.Context, *connect.Request[v1.RotateWebhookSigningKeyRequest]) (*connect.Response[v1.RotateWebhookSigningKeyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("yorkie.v1.AdminService.RotateWebhookSigningKey is not implemented"))
 }
 
 func (UnimplementedAdminServiceHandler) RemoveMember(context.Context, *connect.Request[v1.RemoveMemberRequest]) (*connect.Response[v1.RemoveMemberResponse], error) {
