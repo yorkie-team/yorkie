@@ -33,6 +33,22 @@ type FlatTreeEdit struct {
 	restoreSpans     []*crdt.FlatRestoreSpan
 	restoreMode      crdt.RestoreMode
 	retombstoneSpans []*crdt.FlatRestoreSpan
+
+	// lasting marks a local edit an undo does not take back: the markers
+	// that make a virtual node real (see SetLasting). It is not encoded;
+	// only the local execution reads it.
+	lasting bool
+}
+
+// SetLasting makes an undo leave the edit in place. An edit that makes a
+// virtual node real is not undone with the change it serves: the view
+// shows the node the same either way, and the markers written inside it
+// store their levels less its deepening, which a removal would take away.
+// Its reverse writes nothing (an empty style on its first marker that keeps
+// reversing to itself), so a change made of it alone still takes one undo
+// step and one redo step, as when the reverse removed it.
+func (e *FlatTreeEdit) SetLasting() {
+	e.lasting = true
 }
 
 // NewFlatTreeEdit creates a new instance of FlatTreeEdit.
@@ -124,6 +140,11 @@ func (e *FlatTreeEdit) Execute(root *crdt.Root, source OpSource, vv time.Version
 	observable := (e.content != nil && e.content.Len() > 0) || len(removedSpans) > 0
 	if !source.NeedsReverse() {
 		return ExecutionResult{Observable: observable}, nil
+	}
+	if e.lasting {
+		reverse := NewFlatTreeStyle(e.parentCreatedAt, crdt.NewRGATreeSplitNodeID(e.executedAt, 0), nil, nil, nil)
+		reverse.placeholder = true
+		return ExecutionResult{Reverse: reverse, Observable: observable}, nil
 	}
 
 	var inserted []*crdt.FlatRestoreSpan
@@ -270,6 +291,11 @@ type FlatTreeStyle struct {
 	writes          []crdt.FlatAttrWrite
 	last            *crdt.RGATreeSplitNodeID
 	executedAt      *time.Ticket
+
+	// placeholder marks the reverse of a lasting edit (see
+	// FlatTreeEdit.SetLasting): it writes nothing and reverses to itself.
+	// It is not encoded; only the local execution reads it.
+	placeholder bool
 }
 
 // NewFlatTreeStyle creates a new instance of FlatTreeStyle.
@@ -303,6 +329,11 @@ func (e *FlatTreeStyle) Execute(root *crdt.Root, source OpSource, _ time.Version
 	// a range write may change other markers even when its own kept a newer
 	// value
 	observable := len(prev) > 0 || e.last != nil
+	if e.placeholder && source.NeedsReverse() {
+		reverse := NewFlatTreeStyle(e.parentCreatedAt, e.markerID, nil, nil, nil)
+		reverse.placeholder = true
+		return ExecutionResult{Reverse: reverse}, nil
+	}
 	if !source.NeedsReverse() || len(prev) == 0 {
 		return ExecutionResult{Observable: observable}, nil
 	}

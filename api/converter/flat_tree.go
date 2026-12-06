@@ -23,7 +23,6 @@ package converter
 import (
 	goerrors "errors"
 	"fmt"
-	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -95,17 +94,20 @@ func toFlatTreeTokens(value *crdt.FlatTokens) *api.FlatTreeTokens {
 }
 
 func toFlatTreeMarker(m *crdt.FlatMarker) *api.FlatTreeMarker {
-	pbMarker := &api.FlatTreeMarker{Type: m.Type, ColKey: m.ColKey}
-	if level := m.Level(); level.IsKey() {
-		pbMarker.Level = &api.FlatTreeMarker_LevelKey{LevelKey: level.Key()}
-	} else {
-		pbMarker.Level = &api.FlatTreeMarker_LevelInt{LevelInt: int32(level.Int())}
+	pbMarker := &api.FlatTreeMarker{
+		Type: m.Type, ColKey: m.ColKey, Level: int32(m.Level().Int()),
 	}
 	if m.Materialized != nil {
 		pbMarker.Materialized = &api.FlatTreeAnchor{After: m.Materialized.After}
 		if m.Materialized.ID != nil {
 			pbMarker.Materialized.Id = toTextNodeID(m.Materialized.ID)
 		}
+	}
+	if m.DeepenEnd != nil {
+		pbMarker.DeepenEnd = toTextNodeID(m.DeepenEnd)
+	}
+	if m.SplitOf != nil {
+		pbMarker.SplitOf = toTextNodeID(m.SplitOf)
 	}
 	for _, r := range m.Pending {
 		pbRange := &api.FlatTreePendingRange{
@@ -162,38 +164,11 @@ func fromFlatTreeTokens(pbTokens *api.FlatTreeTokens) (*crdt.FlatTokens, error) 
 	return value, nil
 }
 
-// fromFlatTreeLevel reads a marker's level. A level is written one way
-// only: an integer level is always level_int (1 or more), and a level_key
-// is never empty nor an integer.
-func fromFlatTreeLevel(pbMarker *api.FlatTreeMarker) (crdt.FlatLevel, error) {
-	switch level := pbMarker.GetLevel().(type) {
-	case *api.FlatTreeMarker_LevelInt:
-		if level.LevelInt < 1 {
-			return crdt.FlatLevel{}, fmt.Errorf("level_int %d: %w", level.LevelInt, ErrInvalidFlatTreeMarker)
-		}
-		return crdt.IntLevel(int(level.LevelInt)), nil
-	case *api.FlatTreeMarker_LevelKey:
-		if level.LevelKey == "" {
-			return crdt.FlatLevel{}, fmt.Errorf("empty level_key: %w", ErrInvalidFlatTreeMarker)
-		}
-		if _, err := strconv.Atoi(level.LevelKey); err == nil {
-			return crdt.FlatLevel{}, fmt.Errorf(
-				"level_key %q is an integer level: %w", level.LevelKey, ErrInvalidFlatTreeMarker)
-		}
-		return crdt.KeyLevel(level.LevelKey), nil
-	}
-	return crdt.FlatLevel{}, fmt.Errorf("level missing: %w", ErrInvalidFlatTreeMarker)
-}
-
 func fromFlatTreeMarker(pbMarker *api.FlatTreeMarker) (*crdt.FlatMarker, error) {
 	if pbMarker == nil {
 		return nil, fmt.Errorf("marker missing: %w", ErrInvalidFlatTreeMarker)
 	}
-	level, err := fromFlatTreeLevel(pbMarker)
-	if err != nil {
-		return nil, err
-	}
-	marker := crdt.NewFlatMarker(pbMarker.Type, level)
+	marker := crdt.NewFlatMarker(pbMarker.Type, crdt.IntLevel(int(pbMarker.Level)))
 	marker.ColKey = pbMarker.ColKey
 	if pbAnchor := pbMarker.Materialized; pbAnchor != nil {
 		id, err := fromTextNodeID(pbAnchor.Id)
@@ -206,6 +181,22 @@ func fromFlatTreeMarker(pbMarker *api.FlatTreeMarker) (*crdt.FlatMarker, error) 
 		}
 		marker.Materialized = &crdt.FlatAnchor{ID: id, After: pbAnchor.After}
 	}
+	if pbMarker.DeepenEnd != nil {
+		// Only a marker made for a virtual node deepens what it held.
+		if marker.Materialized == nil {
+			return nil, fmt.Errorf("deepen_end on a marker not materialized: %w", ErrInvalidFlatTreeMarker)
+		}
+		end, err := fromTextNodeID(pbMarker.DeepenEnd)
+		if err != nil {
+			return nil, err
+		}
+		marker.DeepenEnd = end
+	}
+	splitOf, err := fromTextNodeID(pbMarker.SplitOf)
+	if err != nil {
+		return nil, err
+	}
+	marker.SplitOf = splitOf
 	var prev *time.Ticket
 	for _, pbRange := range pbMarker.PendingRanges {
 		if pbRange == nil {

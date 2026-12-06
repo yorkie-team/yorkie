@@ -48,12 +48,7 @@ func TestFlatLevel(t *testing.T) {
 	assert.Equal(t, 1, two.Compare(one))
 	assert.Equal(t, 0, one.Compare(crdt.IntLevel(1)))
 	assert.Equal(t, two, one.Next())
-
-	a, b := crdt.KeyLevel("a"), crdt.KeyLevel("b")
-	assert.True(t, a.IsKey())
-	assert.Equal(t, -1, a.Compare(b))
-	assert.Equal(t, 1, a.Compare(two), "a key level orders after integer levels for now")
-	assert.Equal(t, 1, a.Next().Compare(a))
+	assert.Equal(t, crdt.IntLevel(-1), one.Add(-2), "a stored level can be below 1")
 }
 
 func TestFlatTreeView(t *testing.T) {

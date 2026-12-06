@@ -43,10 +43,10 @@ type FlatRestoreSpan struct {
 }
 
 // FlatStyleRegion is a range style write in GC: the pending range kept on
-// the marker it starts at (MarkerID). Every marker of the same type and
-// level between that marker and Last in the token order gets the write too
-// (LWW, at the write's ticket), so a node someone split off concurrently
-// keeps the style written on what it was split from.
+// the marker it starts at (MarkerID). Every piece of that marker's element
+// between it and Last in the token order gets the write too (LWW, at the
+// write's ticket; see applyRegion), so a node someone split off
+// concurrently keeps the style written on what it was split from.
 //
 // The markers between the two when the write arrives get it then. A marker
 // that arrives later gets it if it is concurrent with the write (its change
@@ -91,6 +91,11 @@ type FlatTree struct {
 	// pending is the range style writes still pending, by ticket key, read
 	// from the markers that keep them the first time it is needed.
 	pending map[string]*FlatStyleRegion
+
+	// deepens tells whether a deepening marker is in the line, once
+	// deepensKnown (see walkDeepening). It never goes back to false:
+	// removed markers stay and keep deepening.
+	deepens, deepensKnown bool
 
 	// sizeDelta is how much the markers grew since TakeSizeDelta, in live
 	// and in gc as their nodes are: a marker changes in place, under no
@@ -310,6 +315,7 @@ func (t *FlatTree) Edit(
 		return pairs, diff, nil, err
 	}
 	if len(content.Tokens) > 0 {
+		t.noteDeepening(content)
 		t.applyPending(executedAt, versionVector)
 	}
 	spans := make([]*FlatRestoreSpan, 0, len(removed))
@@ -350,6 +356,9 @@ func (t *FlatTree) Restore(
 ) {
 	untombstoned, recreated, stillTombstoned, ghostDiff, err = t.rgaTreeSplit.restore(
 		toFlatRestoreSpanValues(spans), from, executedAt)
+	for _, node := range recreated {
+		t.noteDeepening(node.value)
+	}
 	// The caller counts the revived nodes at their sizes, markers included.
 	t.sizeDelta = PurgeResult{}
 	return untombstoned, recreated, stillTombstoned, ghostDiff, err
@@ -513,17 +522,26 @@ func (t *FlatTree) pendingRegions() map[string]*FlatStyleRegion {
 	return t.pending
 }
 
-// applyRegion writes a range write on the markers of its type and of its
-// marker's level between its marker and Last, removed ones included (an
-// undo may bring them back), or only on target when it is given. It returns
-// whether it reached target.
+// applyRegion writes a range write on the markers of its type between its
+// marker and Last that pieceOf accepts, removed ones included (an undo may
+// bring them back), or only on target when it is given. It returns whether
+// it reached target.
+//
+// A marker in the range other than the write's was split off by a change
+// that did not know the write, or inserted there by one (a pasted
+// paragraph, which takes the rest of the text). Which markers get the write
+// depends only on what never changes: positions, types, stored levels and
+// SplitOf. A level in the tree does not do: it is a stored level plus the
+// deepening around it, which depends on deepening markers that may arrive
+// before or after the write, and replicas must give the write to the same
+// markers whatever arrived first.
 func (t *FlatTree) applyRegion(region *FlatStyleRegion, target *FlatMarker) bool {
 	node := t.rgaTreeSplit.FindNode(region.MarkerID)
 	if node == nil {
 		return false
 	}
-	until := region.Last
 	origin := t.FindMarker(region.MarkerID)
+	until := region.Last
 	i := region.MarkerID.offset - node.id.offset + 1
 	for ; node != nil; node = node.next {
 		if node.value != nil {
@@ -533,24 +551,62 @@ func (t *FlatTree) applyRegion(region *FlatStyleRegion, target *FlatMarker) bool
 					return false
 				}
 				m := node.value.Tokens[i].Marker
-				if m == nil || m.Type != region.Type || (origin != nil && m.level.Compare(origin.level) != 0) {
+				if m == nil || m.Type != region.Type || (target != nil && m != target) || !t.pieceOf(m, origin) {
 					continue
 				}
-				if target == nil || m == target {
-					t.resize(node, m, func(m *FlatMarker) {
-						for _, w := range region.Writes {
-							m.Set(w.Key, w.Value, w.Removed, region.Ticket)
-						}
-					})
-					if target != nil {
-						return true
+				t.resize(node, m, func(m *FlatMarker) {
+					for _, w := range region.Writes {
+						m.Set(w.Key, w.Value, w.Removed, region.Ticket)
 					}
+				})
+				if target != nil {
+					return true
 				}
 			}
 		}
 		i = 0
 	}
 	return false
+}
+
+// pieceOf tells whether m, of origin's type, gets a range write that
+// starts at origin: their elements (see elementOf) have the same stored
+// level, or were made for the same virtual node.
+func (t *FlatTree) pieceOf(m, origin *FlatMarker) bool {
+	if origin == nil {
+		return true
+	}
+	a, b := t.elementOf(m), t.elementOf(origin)
+	return a.level.Compare(b.level) == 0 || sameFlatNode(a, b)
+}
+
+// elementOf is the first marker of the element m is a piece of: the marker
+// its SplitOf names, or m itself. A split copy names it unless the copy's
+// stored level is the element's (json.FlatTree's split), where the copy
+// answers for it, so a range write reaches the same markers as if every
+// copy named its element.
+//
+// A stored level is the level a marker was written at less the deepening
+// its writer knew where it went in, so two markers written as siblings by
+// replicas that knew different deepening markers have the same stored
+// level; their levels in the tree depend on what has arrived. Two markers
+// made for one virtual node lie in the same extents, so they have the same
+// stored level too, but are matched by identity as well. A copy of a copy
+// names the element its source names, so this is one lookup.
+func (t *FlatTree) elementOf(m *FlatMarker) *FlatMarker {
+	if m.SplitOf != nil {
+		if e := t.FindMarker(m.SplitOf); e != nil {
+			return e
+		}
+	}
+	return m
+}
+
+// sameFlatNode tells whether two materialized markers were made for the
+// same virtual node: the same type and anchor.
+func sameFlatNode(a, b *FlatMarker) bool {
+	return a.Materialized != nil && b.Materialized != nil && a.Type == b.Type &&
+		a.Materialized.key() == b.Materialized.key()
 }
 
 // applyPending gives the markers of a run inserted by a change that did not

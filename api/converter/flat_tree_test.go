@@ -38,7 +38,8 @@ func flatTick(lamport int64) *time.Ticket {
 
 // flatSample builds a FlatTree whose tokens use every stored field: a table
 // cell with a column key and attributes, a materialized marker anchored
-// after a token and one at the start of the document, a key level, a
+// after a token and one at the start of the document, a deepening split copy
+// at a stored level below 1, a
 // pending range write, a scoped run and a ghost.
 func flatSample(t *testing.T) *crdt.FlatTree {
 	t.Helper()
@@ -53,7 +54,10 @@ func flatSample(t *testing.T) *crdt.FlatTree {
 	cell.Attrs = []*crdt.FlatAttr{{Key: "k", Value: "v", UpdatedAt: flatTick(1)}}
 	after := mk("p", crdt.IntLevel(4))
 	after.Materialized = &crdt.FlatAnchor{ID: crdt.NewRGATreeSplitNodeID(created, 2), After: true}
-	keyed := mk("li", crdt.KeyLevel("a0V"))
+	keyed := mk("li", crdt.IntLevel(-1))
+	keyed.Materialized = &crdt.FlatAnchor{ID: crdt.NewRGATreeSplitNodeID(created, 9)}
+	keyed.DeepenEnd = crdt.NewRGATreeSplitNodeID(created, 10)
+	keyed.SplitOf = crdt.NewRGATreeSplitNodeID(created, 3)
 	tokens := []crdt.FlatToken{
 		{Marker: start}, {Char: 'a'}, {Char: '😀'},
 		{Marker: mk("table", crdt.IntLevel(1))}, {Marker: mk("tr", crdt.IntLevel(2))},
@@ -130,7 +134,11 @@ func TestFlatTreeSnapshot(t *testing.T) {
 	assert.Nil(t, start.Materialized.ID)
 
 	keyed := got.FindMarker(crdt.NewRGATreeSplitNodeID(flatTick(1), 8))
-	assert.Equal(t, crdt.KeyLevel("a0V"), keyed.Level())
+	assert.Equal(t, crdt.IntLevel(-1), keyed.Level())
+	require.NotNil(t, keyed.DeepenEnd)
+	assert.True(t, keyed.DeepenEnd.Equal(crdt.NewRGATreeSplitNodeID(flatTick(1), 10)))
+	require.NotNil(t, keyed.SplitOf)
+	assert.True(t, keyed.SplitOf.Equal(crdt.NewRGATreeSplitNodeID(flatTick(1), 3)))
 
 	// a second trip gives the same bytes
 	obj := crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket)
@@ -198,16 +206,15 @@ func TestFlatTreeMarkerValidation(t *testing.T) {
 		}}}
 	}
 	for name, m := range map[string]*api.FlatTreeMarker{
-		"level_int below 1": {Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: 0}},
-		"no level":          {Type: "p"},
-		"empty level_key":   {Type: "p", Level: &api.FlatTreeMarker_LevelKey{LevelKey: ""}},
-		"integer level_key": {Type: "p", Level: &api.FlatTreeMarker_LevelKey{LevelKey: "2"}},
+		"deepen_end not materialized": {
+			Type: "p", Level: 1, DeepenEnd: &api.TextNodeID{CreatedAt: converter.ToTimeTicket(created)},
+		},
 		"anchor after no token": {
-			Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: 1},
+			Type: "p", Level: 1,
 			Materialized: &api.FlatTreeAnchor{After: true},
 		},
 		"pending without ticket": {
-			Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: 1},
+			Type: "p", Level: 1,
 			PendingRanges: []*api.FlatTreePendingRange{{}},
 		},
 	} {
@@ -218,14 +225,14 @@ func TestFlatTreeMarkerValidation(t *testing.T) {
 	}
 
 	t.Run("a valid marker passes", func(t *testing.T) {
-		m := &api.FlatTreeMarker{Type: "p", Level: &api.FlatTreeMarker_LevelKey{LevelKey: "a0"},
-			Materialized: &api.FlatTreeAnchor{}}
+		m := &api.FlatTreeMarker{Type: "p", Level: 0, Materialized: &api.FlatTreeAnchor{},
+			DeepenEnd: &api.TextNodeID{CreatedAt: converter.ToTimeTicket(created)}}
 		_, err := converter.FromOperations([]*api.Operation{encode(m)})
 		assert.NoError(t, err)
 	})
 
 	t.Run("a marker error names the marker", func(t *testing.T) {
-		m := &api.FlatTreeMarker{Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: -1}}
+		m := &api.FlatTreeMarker{Type: "p", Level: 1, Materialized: &api.FlatTreeAnchor{After: true}}
 		_, err := converter.FromOperations([]*api.Operation{encode(m)})
 		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeMarker)
 	})

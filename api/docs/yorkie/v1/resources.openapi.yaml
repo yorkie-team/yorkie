@@ -685,14 +685,21 @@ components:
     yorkie.v1.FlatTreeMarker:
       additionalProperties: false
       description: |-
-        FlatTreeMarker is the open marker of an element. Its level is where it
-         sits in the tree: an integer, or a fractional index key when it was put
-         between two integer levels; a marker holds exactly one of the two, and an
-         integer level is always level_int. materialized, when present, marks a
-         marker made for a node the view showed as virtual, and anchors it so that
-         concurrent markers for the same virtual node are one. pending_ranges are
-         range style writes that a marker inserted later may still need to get.
-         col_key is a table cell's column identity.
+        FlatTreeMarker is the open marker of an element. level is its stored
+         level: the level it has in the tree minus the deepening of the
+         deepening markers it lies in (see deepen_end), so it can be 0 or less.
+         materialized, when present, marks a marker made for a node the view
+         showed as virtual, and anchors it so that concurrent markers for the same
+         virtual node are one. deepen_end, only on such a marker, makes every
+         token after it up to and including deepen_end one level deeper, live or
+         removed: the content the virtual node held, including what a
+         concurrent change puts there later. split_of, on a marker a split
+         copied, is the first marker of the element it is a piece of, where its
+         own stored level does not tell. A range style write reaches the markers
+         of its type whose elements have its element's stored level or were made
+         for the same virtual node. pending_ranges are range
+         style writes that a marker inserted later may still need to get. col_key
+         is a table cell's column identity.
       properties:
         attrs:
           additionalProperties: false
@@ -707,16 +714,17 @@ components:
           description: ""
           title: col_key
           type: string
-        levelInt:
+        deepenEnd:
+          $ref: '#/components/schemas/yorkie.v1.TextNodeID'
           additionalProperties: false
           description: ""
-          title: level_int
+          title: deepen_end
+          type: object
+        level:
+          additionalProperties: false
+          description: ""
+          title: level
           type: integer
-        levelKey:
-          additionalProperties: false
-          description: ""
-          title: level_key
-          type: string
         materialized:
           $ref: '#/components/schemas/yorkie.v1.FlatTreeAnchor'
           additionalProperties: false
@@ -731,6 +739,12 @@ components:
             type: object
           title: pending_ranges
           type: array
+        splitOf:
+          $ref: '#/components/schemas/yorkie.v1.TextNodeID'
+          additionalProperties: false
+          description: ""
+          title: split_of
+          type: object
         type:
           additionalProperties: false
           description: ""
@@ -782,8 +796,8 @@ components:
       additionalProperties: false
       description: |-
         FlatTreePendingRange is a range style write a marker keeps until every
-         replica knows it (ticket): the markers of its type and level up to last
-         get its writes.
+         replica knows it (ticket): the markers up to last that are pieces of the
+         marker's element or of its type and written level get its writes.
       properties:
         last:
           $ref: '#/components/schemas/yorkie.v1.TextNodeID'
@@ -1672,9 +1686,10 @@ components:
       additionalProperties: false
       description: |-
         FlatTreeStyle writes attributes on one marker, last writer wins. last,
-         when present, makes it a range write: the markers of the same type and
-         level between marker_id and last get it too, and so does such a marker
-         a concurrent change inserts there later (FlatTreeMarker.pending_ranges).
+         when present, makes it a range write: the markers between marker_id and
+         last of its type whose elements (FlatTreeMarker.split_of) have its
+         element's stored level get it too, and so does such a marker a
+         concurrent change inserts there later (FlatTreeMarker.pending_ranges).
       properties:
         executedAt:
           $ref: '#/components/schemas/yorkie.v1.TimeTicket'

@@ -31,10 +31,11 @@ import (
 // spaceEngineFlat is SPACE_ENGINE for FlatTree runs.
 const spaceEngineFlat = "flat"
 
-// flatMaterializations and flatLevelClashes count, on the flat engine, the
-// edits that made virtual nodes real and the ones among them where a real
-// node inside the virtual ones has a level their markers close.
-var flatMaterializations, flatLevelClashes int
+// flatMaterializations, flatLevelClashes and flatMoved count, on the flat
+// engine, the edits that made virtual nodes real, the ones among them where
+// a real node inside the virtual ones has a level their markers close, and
+// the ones that changed the view.
+var flatMaterializations, flatLevelClashes, flatMoved int
 
 // spaceSchema is the schema the flat runs are corrected with when no
 // context schema applies. The roots take text too, as Tree does, so

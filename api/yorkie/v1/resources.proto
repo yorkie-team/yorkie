@@ -198,9 +198,10 @@ message Operation {
     repeated FlatTreeRestoreSpan retombstone_spans = 9;
   }
   // FlatTreeStyle writes attributes on one marker, last writer wins. last,
-  // when present, makes it a range write: the markers of the same type and
-  // level between marker_id and last get it too, and so does such a marker
-  // a concurrent change inserts there later (FlatTreeMarker.pending_ranges).
+  // when present, makes it a range write: the markers between marker_id and
+  // last of its type whose elements (FlatTreeMarker.split_of) have its
+  // element's stored level get it too, and so does such a marker a
+  // concurrent change inserts there later (FlatTreeMarker.pending_ranges).
   message FlatTreeStyle {
     TimeTicket parent_created_at = 1;
     TextNodeID marker_id = 2;
@@ -428,24 +429,30 @@ message FlatTreeToken {
   }
 }
 
-// FlatTreeMarker is the open marker of an element. Its level is where it
-// sits in the tree: an integer, or a fractional index key when it was put
-// between two integer levels; a marker holds exactly one of the two, and an
-// integer level is always level_int. materialized, when present, marks a
-// marker made for a node the view showed as virtual, and anchors it so that
-// concurrent markers for the same virtual node are one. pending_ranges are
-// range style writes that a marker inserted later may still need to get.
-// col_key is a table cell's column identity.
+// FlatTreeMarker is the open marker of an element. level is its stored
+// level: the level it has in the tree minus the deepening of the
+// deepening markers it lies in (see deepen_end), so it can be 0 or less.
+// materialized, when present, marks a marker made for a node the view
+// showed as virtual, and anchors it so that concurrent markers for the same
+// virtual node are one. deepen_end, only on such a marker, makes every
+// token after it up to and including deepen_end one level deeper, live or
+// removed: the content the virtual node held, including what a
+// concurrent change puts there later. split_of, on a marker a split
+// copied, is the first marker of the element it is a piece of, where its
+// own stored level does not tell. A range style write reaches the markers
+// of its type whose elements have its element's stored level or were made
+// for the same virtual node. pending_ranges are range
+// style writes that a marker inserted later may still need to get. col_key
+// is a table cell's column identity.
 message FlatTreeMarker {
   string type = 1;
-  oneof level {
-    int32 level_int = 2;
-    string level_key = 3;
-  }
+  sint32 level = 2;
   FlatTreeAnchor materialized = 4;
   repeated FlatTreePendingRange pending_ranges = 5;
   repeated FlatTreeAttr attrs = 6;
   string col_key = 7;
+  TextNodeID deepen_end = 8;
+  TextNodeID split_of = 9;
 }
 
 // FlatTreeAnchor is where a virtual node started: its first token, or for
@@ -456,8 +463,8 @@ message FlatTreeAnchor {
 }
 
 // FlatTreePendingRange is a range style write a marker keeps until every
-// replica knows it (ticket): the markers of its type and level up to last
-// get its writes.
+// replica knows it (ticket): the markers up to last that are pieces of the
+// marker's element or of its type and written level get its writes.
 message FlatTreePendingRange {
   TimeTicket ticket = 1;
   TextNodeID last = 2;

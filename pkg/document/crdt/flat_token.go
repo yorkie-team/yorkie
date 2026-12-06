@@ -27,54 +27,27 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
-// FlatLevel is where a marker sits in the tree: an integer, or a fractional
-// index key for a marker put between two integer levels. A node closes
-// before the first later marker whose level is not greater than its own.
-//
-// Nothing makes key levels yet; a key is only carried through snapshots and
-// operations. Until keys are placed between integers, a key level orders
-// after every integer level and key levels order by their keys.
+// FlatLevel is where a marker sits in the tree. A node closes before the
+// first later marker whose level is not greater than its own. A marker
+// stores its level less the deepening it lies in (see FlatMarker.DeepenEnd),
+// so a stored level can be 0 or less; the view reads the level in the tree.
 type FlatLevel struct {
-	n   int
-	key string
+	n int
 }
 
-// IntLevel returns the integer level n.
+// IntLevel returns the level n.
 func IntLevel(n int) FlatLevel {
 	return FlatLevel{n: n}
 }
 
-// KeyLevel returns the level of a fractional index key.
-func KeyLevel(key string) FlatLevel {
-	return FlatLevel{key: key}
-}
-
-// IsKey tells whether this level is a fractional index key.
-func (l FlatLevel) IsKey() bool {
-	return l.key != ""
-}
-
-// Int returns the integer of an integer level.
+// Int returns the level as an integer.
 func (l FlatLevel) Int() int {
 	return l.n
-}
-
-// Key returns the key of a key level.
-func (l FlatLevel) Key() string {
-	return l.key
 }
 
 // Compare returns -1, 0 or 1 as l is lower than, the same as or higher
 // than other.
 func (l FlatLevel) Compare(other FlatLevel) int {
-	switch {
-	case l.IsKey() && other.IsKey():
-		return strings.Compare(l.key, other.key)
-	case l.IsKey():
-		return 1
-	case other.IsKey():
-		return -1
-	}
 	switch {
 	case l.n < other.n:
 		return -1
@@ -84,22 +57,18 @@ func (l FlatLevel) Compare(other FlatLevel) int {
 	return 0
 }
 
-// Next returns the level of a child of a node at this level: the smallest
-// integer above an integer level.
+// Next returns the level of a child of a node at this level.
 func (l FlatLevel) Next() FlatLevel {
-	if l.IsKey() {
-		// See FlatLevel: the smallest level above a key in its placeholder
-		// order.
-		return KeyLevel(l.key + "\x00")
-	}
 	return IntLevel(l.n + 1)
 }
 
-// String returns the level as text: the integer or the key.
+// Add returns the level d deeper (shallower when d is negative).
+func (l FlatLevel) Add(d int) FlatLevel {
+	return IntLevel(l.n + d)
+}
+
+// String returns the level as text.
 func (l FlatLevel) String() string {
-	if l.IsKey() {
-		return l.key
-	}
 	return strconv.Itoa(l.n)
 }
 
@@ -123,6 +92,11 @@ func (a *FlatAnchor) key() string {
 	return key
 }
 
+// Key returns a string that identifies the anchor.
+func (a *FlatAnchor) Key() string {
+	return a.key()
+}
+
 // FlatAttr is one LWW attribute register of a marker. Removed means the
 // value is null; the register is kept so an older write cannot bring it back.
 type FlatAttr struct {
@@ -140,9 +114,9 @@ type FlatAttrWrite struct {
 }
 
 // FlatPendingRange is a range style write that starts at a marker and is
-// kept there until every replica knows it (Ticket): the markers of the
-// marker's type and level up to Last get its writes, including ones a
-// concurrent change inserts there later. A nil Last reaches the end of the
+// kept there until every replica knows it (Ticket): the split copies of the
+// marker up to Last get its writes, including ones a concurrent change
+// inserts there later. A nil Last reaches the end of the
 // document.
 type FlatPendingRange struct {
 	Ticket *time.Ticket
@@ -179,6 +153,19 @@ type FlatMarker struct {
 	// make it once.
 	Materialized *FlatAnchor
 
+	// DeepenEnd, only on a materialized marker, makes every token after the
+	// marker up to and including DeepenEnd one level deeper, live or
+	// removed: what the virtual node held when the marker was made, and what
+	// a concurrent change puts there. A marker written inside stores its
+	// level less that deepening (see FlatTree.Deepening). Two markers of one
+	// identity deepen a token once.
+	DeepenEnd *RGATreeSplitNodeID
+
+	// SplitOf, on a marker a split copied, is the first marker of the
+	// element the copy is a piece of, where the copy's own stored level and
+	// type do not tell (see FlatTree.elementOf).
+	SplitOf *RGATreeSplitNodeID
+
 	// Pending are the range style writes starting at this marker that not
 	// every replica knows yet, in ticket order.
 	Pending []*FlatPendingRange
@@ -189,18 +176,26 @@ func NewFlatMarker(typ string, level FlatLevel) *FlatMarker {
 	return &FlatMarker{Type: typ, level: level}
 }
 
-// Level returns where the marker sits in the tree.
+// Level returns the stored level of the marker: its level in the tree less
+// the deepening it lies in.
 func (m *FlatMarker) Level() FlatLevel {
 	return m.level
 }
 
+// Deepen stores the level of a marker not yet inserted less d, the
+// deepening where it goes in.
+func (m *FlatMarker) Deepen(d int) {
+	m.level = m.level.Add(-d)
+}
+
 // identity returns what makes markers made for the same virtual node one
-// node (false: the marker was not made for a virtual node).
-func (m *FlatMarker) identity() (flatIdentity, bool) {
+// node, given the marker's level in the tree (false: the marker was not
+// made for a virtual node).
+func (m *FlatMarker) identity(level FlatLevel) (flatIdentity, bool) {
 	if m.Materialized == nil {
 		return flatIdentity{}, false
 	}
-	return flatIdentity{typ: m.Type, level: m.level, anchor: m.Materialized.key()}, true
+	return flatIdentity{typ: m.Type, level: level, anchor: m.Materialized.key()}, true
 }
 
 // flatIdentity is the identity of a materialized marker.
@@ -269,6 +264,7 @@ func (m *FlatMarker) DeepCopy() *FlatMarker {
 		anchor := *m.Materialized
 		cp.Materialized = &anchor
 	}
+	cp.DeepenEnd, cp.SplitOf = m.DeepenEnd, m.SplitOf
 	if len(m.Pending) > 0 {
 		cp.Pending = slices.Clone(m.Pending)
 	}
@@ -277,12 +273,7 @@ func (m *FlatMarker) DeepCopy() *FlatMarker {
 
 // dataSize returns the data size of a marker.
 func (m *FlatMarker) dataSize() resource.DataSize {
-	size := resource.DataSize{Data: flatUTF16Len(m.Type) * 2}
-	if m.level.IsKey() {
-		size.Data += flatUTF16Len(m.level.key) * 2
-	} else {
-		size.Data += 4
-	}
+	size := resource.DataSize{Data: flatUTF16Len(m.Type)*2 + 4}
 	for _, attr := range m.Attrs {
 		size.Data += (flatUTF16Len(attr.Key) + flatUTF16Len(attr.Value)) * 2
 		size.Meta += time.TicketSize
@@ -291,6 +282,12 @@ func (m *FlatMarker) dataSize() resource.DataSize {
 	if m.Materialized != nil && m.Materialized.ID != nil {
 		size.Meta += time.TicketSize
 		size.Data += 4
+	}
+	for _, id := range []*RGATreeSplitNodeID{m.DeepenEnd, m.SplitOf} {
+		if id != nil {
+			size.Meta += time.TicketSize
+			size.Data += 4
+		}
 	}
 	for _, r := range m.Pending {
 		size.Add(r.dataSize())
@@ -320,6 +317,12 @@ func (m *FlatMarker) marshal() string {
 	}
 	if m.Materialized != nil {
 		fmt.Fprintf(&b, `,"materialized":"%s"`, EscapeString(m.Materialized.key()))
+	}
+	if m.DeepenEnd != nil {
+		fmt.Fprintf(&b, `,"deepenEnd":"%s"`, EscapeString(m.DeepenEnd.key()))
+	}
+	if m.SplitOf != nil {
+		fmt.Fprintf(&b, `,"splitOf":"%s"`, EscapeString(m.SplitOf.key()))
 	}
 	if len(m.Pending) > 0 {
 		b.WriteString(`,"pending":{`)

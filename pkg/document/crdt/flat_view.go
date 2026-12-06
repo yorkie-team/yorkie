@@ -42,6 +42,14 @@ type FlatTok struct {
 	Offset int
 	Token  FlatToken
 	Seq    int
+
+	// Level is a marker's level in the tree: its stored level plus the
+	// deepening it lies in.
+	Level FlatLevel
+
+	// deepening is the deepening of a token inserted right after this one
+	// (see FlatView.Deepening).
+	deepening int
 }
 
 // After is the RGA position right after this token.
@@ -367,36 +375,42 @@ func colOrder(rows []*FlatNode) []string {
 	return order
 }
 
-// LiveTokens lists the live tokens in order. A run inserted under a scoped
-// marker that is no longer live is left out with it.
+// LiveTokens lists the live tokens in order, each marker with its level in
+// the tree (see flat_deepen.go). A run inserted under a scoped marker that
+// is no longer live is left out with it.
 func (t *FlatTree) LiveTokens() []*FlatTok {
-	live := map[string]bool{}
-	for _, node := range t.Nodes() {
-		if node.removedAt != nil || node.value == nil {
-			continue
-		}
-		for i, tok := range node.value.Tokens {
-			if tok.Marker != nil && !tok.Ghost {
-				live[NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i).key()] = true
-			}
-		}
-	}
 	var out []*FlatTok
-	for _, node := range t.Nodes() {
-		if node.removedAt != nil || node.value == nil {
-			continue
+	live := map[string]bool{}
+	t.walkDeepening(func(node *RGATreeSplitNode[*FlatTokens], i int, tok FlatToken, depth, after int) bool {
+		if node.removedAt != nil || tok.Ghost || !t.scopeLive(node, live) {
+			return true
 		}
-		if sc := node.value.Scope; sc != nil && !live[sc.key()] {
-			continue
+		ft := &FlatTok{Node: node, Offset: i, Token: tok, Seq: len(out), deepening: after}
+		if tok.Marker != nil {
+			ft.Level = tok.Marker.level.Add(depth)
 		}
-		for i, tok := range node.value.Tokens {
-			if tok.Ghost {
-				continue
-			}
-			out = append(out, &FlatTok{Node: node, Offset: i, Token: tok, Seq: len(out)})
-		}
-	}
+		out = append(out, ft)
+		return true
+	})
 	return out
+}
+
+// scopeLive tells whether the scoped marker a node was inserted under is
+// live, remembering the answers in live.
+func (t *FlatTree) scopeLive(node *RGATreeSplitNode[*FlatTokens], live map[string]bool) bool {
+	sc := node.value.Scope
+	if sc == nil {
+		return true
+	}
+	key := sc.key()
+	ok, found := live[key]
+	if !found {
+		n := t.rgaTreeSplit.FindNode(sc)
+		ok = n != nil && n.removedAt == nil && n.value != nil &&
+			n.id.createdAt.Compare(sc.createdAt) == 0 && t.FindMarker(sc) != nil
+		live[key] = ok
+	}
+	return ok
 }
 
 // View builds the Yorkie Tree view of the tree.
@@ -459,7 +473,7 @@ func (t *FlatTree) FlatView(rootType string) *FlatView {
 			// A marker that made the same virtual node real as an open one
 			// opens nothing. The stack stays: the markers after it fold the
 			// same way, and one that does not is placed by its level.
-			id, isMat := m.identity()
+			id, isMat := m.identity(tok.Level)
 			if isMat {
 				if ex := materialized[id]; ex != nil && slices.Contains(stack, ex) {
 					ex.Group = append(ex.Group, tok)
@@ -467,11 +481,11 @@ func (t *FlatTree) FlatView(rootType string) *FlatView {
 					continue
 				}
 			}
-			for len(stack) > 1 && top().Level.Compare(m.level) >= 0 {
+			for len(stack) > 1 && top().Level.Compare(tok.Level) >= 0 {
 				stack = stack[:len(stack)-1]
 			}
 			parent := place(m.Type)
-			n := &FlatNode{Type: m.Type, Parent: parent, Level: m.level, Marker: tok}
+			n := &FlatNode{Type: m.Type, Parent: parent, Level: tok.Level, Marker: tok}
 			if g := schema.grid(); g != nil && m.Type == g.Cell {
 				n.Col = m.ColKey
 				// Two cells of one column in one row (a virtual cell made
@@ -746,6 +760,16 @@ func (v *FlatView) PosAfter(tok *FlatTok) *RGATreeSplitNodePos {
 		return NewRGATreeSplitNodePos(v.head.id, 0)
 	}
 	return tok.After()
+}
+
+// Deepening is the deepening of a token other than a materialized marker
+// inserted right after tok (before every token when nil), as the walk that
+// built the view found it (see FlatTree.Deepening).
+func (v *FlatView) Deepening(tok *FlatTok) int {
+	if tok == nil {
+		return 0
+	}
+	return tok.deepening
 }
 
 // IndexOf is the Tree index right before n's open tag (or its first

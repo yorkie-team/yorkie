@@ -165,3 +165,48 @@ func TestFlatTreeUndoAfterGC(t *testing.T) {
 	assert.Equal(t, "<root><p>ac</p><p>def</p></root>", flatXML(d1, "f"))
 	assert.Equal(t, "<root><p>ac</p><p>def</p></root>", flatXML(d2, "f"))
 }
+
+// TestFlatTreeDeepenCost checks that making a virtual node real writes one
+// marker however many real markers it holds (they are deepened, not
+// rewritten), and that a replica receiving it builds the same view.
+func TestFlatTreeDeepenCost(t *testing.T) {
+	crdt.FlatTestSchema = &crdt.FlatSchema{
+		Accept:   map[string][]string{"ul": {"li"}, "li": {"p", "ul"}},
+		Atomic:   map[string]bool{"img": true},
+		Default:  map[string]string{"ul": "li", "li": "p"},
+		Required: map[string]bool{"ul": true, "li": true},
+	}
+	defer func() { crdt.FlatTestSchema = nil }()
+	const n = 2000
+	p := json.TreeNode{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "y"}}}
+	for range n {
+		p.Children = append(p.Children, json.TreeNode{Type: "img"})
+	}
+	// a paragraph in a list without an item: the virtual item holds it
+	init := json.TreeNode{Type: "root", Children: []json.TreeNode{{Type: "ul", Children: []json.TreeNode{p}}}}
+	d1, d2 := document.New("deepen-cost"), document.New("deepen-cost")
+	require.NoError(t, d1.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetNewFlatTree("f", init)
+		return nil
+	}))
+	deliverEncoded(t, d1, d2)
+	require.NoError(t, d1.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.GetFlatTree("f").Style(1, 2, map[string]string{"k": "v"})
+		return nil
+	}))
+	pack := d1.CreateChangePack()
+	pb, err := converter.ToChangePack(pack)
+	require.NoError(t, err)
+	markers := 0
+	for _, c := range pb.Changes {
+		for _, op := range c.Operations {
+			if e := op.GetFlatTreeEdit(); e != nil {
+				markers += len(e.Content.Tokens)
+			}
+		}
+	}
+	assert.Equal(t, 1, markers, "one marker for the item, none rewritten inside")
+	deliverEncoded(t, d1, d2)
+	assert.Equal(t, flatXML(d1, "f"), flatXML(d2, "f"))
+	assert.Contains(t, flatXML(d2, "f"), `<ul><li k="v"><p>y<img></img>`)
+}

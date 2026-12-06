@@ -69,9 +69,10 @@ type SpaceRecord struct {
 	L5Detail string `json:"L5detail,omitempty"`
 	// Mat and Clash count the materializations of the run and the ones
 	// where a real node inside the virtual ones has a level their markers
-	// close (flat engine only).
+	// close, Moved the ones that changed the view (flat engine only).
 	Mat      int      `json:"mat,omitempty"`
 	Clash    int      `json:"clash,omitempty"`
+	Moved    int      `json:"moved,omitempty"`
 	XML      []string `json:"xml"`
 	Vis      string   `json:"vis"`
 	Internal string   `json:"internal"`
@@ -104,10 +105,13 @@ func TestSpaceRun(t *testing.T) {
 		if os.Getenv("SPACE_SCHEMA") != "none" {
 			crdt.FlatTestSchema = spaceSchema()
 		}
-		json.FlatMaterializeHook = func(clash, _ bool) {
+		json.FlatMaterializeHook = func(clash, moved bool) {
 			flatMaterializations++
 			if clash {
 				flatLevelClashes++
+			}
+			if moved {
+				flatMoved++
 			}
 		}
 		defer func() {
@@ -142,7 +146,7 @@ func TestSpaceRun(t *testing.T) {
 	}
 	t.Logf("%d scripts → %s", len(files), out)
 	if engine == spaceEngineFlat {
-		t.Logf("materializations %d, level clashes %d", flatMaterializations, flatLevelClashes)
+		t.Logf("materializations %d, level clashes %d, view moved %d", flatMaterializations, flatLevelClashes, flatMoved)
 	}
 }
 
@@ -161,9 +165,9 @@ func runSpace(file, engine string) SpaceRecord {
 	if engine == spaceEngineFlat && os.Getenv("SPACE_SCHEMA") == "" {
 		crdt.FlatTestSchema = flatSchemaFor(s.ID)
 	}
-	m0, c0 := flatMaterializations, flatLevelClashes
+	m0, c0, v0 := flatMaterializations, flatLevelClashes, flatMoved
 	r := Run(s)
-	rec.Mat, rec.Clash = flatMaterializations-m0, flatLevelClashes-c0
+	rec.Mat, rec.Clash, rec.Moved = flatMaterializations-m0, flatLevelClashes-c0, flatMoved-v0
 	rec.Result, rec.Checks, rec.XML, rec.Err = r.Result, r.Checks.String(), r.XML, r.Err
 	xmlSame := len(r.XML) > 0
 	for i := 1; i < len(r.XML); i++ {

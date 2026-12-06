@@ -44,8 +44,8 @@ import (
 
 // FlatMaterializeHook, when set, is called every time an edit makes virtual
 // nodes real: levelClash tells that a real node inside them has a level
-// their markers close, moved that the view changed by it. It is for
-// measurements and tests, and costs two views per call while set.
+// that closes their new markers, moved that the view changed by it. It is
+// for measurements and tests, and costs two views per call while set.
 var FlatMaterializeHook func(levelClash, moved bool)
 
 // FlatTree is the token-line Tree (Tree v3) with the API of Tree.
@@ -376,6 +376,12 @@ func flatSplit(g *crdt.FlatGap, splitLevel int) []crdt.FlatToken {
 				m.Attrs = append(m.Attrs, &cp)
 			}
 			m.ColKey = src.ColKey
+			// The copy is a piece of src's element; the edit drops the name
+			// where the copy's stored level tells (see trimSplitOf).
+			m.SplitOf = src.SplitOf
+			if m.SplitOf == nil {
+				m.SplitOf = n.Marker.ID()
+			}
 		}
 		out = append(out, crdt.FlatToken{Marker: m})
 	}
@@ -395,16 +401,30 @@ func (t *FlatTree) edit(fromIdx, toIdx int, contents []*TreeNode, splitLevel int
 		panic(ErrInvalidSplitLevel)
 	}
 	v := t.View()
+	gf, err := v.GapAt(fromIdx)
+	refresh := func() {
+		v = t.View()
+		gf, err = v.GapAt(fromIdx)
+	}
 	// An edit that puts markers in virtual nodes makes them real first, in
 	// the same change; typing in a virtual text node does not.
-	if needsMarkers(contents, splitLevel) {
-		if g, err := v.GapAt(fromIdx); err == nil && (g.Text == nil || needsMarkersIn(contents, splitLevel)) {
-			if t.materialize(v, gapParent(g)) {
-				v = t.View()
-			}
+	if err == nil && needsMarkers(contents, splitLevel) && (gf.Text == nil || needsMarkersIn(contents, splitLevel)) {
+		if t.materialize(v, gapParent(gf)) {
+			refresh()
 		}
 	}
-	gf, err := v.GapAt(fromIdx)
+	// A split copies the markers of the ancestors it splits at their levels
+	// in the tree. A virtual one among them is made real first: its level
+	// may be deepened by a concurrent change that makes it real, and the
+	// copy must then be read with the same deepening, which only a marker
+	// of the same node (one identity) gives it.
+	for k := 0; err == nil && splitLevel > 0 && k < maxSplitMaterialize; k++ {
+		virtual := splitVirtual(gf, splitLevel)
+		if virtual == nil || !t.materialize(v, virtual) {
+			break
+		}
+		refresh()
+	}
 	if err != nil {
 		panic(err)
 	}
@@ -415,7 +435,8 @@ func (t *FlatTree) edit(fromIdx, toIdx int, contents []*TreeNode, splitLevel int
 	if err != nil {
 		panic(err)
 	}
-	fromPos, toPos := v.PosAfter(v.Anchor(gf)), v.PosAfter(v.Anchor(gt))
+	anchor := v.Anchor(gf)
+	fromPos, toPos := v.PosAfter(anchor), v.PosAfter(v.Anchor(gt))
 	ticket := t.context.IssueTimeTicket()
 	var tokens []crdt.FlatToken
 	if splitLevel > 0 {
@@ -426,8 +447,26 @@ func (t *FlatTree) edit(fromIdx, toIdx int, contents []*TreeNode, splitLevel int
 		cols := t.keyContents(gf, contents, ticket)
 		tokens = append(tokens, flatContent(gf, contents, ticket, cols)...)
 	}
+	t.deepen(tokens, v.Deepening(anchor))
+	t.trimSplitOf(tokens)
 	t.rawEdit(fromPos, toPos, crdt.NewFlatTokens(tokens, flatScope(gf)), ticket)
 	return true
+}
+
+// maxSplitMaterialize bounds the virtual ancestors a split makes real.
+const maxSplitMaterialize = 8
+
+// splitVirtual returns the first virtual node among the splitLevel
+// ancestors of gap g a split copies (nil: none).
+func splitVirtual(g *crdt.FlatGap, splitLevel int) *crdt.FlatNode {
+	k := 0
+	for n := gapParent(g); n != nil && n.Parent != nil && k < splitLevel; n = n.Parent {
+		if n.Virtual() {
+			return n
+		}
+		k++
+	}
+	return nil
 }
 
 // needsMarkers tells whether an edit puts markers (a split, an element, or
@@ -457,10 +496,22 @@ func needsMarkersIn(contents []*TreeNode, splitLevel int) bool {
 	return false
 }
 
-// materialize makes n and its virtual ancestors real: their markers go
-// right before the first token of the outermost, so they hold what the view
-// shows in them. Each marker carries the node's anchor, so markers two
-// replicas write for the same virtual node concurrently are one node.
+// materialize makes n and its virtual ancestors real. Each marker goes in
+// at the level the view gives its node, right before the node's first
+// token (an empty node: right after the token before it), and the markers
+// that go to one place go in one run. Each carries the anchor of its own
+// node, so markers two replicas write for the same virtual node
+// concurrently are one node, whether it was made real alone or with
+// virtual ancestors.
+//
+// A real marker inside the node can be at the node's level or above it (the
+// text marker of text typed at the root is at the level of the virtual
+// paragraph that holds it), and would close the new marker. Instead of
+// rewriting such markers, the new marker deepens what the node holds by
+// one (crdt.FlatMarker.DeepenEnd), outermost first and only where a real
+// marker inside is not below the node's level after the deepening outside
+// it. A real marker inside is always above the real parent, so one level
+// per marker is enough.
 func (t *FlatTree) materialize(v *crdt.FlatView, n *crdt.FlatNode) bool {
 	var chain []*crdt.FlatNode
 	for ; n != nil && n.Virtual(); n = n.Parent {
@@ -469,24 +520,33 @@ func (t *FlatTree) materialize(v *crdt.FlatView, n *crdt.FlatNode) bool {
 	if len(chain) == 0 {
 		return false
 	}
-	outer := chain[len(chain)-1]
-	real := outer.Parent
-	before := v.TokBefore(outer)
-	anchor := crdt.FlatAnchor{}
-	if f := v.FirstTok(outer); f != nil {
-		anchor.ID = f.ID()
-	} else if before != nil {
-		anchor.ID, anchor.After = before.ID(), true
+	real := chain[len(chain)-1].Parent
+	type run struct {
+		before  *crdt.FlatTok
+		markers []*crdt.FlatMarker
 	}
-	ticket := t.context.IssueTimeTicket()
-	var tokens []crdt.FlatToken
+	var runs []*run
+	deepened := 0
 	for i := len(chain) - 1; i >= 0; i-- {
 		c := chain[i]
 		m := crdt.NewFlatMarker(c.Type, c.Level)
-		a := anchor
-		m.Materialized = &a
+		before := v.TokBefore(c)
+		m.Materialized = &crdt.FlatAnchor{}
+		if f := v.FirstTok(c); f != nil {
+			m.Materialized.ID = f.ID()
+		} else if before != nil {
+			m.Materialized.ID, m.Materialized.After = before.ID(), true
+		}
+		if low, ok := innerLevel(c); ok && low.Add(deepened).Compare(c.Level) <= 0 && c.Last() != nil {
+			m.DeepenEnd = c.Last().ID()
+			deepened++
+		}
 		m.ColKey = c.Col
-		tokens = append(tokens, crdt.FlatToken{Marker: m})
+		if len(runs) == 0 || runs[len(runs)-1].before != before {
+			runs = append(runs, &run{before: before})
+		}
+		last := runs[len(runs)-1]
+		last.markers = append(last.markers, m)
 	}
 	var scope *crdt.RGATreeSplitNodeID
 	if s := flatSchema(); s != nil {
@@ -499,38 +559,120 @@ func (t *FlatTree) materialize(v *crdt.FlatView, n *crdt.FlatNode) bool {
 	}
 	hook := FlatMaterializeHook
 	var xml string
+	var inner [][]string
 	if hook != nil {
 		xml = v.ToXML()
+		for i := len(chain) - 1; i >= 0; i-- {
+			inner = append(inner, innerMarkers(chain[i]))
+		}
 	}
-	at := v.PosAfter(before)
-	t.rawEdit(at, at, crdt.NewFlatTokens(tokens, scope), ticket)
+	for _, r := range runs {
+		// Each marker stores its level less the deepening where it goes in,
+		// leaving out the markers of its own anchor (see crdt.FlatTree.Deepening):
+		// those before it in the run, and any already there.
+		var tokens []crdt.FlatToken
+		for k, m := range r.markers {
+			d := t.FlatTree.Deepening(tokID(r.before), m)
+			for _, prev := range r.markers[:k] {
+				if prev.DeepenEnd != nil && prev.Materialized.Key() != m.Materialized.Key() {
+					d++
+				}
+			}
+			m.Deepen(d)
+			tokens = append(tokens, crdt.FlatToken{Marker: m})
+		}
+		at := v.PosAfter(r.before)
+		// An undo of the change keeps these markers (see SetLasting).
+		t.rawEdit(at, at, crdt.NewFlatTokens(tokens, scope), t.context.IssueTimeTicket()).SetLasting()
+	}
 	if hook != nil {
-		hook(levelClash(chain), t.View().ToXML() != xml)
+		clash := false
+		levels := t.FlatTree.TreeLevels()
+		for k, i := 0, len(chain)-1; i >= 0; k, i = k+1, i-1 {
+			for _, id := range inner[k] {
+				if l, ok := levels[id]; !ok || l.Compare(chain[i].Level) <= 0 {
+					clash = true
+				}
+			}
+		}
+		hook(clash, t.View().ToXML() != xml)
 	}
 	return true
 }
 
-// levelClash tells whether a real node inside the chain's virtual nodes has
-// a level at most theirs, which their new markers would close.
-func levelClash(chain []*crdt.FlatNode) bool {
-	for _, c := range chain {
-		var walk func(n *crdt.FlatNode) bool
-		walk = func(n *crdt.FlatNode) bool {
-			for _, k := range n.Children {
-				if k.Marker != nil && k.Level.Compare(c.Level) <= 0 {
-					return true
-				}
-				if walk(k) {
-					return true
-				}
-			}
-			return false
-		}
-		if walk(c) {
-			return true
+// tokID is the id of a token (nil: none).
+func tokID(tok *crdt.FlatTok) *crdt.RGATreeSplitNodeID {
+	if tok == nil {
+		return nil
+	}
+	return tok.ID()
+}
+
+// deepen stores the levels of the markers of a run less d, the deepening
+// where the run goes in: the markers are made with their levels in the
+// tree.
+func (t *FlatTree) deepen(tokens []crdt.FlatToken, d int) {
+	if d == 0 {
+		return
+	}
+	for _, tok := range tokens {
+		if tok.Marker != nil {
+			tok.Marker.Deepen(d)
 		}
 	}
-	return false
+}
+
+// trimSplitOf drops the element a split copy names where the copy answers
+// for it: its stored level is the element's (see crdt.FlatTree.elementOf).
+// A range write then reaches the same markers, and a copy costs no id
+// unless it lies in other extents than its element (an Enter at the end of
+// a node made real goes after its extent).
+func (t *FlatTree) trimSplitOf(tokens []crdt.FlatToken) {
+	for _, tok := range tokens {
+		m := tok.Marker
+		if m == nil || m.SplitOf == nil {
+			continue
+		}
+		if e := t.FlatTree.FindMarker(m.SplitOf); e != nil &&
+			e.Level().Compare(m.Level()) == 0 {
+			m.SplitOf = nil
+		}
+	}
+}
+
+// innerLevel returns the lowest level of the real markers inside n (false:
+// none).
+func innerLevel(n *crdt.FlatNode) (crdt.FlatLevel, bool) {
+	var low crdt.FlatLevel
+	found := false
+	var walk func(n *crdt.FlatNode)
+	walk = func(n *crdt.FlatNode) {
+		for _, k := range n.Children {
+			if k.Marker != nil && (!found || k.Level.Compare(low) < 0) {
+				low, found = k.Level, true
+			}
+			walk(k)
+		}
+	}
+	walk(n)
+	return low, found
+}
+
+// innerMarkers returns the id keys of the real markers inside n, for the
+// level clash check.
+func innerMarkers(n *crdt.FlatNode) []string {
+	var out []string
+	var walk func(n *crdt.FlatNode)
+	walk = func(n *crdt.FlatNode) {
+		for _, k := range n.Children {
+			if k.Marker != nil {
+				out = append(out, crdt.FlatIDKey(k.Marker.ID()))
+			}
+			walk(k)
+		}
+	}
+	walk(n)
+	return out
 }
 
 // keyContents gives column keys to the tables, rows and cells inserted.
@@ -616,9 +758,9 @@ func (t *FlatTree) style(fromIdx, toIdx int, writes []crdt.FlatAttrWrite) bool {
 		}
 		ticket := t.context.IssueTimeTicket()
 		id := n.Marker.ID()
-		// A range write: markers of the same type and level up to the node's
-		// last token in this view get it too, and so do ones a change that
-		// did not know the write puts there.
+		// A range write: split copies of the marker up to the node's last
+		// token in this view get it too, and so do ones a change that did
+		// not know the write puts there.
 		var last *crdt.RGATreeSplitNodeID
 		if l := n.Last(); l != nil && l != n.Marker {
 			last = l.ID()
@@ -669,7 +811,11 @@ func flatScope(g *crdt.FlatGap) *crdt.RGATreeSplitNodeID {
 }
 
 // rawEdit replaces the tokens between two RGA positions.
-func (t *FlatTree) rawEdit(from, to *crdt.RGATreeSplitNodePos, content *crdt.FlatTokens, ticket *time.Ticket) {
+func (t *FlatTree) rawEdit(
+	from, to *crdt.RGATreeSplitNodePos,
+	content *crdt.FlatTokens,
+	ticket *time.Ticket,
+) *operations.FlatTreeEdit {
 	pairs, diff, _, err := t.FlatTree.Edit(from, to, content.DeepCopy().(*crdt.FlatTokens), ticket, nil)
 	if err != nil {
 		panic(err)
@@ -678,7 +824,9 @@ func (t *FlatTree) rawEdit(from, to *crdt.RGATreeSplitNodePos, content *crdt.Fla
 		t.context.RegisterGCPair(pair)
 	}
 	t.context.Acc(diff)
-	t.context.Push(operations.NewFlatTreeEdit(t.CreatedAt(), from, to, content, ticket, nil, crdt.RestoreModeNone, nil))
+	op := operations.NewFlatTreeEdit(t.CreatedAt(), from, to, content, ticket, nil, crdt.RestoreModeNone, nil)
+	t.context.Push(op)
+	return op
 }
 
 // pathRange converts a path range to indexes.
