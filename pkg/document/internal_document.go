@@ -17,6 +17,8 @@
 package document
 
 import (
+	"fmt"
+
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/pkg/attachable"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
@@ -506,7 +508,19 @@ func (d *InternalDocument) applyChanges(
 
 		result, err := c.Execute(d.root, d.presences, source)
 		if err != nil {
-			return nil, nil, err
+			// Name the change, so a stored change log that no longer replays
+			// can be cut or repaired at the change that broke it. A change
+			// not yet stored has no server seq to name.
+			if c.ID().ServerSeq() == change.InitialServerSeq {
+				return nil, nil, fmt.Errorf(
+					"apply change clientSeq=%d actor=%s: %w",
+					c.ID().ClientSeq(), clientID, err,
+				)
+			}
+			return nil, nil, fmt.Errorf(
+				"apply change serverSeq=%d clientSeq=%d actor=%s: %w",
+				c.ID().ServerSeq(), c.ID().ClientSeq(), clientID, err,
+			)
 		}
 		executedOps = append(executedOps, result.Executed...)
 

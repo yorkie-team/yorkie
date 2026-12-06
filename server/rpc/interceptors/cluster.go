@@ -86,7 +86,7 @@ func (i *ClusterServiceInterceptor) WrapUnary(next connect.UnaryFunc) connect.Un
 		}
 
 		start := gotime.Now()
-		ctx = i.buildContext(ctx)
+		ctx = i.buildContext(ctx, req.Any())
 
 		res, err := next(ctx, req)
 
@@ -135,7 +135,7 @@ func (i *ClusterServiceInterceptor) WrapStreamingHandler(
 			return err
 		}
 
-		ctx = i.buildContext(ctx)
+		ctx = i.buildContext(ctx, nil)
 
 		err := next(ctx, conn)
 
@@ -156,6 +156,6 @@ func (i *ClusterServiceInterceptor) WrapStreamingHandler(
 }
 
 // buildContext builds a context data for server-to-server RPC.
-func (i *ClusterServiceInterceptor) buildContext(ctx context.Context) context.Context {
-	return logging.With(ctx, logging.NewNamed(i.requestID.next()))
+func (i *ClusterServiceInterceptor) buildContext(ctx context.Context, msg any) context.Context {
+	return logging.With(ctx, requestLogger(ctx, i.requestID.next(), msg))
 }
