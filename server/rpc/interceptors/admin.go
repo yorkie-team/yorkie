@@ -188,7 +188,7 @@ func (i *AdminServiceInterceptor) WrapUnary(next connect.UnaryFunc) connect.Unar
 		}
 
 		start := gotime.Now()
-		ctx, err := i.buildContext(ctx, req.Spec().Procedure, req.Header())
+		ctx, err := i.buildContext(ctx, req.Spec().Procedure, req.Header(), req.Any())
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +241,7 @@ func (i *AdminServiceInterceptor) WrapStreamingHandler(next connect.StreamingHan
 			return next(ctx, conn)
 		}
 
-		ctx, err := i.buildContext(ctx, conn.Spec().Procedure, conn.RequestHeader())
+		ctx, err := i.buildContext(ctx, conn.Spec().Procedure, conn.RequestHeader(), nil)
 		if err != nil {
 			return err
 		}
@@ -276,6 +276,7 @@ func (i *AdminServiceInterceptor) buildContext(
 	ctx context.Context,
 	procedure string,
 	header http.Header,
+	msg any,
 ) (context.Context, error) {
 	if isRequiredAuth(procedure) {
 		newContext, err := i.authenticate(ctx, procedure, header)
@@ -285,7 +286,7 @@ func (i *AdminServiceInterceptor) buildContext(
 		ctx = newContext
 	}
 
-	ctx = logging.With(ctx, logging.NewNamed(i.requestID.next()))
+	ctx = logging.With(ctx, requestLogger(ctx, i.requestID.next(), msg))
 
 	return ctx, nil
 }
