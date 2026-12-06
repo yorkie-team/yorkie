@@ -157,6 +157,31 @@ func TestFlatTree(t *testing.T) {
 		assert.NoError(t, c2.Detach(ctx, d2))
 	})
 
+	t.Run("flat tree edited before attach keeps converging test", func(t *testing.T) {
+		ctx := context.Background()
+		d1 := document.New(helper.TestKey(t))
+		assert.NoError(t, d1.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetNewFlatTree("f", flatParas("ab"))
+			return nil
+		}))
+		updateFlat(t, d1, func(f *json.FlatTree) { f.Edit(2, 2, &json.TreeNode{Type: "text", Value: "X"}, 0) })
+		updateFlat(t, d1, func(f *json.FlatTree) { f.Style(0, 1, map[string]string{"a": "1"}) })
+		assert.NoError(t, c1.Attach(ctx, d1))
+
+		updateFlat(t, d1, func(f *json.FlatTree) { f.Edit(1, 1, &json.TreeNode{Type: "text", Value: "Q"}, 0) })
+		updateFlat(t, d1, func(f *json.FlatTree) { f.Style(0, 1, map[string]string{"b": "2"}) })
+		assert.NoError(t, c1.Sync(ctx))
+		d2 := document.New(helper.TestKey(t))
+		assert.NoError(t, c2.Attach(ctx, d2))
+		updateFlat(t, d2, func(f *json.FlatTree) { f.Edit(5, 5, &json.TreeNode{Type: "text", Value: "Z"}, 0) })
+		updateFlat(t, d1, func(f *json.FlatTree) { f.Style(0, 1, map[string]string{"c": "3"}) })
+		assertFlatConverged(t, clientAndDocPair{c1, d1}, clientAndDocPair{c2, d2})
+		assert.Equal(t, `<doc><p a="1" b="2" c="3">QaXbZ</p></doc>`, flatXML(d1))
+
+		assert.NoError(t, c1.Detach(ctx, d1))
+		assert.NoError(t, c2.Detach(ctx, d2))
+	})
+
 	t.Run("tree and flat tree in one document test", func(t *testing.T) {
 		ctx := context.Background()
 		d1 := document.New(helper.TestKey(t))

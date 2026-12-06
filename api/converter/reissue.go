@@ -209,13 +209,14 @@ func (r ticketReissuer) rekeyMap(m protoreflect.Map) {
 }
 
 // walkNestedElement rewrites the tickets inside the encoded value of an
-// Object, Array or Tree element: the wire carries those as the bytes of an
-// api.JSONElement, out of reach of the field walk.
+// Object, Array, Tree or FlatTree element: the wire carries those as the
+// bytes of an api.JSONElement, out of reach of the field walk.
 func (r ticketReissuer) walkNestedElement(elem *api.JSONElementSimple) error {
 	switch elem.Type {
 	case api.ValueType_VALUE_TYPE_JSON_OBJECT,
 		api.ValueType_VALUE_TYPE_JSON_ARRAY,
-		api.ValueType_VALUE_TYPE_TREE:
+		api.ValueType_VALUE_TYPE_TREE,
+		api.ValueType_VALUE_TYPE_FLAT_TREE:
 	default:
 		return nil
 	}
