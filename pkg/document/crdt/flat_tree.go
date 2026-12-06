@@ -106,6 +106,18 @@ type FlatTree struct {
 	// and in gc as their nodes are: a marker changes in place, under no
 	// insertion or removal that would count it.
 	sizeDelta PurgeResult
+
+	// view is the view the tree last gave, kept by the block index (see
+	// flat_index.go); dirty the ids of the tokens changes touched since,
+	// and dirtyAll asks for a whole rebuild.
+	view     *flatViewCache
+	dirty    []*RGATreeSplitNodeID
+	dirtyAll bool
+
+	// deepenEnds are the ids of the deepening markers by the key of the
+	// DeepenEnd they name, read by the last whole walk and kept with the
+	// changes since (nil: none known).
+	deepenEnds map[string][]*RGATreeSplitNodeID
 }
 
 // NewFlatTree creates a FlatTree holding the given tokens as one insertion
@@ -348,8 +360,25 @@ func (t *FlatTree) Edit(
 	if err != nil {
 		return pairs, diff, nil, err
 	}
+	if t.view != nil {
+		// the edit's ends and what it put in
+		fromID, toID := from.getAbsoluteID(), to.getAbsoluteID()
+		t.markDirty(fromID, toID)
+		for _, id := range []*RGATreeSplitNodeID{fromID, toID} {
+			if id.offset > 0 {
+				t.markTouched(NewRGATreeSplitNodeID(id.createdAt, id.offset-1))
+			}
+		}
+		if n := len(content.Tokens); n > 0 {
+			t.markDirty(NewRGATreeSplitNodeID(executedAt, 0), NewRGATreeSplitNodeID(executedAt, n-1))
+		}
+		for _, span := range removed {
+			t.markDeepening(NewRGATreeSplitNodeID(span.createdAt, span.start), span.value.Tokens, false)
+		}
+	}
 	if len(content.Tokens) > 0 {
 		t.noteDeepening(content)
+		t.markDeepening(NewRGATreeSplitNodeID(executedAt, 0), content.Tokens, true)
 		t.applyPending(executedAt, versionVector)
 	}
 	spans := make([]*FlatRestoreSpan, 0, len(removed))
@@ -393,6 +422,7 @@ func (t *FlatTree) Restore(
 	for _, node := range recreated {
 		t.noteDeepening(node.value)
 	}
+	t.markSpans(spans)
 	// The caller counts the revived nodes at their sizes, markers included.
 	t.sizeDelta = PurgeResult{}
 	return untombstoned, recreated, stillTombstoned, ghostDiff, err
@@ -430,6 +460,7 @@ func (t *FlatTree) Retombstone(
 ) ([]GCPair, bool, resource.DataSize, []*FlatRestoreSpan, error) {
 	pairs, tombstoned, diff, recorded, err := t.rgaTreeSplit.retombstone(
 		toFlatRestoreSpanValues(spans), executedAt, versionVector)
+	t.markSpans(spans)
 	if err != nil {
 		return nil, false, diff, nil, err
 	}
@@ -444,6 +475,18 @@ func (t *FlatTree) Retombstone(
 		})
 	}
 	return pairs, tombstoned, diff, out, nil
+}
+
+// markSpans records the spans an undo or redo brought back or removed
+// again, for the block index.
+func (t *FlatTree) markSpans(spans []*FlatRestoreSpan) {
+	for _, sp := range spans {
+		t.markDirty(NewRGATreeSplitNodeID(sp.CreatedAt, sp.Start),
+			NewRGATreeSplitNodeID(sp.CreatedAt, max(sp.Start, sp.End-1)))
+		if sp.Value != nil {
+			t.markDeepening(NewRGATreeSplitNodeID(sp.CreatedAt, sp.Start), sp.Value.Tokens, true)
+		}
+	}
 }
 
 // HasCancelledRemovals reports whether any piece's removal ledger holds a
@@ -489,6 +532,10 @@ func (t *FlatTree) SetAttrs(
 	marker := t.FindMarker(markerID)
 	if marker == nil || len(writes) == 0 {
 		return nil, nil
+	}
+	t.markDirty(markerID)
+	if last != nil {
+		t.markDirty(last)
 	}
 	var prev []FlatAttrWrite
 	var pairs []GCPair
@@ -587,6 +634,10 @@ func (t *FlatTree) applyRegion(region *FlatStyleRegion, target *FlatMarker) bool
 				m := node.value.Tokens[i].Marker
 				if m == nil || m.Type != region.Type || (target != nil && m != target) || !t.pieceOf(m, origin) {
 					continue
+				}
+				if node.removedAt == nil {
+					// the view rebuilds the block of every marker written
+					t.markDirty(NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i))
 				}
 				t.resize(node, m, func(m *FlatMarker) {
 					for _, w := range region.Writes {

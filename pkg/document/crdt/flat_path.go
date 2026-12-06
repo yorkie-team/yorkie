@@ -122,7 +122,11 @@ func (v *FlatView) IndexToPath(index int) ([]int, error) {
 		path = append(path, len(before))
 	}
 	for ; node.Parent != nil; node = node.Parent {
-		path = append(path, slices.Index(node.Parent.pathKids(), node))
+		parent := node.Parent
+		if parent.Parent == nil {
+			parent = v.Root
+		}
+		path = append(path, slices.Index(parent.pathKids(), node))
 	}
 	slices.Reverse(path)
 	return path, nil

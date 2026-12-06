@@ -931,6 +931,31 @@ func (s *RGATreeSplit[V]) normalizePos(pos *RGATreeSplitNodePos) (*RGATreeSplitN
 	return NewRGATreeSplitNodePos(s.initialHead.id, index+pos.relativeOffset), nil
 }
 
+// posToIndex is the index in the live content of the token of the given
+// id: of the token itself, or with left of the place right after the token
+// before it in its insertion (the end of the piece before a split piece's
+// first token). A removed token is where the next live one is.
+func (s *RGATreeSplit[V]) posToIndex(id *RGATreeSplitNodeID, left bool) (int, error) {
+	var node *RGATreeSplitNode[V]
+	if left {
+		n, err := s.findFloorNodePreferToLeft(id)
+		if err != nil {
+			return 0, err
+		}
+		node = n
+	} else if node = s.findFloorNode(id); node == nil {
+		return 0, fmt.Errorf("the node of the given id should be found: %s", id.ToTestString())
+	}
+	index := s.treeByIndex.IndexOf(node.indexNode)
+	if index < 0 {
+		return 0, fmt.Errorf("the node of the given id should be indexed: %s", id.ToTestString())
+	}
+	if node.removedAt != nil {
+		return index, nil
+	}
+	return index + id.offset - node.id.offset, nil
+}
+
 // refinePos remaps the given position onto the current split chain.
 //
 //   - Traverses the physical next chain (not insNext).

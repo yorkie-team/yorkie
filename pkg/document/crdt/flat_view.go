@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf16"
 )
@@ -41,7 +42,10 @@ type FlatTok struct {
 	Node   *RGATreeSplitNode[*FlatTokens]
 	Offset int
 	Token  FlatToken
-	Seq    int
+
+	// Seq is the token's index in its block (see flatBlock).
+	Seq int
+	blk *flatBlock
 
 	// Level is a marker's level in the tree: its stored level plus the
 	// deepening it lies in.
@@ -88,6 +92,11 @@ type FlatNode struct {
 	// Group are the markers folded into this node: markers that made the
 	// same virtual node real concurrently.
 	Group []*FlatTok
+
+	// size is the node's Size once memoized (sized): a node never changes
+	// once built, and views share the nodes of the blocks they share.
+	size  int
+	sized bool
 }
 
 // registers are the attribute registers of the node, per key the latest of
@@ -148,8 +157,11 @@ func (n *FlatNode) Attrs() map[string]string {
 
 // Size is the node's length in Tree indexes.
 func (n *FlatNode) Size() int {
+	if n.sized {
+		return n.size
+	}
 	if n.IsText() {
-		return len(utf16.Encode([]rune(n.Value())))
+		return unitsOf(n.Chars, len(n.Chars))
 	}
 	s := 0
 	for _, c := range n.Children {
@@ -173,13 +185,45 @@ func (n *FlatNode) Path() []int {
 // Last is the last token of n's subtree (nil: none).
 func (n *FlatNode) Last() *FlatTok { return n.last }
 
+// memoSizes memoizes the size of n and its subtree.
+func memoSizes(n *FlatNode) int {
+	s := 0
+	if n.IsText() {
+		s = n.Size()
+	} else {
+		for _, c := range n.Children {
+			s += memoSizes(c)
+		}
+		if n.Parent != nil {
+			s += 2
+		}
+	}
+	n.size, n.sized = s, true
+	return s
+}
+
 // FlatView is the Yorkie Tree view of a FlatTree.
 type FlatView struct {
 	Root *FlatNode
-	Toks []*FlatTok
+
+	// blocks are the top-level blocks of the view (see flatBlock); whole
+	// tells that the view was built in one pass, its blocks holding no
+	// nodes (a view the block index cannot update).
+	blocks []*flatBlock
+	whole  bool
 
 	// head is the RGA head, for insertions before every token.
 	head *RGATreeSplitNode[*FlatTokens]
+}
+
+// kids are the children of p, the view's own root's for a root: views
+// share the top-level nodes of the blocks they share, whose parent is the
+// root of the latest view.
+func (v *FlatView) kids(p *FlatNode) []*FlatNode {
+	if p.Parent == nil {
+		return v.Root.Children
+	}
+	return p.Children
 }
 
 // FlatSchema is what the view corrects with, derived from the tree's rules
@@ -426,125 +470,163 @@ func (t *FlatTree) scopeLive(node *RGATreeSplitNode[*FlatTokens], live map[strin
 	return ok
 }
 
-// View builds the Yorkie Tree view of the tree.
-func (t *FlatTree) View() *FlatView {
-	return t.FlatView(t.RootType())
+// FlatView builds the Yorkie Tree view with the given root type from
+// scratch in one pass, corrected with the tree's schema (none: not
+// corrected): an atomic element takes no children, a token whose parent
+// cannot take it goes under the nearest open ancestor that can (directly or
+// through the shortest wrapping, filled with virtual nodes), and a required
+// container left empty gets its default child. View gives the same view,
+// kept by the block index.
+func (t *FlatTree) FlatView(rootType string) *FlatView {
+	return t.buildWhole(t.collectAll(), rootType)
 }
 
-// FlatView builds the Yorkie Tree view with the given root type, corrected
-// with the tree's schema (none: not corrected): an atomic element takes no children, a token whose
-// parent cannot take it goes under the nearest open ancestor that can
-// (directly or through the shortest wrapping, filled with virtual nodes),
-// and a required container left empty gets its default child.
-func (t *FlatTree) FlatView(rootType string) *FlatView {
-	schema := t.schema
-	toks := t.LiveTokens()
+// buildWhole builds the view of the blocks' tokens in one pass.
+func (t *FlatTree) buildWhole(blocks []*flatBlock, rootType string) *FlatView {
 	root := &FlatNode{Type: rootType}
-	stack := []*FlatNode{root}
-	top := func() *FlatNode { return stack[len(stack)-1] }
-	mark := func(tok *FlatTok) {
-		for _, n := range stack {
-			n.last = tok
+	b := newFlatBuilder(t.schema, root)
+	for _, bl := range blocks {
+		for _, tok := range bl.toks {
+			b.add(tok)
 		}
 	}
-	// place finds where a node of type typ goes: it trims the stack to the
-	// nearest open ancestor that takes it, directly or through the shortest
-	// wrapping (filled with virtual nodes), and returns the parent. A list
-	// item or a table cell left where nothing takes it gets its list or its
-	// table and row back this way.
-	place := func(typ string) *FlatNode {
-		for k := len(stack) - 1; k >= 0; k-- {
-			anc := stack[k]
-			if anc.IsText() {
-				continue
-			}
-			if schema.accepts(anc.Type, typ) {
-				stack = stack[:k+1]
-				return anc
-			}
-			if ch := schema.wrapping(anc.Type, typ); ch != nil {
-				stack = stack[:k+1]
-				p := anc
-				for _, c := range ch {
-					n := &FlatNode{Type: c, Parent: p, Level: p.Level.Next()}
-					p.Children = append(p.Children, n)
-					stack = append(stack, n)
-					p = n
-				}
-				return p
-			}
-		}
-		// nothing takes it: under the innermost open element
-		for len(stack) > 1 && top().IsText() {
-			stack = stack[:len(stack)-1]
-		}
-		return top()
-	}
-	materialized := map[flatIdentity]*FlatNode{}
-	for _, tok := range toks {
-		if m := tok.Token.Marker; m != nil {
-			// A marker that made the same virtual node real as an open one
-			// opens nothing. The stack stays: the markers after it fold the
-			// same way, and one that does not is placed by its level.
-			id, isMat := m.identity(tok.Level)
-			if isMat {
-				if ex := materialized[id]; ex != nil && slices.Contains(stack, ex) {
-					ex.Group = append(ex.Group, tok)
-					mark(tok)
-					continue
-				}
-			}
-			for len(stack) > 1 && top().Level.Compare(tok.Level) >= 0 {
-				stack = stack[:len(stack)-1]
-			}
-			parent := place(m.Type)
-			n := &FlatNode{Type: m.Type, Parent: parent, Level: tok.Level, Marker: tok}
-			if g := schema.grid(); g != nil && m.Type == g.Cell {
-				n.Col = m.ColKey
-				// Two cells of one column in one row (a virtual cell made
-				// real twice): the later one opens nothing.
-				if n.Col != "" {
-					if same := cellOf(parent, n.Col); same != nil {
-						stack = append(stack, same)
-						mark(tok)
-						continue
-					}
-				}
-			}
-			parent.Children = append(parent.Children, n)
-			if isMat {
-				materialized[id] = n
-			}
-			if schema == nil || !schema.Atomic[m.Type] {
-				stack = append(stack, n)
-			} else {
-				n.last = tok // an atomic element is its own marker
-			}
-			mark(tok)
-			continue
-		}
-		parent := top()
-		if !parent.IsText() {
-			// a text-only parent's characters are its text node (no marker)
-			implicit := parent.Parent != nil && schema.TextOnly(parent.Type)
-			if !implicit {
-				parent = place(FlatTextType)
-			}
-			n := &FlatNode{Type: FlatTextType, Parent: parent, Level: parent.Level.Next(), Implicit: implicit}
-			parent.Children = append(parent.Children, n)
-			stack = append(stack, n)
-			parent = n
-		}
-		parent.Chars = append(parent.Chars, tok)
-		mark(tok)
-	}
-	if g := schema.grid(); g != nil {
+	if g := t.schema.grid(); g != nil {
 		padColumns(root, g)
 	}
-	if schema != nil {
-		fillRequired(root, schema)
+	if t.schema != nil {
+		fillRequired(root, t.schema)
 	}
-	return &FlatView{Root: root, Toks: toks, head: t.rgaTreeSplit.InitialHead()}
+	memoSizes(root)
+	return &FlatView{Root: root, blocks: blocks, whole: true, head: t.rgaTreeSplit.InitialHead()}
+}
+
+// flatBuilder builds the nodes of live tokens given in order under a root.
+type flatBuilder struct {
+	schema       *FlatSchema
+	root         *FlatNode
+	stack        []*FlatNode
+	materialized map[flatIdentity]*FlatNode
+
+	// coupled tells that a node depends on tokens other than the ones
+	// given: a cell with a column key directly under the root (two cells
+	// of one column in one parent fold), or a node at a level the root's
+	// children do not close (a marker at level 0 or less in the tree).
+	coupled bool
+}
+
+func newFlatBuilder(schema *FlatSchema, root *FlatNode) *flatBuilder {
+	return &flatBuilder{schema: schema, root: root, stack: []*FlatNode{root}}
+}
+
+func (b *flatBuilder) top() *FlatNode { return b.stack[len(b.stack)-1] }
+
+func (b *flatBuilder) mark(tok *FlatTok) {
+	for _, n := range b.stack {
+		n.last = tok
+	}
+}
+
+// place finds where a node of type typ goes: it trims the stack to the
+// nearest open ancestor that takes it, directly or through the shortest
+// wrapping (filled with virtual nodes), and returns the parent. A list
+// item or a table cell left where nothing takes it gets its list or its
+// table and row back this way.
+func (b *flatBuilder) place(typ string) *FlatNode {
+	for k := len(b.stack) - 1; k >= 0; k-- {
+		anc := b.stack[k]
+		if anc.IsText() {
+			continue
+		}
+		if b.schema.accepts(anc.Type, typ) {
+			b.stack = b.stack[:k+1]
+			return anc
+		}
+		if ch := b.schema.wrapping(anc.Type, typ); ch != nil {
+			b.stack = b.stack[:k+1]
+			p := anc
+			for _, c := range ch {
+				n := &FlatNode{Type: c, Parent: p, Level: p.Level.Next()}
+				p.Children = append(p.Children, n)
+				b.stack = append(b.stack, n)
+				p = n
+			}
+			return p
+		}
+	}
+	// nothing takes it: under the innermost open element
+	for len(b.stack) > 1 && b.top().IsText() {
+		b.stack = b.stack[:len(b.stack)-1]
+	}
+	return b.top()
+}
+
+// add puts the next token in.
+func (b *flatBuilder) add(tok *FlatTok) {
+	schema := b.schema
+	if m := tok.Token.Marker; m != nil {
+		// A marker that made the same virtual node real as an open one
+		// opens nothing. The stack stays: the markers after it fold the
+		// same way, and one that does not is placed by its level.
+		id, isMat := m.identity(tok.Level)
+		if isMat {
+			if ex := b.materialized[id]; ex != nil && slices.Contains(b.stack, ex) {
+				ex.Group = append(ex.Group, tok)
+				b.mark(tok)
+				return
+			}
+		}
+		if tok.Level.Compare(IntLevel(0)) <= 0 {
+			b.coupled = true
+		}
+		for len(b.stack) > 1 && b.top().Level.Compare(tok.Level) >= 0 {
+			b.stack = b.stack[:len(b.stack)-1]
+		}
+		parent := b.place(m.Type)
+		n := &FlatNode{Type: m.Type, Parent: parent, Level: tok.Level, Marker: tok}
+		if g := schema.grid(); g != nil && m.Type == g.Cell {
+			n.Col = m.ColKey
+			// Two cells of one column in one row (a virtual cell made
+			// real twice): the later one opens nothing.
+			if n.Col != "" {
+				if parent == b.root {
+					b.coupled = true
+				}
+				if same := cellOf(parent, n.Col); same != nil {
+					b.stack = append(b.stack, same)
+					b.mark(tok)
+					return
+				}
+			}
+		}
+		parent.Children = append(parent.Children, n)
+		if isMat {
+			if b.materialized == nil {
+				b.materialized = map[flatIdentity]*FlatNode{}
+			}
+			b.materialized[id] = n
+		}
+		if schema == nil || !schema.Atomic[m.Type] {
+			b.stack = append(b.stack, n)
+		} else {
+			n.last = tok // an atomic element is its own marker
+		}
+		b.mark(tok)
+		return
+	}
+	parent := b.top()
+	if !parent.IsText() {
+		// a text-only parent's characters are its text node (no marker)
+		implicit := parent.Parent != nil && schema.TextOnly(parent.Type)
+		if !implicit {
+			parent = b.place(FlatTextType)
+		}
+		n := &FlatNode{Type: FlatTextType, Parent: parent, Level: parent.Level.Next(), Implicit: implicit}
+		parent.Children = append(parent.Children, n)
+		b.stack = append(b.stack, n)
+		parent = n
+	}
+	parent.Chars = append(parent.Chars, tok)
+	b.mark(tok)
 }
 
 // fillRequired gives every required container left empty in n's subtree
@@ -701,10 +783,25 @@ func (v *FlatView) TokBefore(n *FlatNode) *FlatTok {
 		// its next sibling, or its parent's last one
 		return v.lastOfPrefix(n)
 	}
-	if first.Seq == 0 {
-		return nil
+	if first.Seq > 0 {
+		return first.blk.toks[first.Seq-1]
 	}
-	return v.Toks[first.Seq-1]
+	for k := v.blockIndex(first.blk) - 1; k >= 0; k-- {
+		if toks := v.blocks[k].toks; len(toks) > 0 {
+			return toks[len(toks)-1]
+		}
+	}
+	return nil
+}
+
+// blockIndex is the index of b in the view's blocks (-1: none). The
+// blocks of the latest view are in the order of their starts.
+func (v *FlatView) blockIndex(b *flatBlock) int {
+	i := sort.Search(len(v.blocks), func(i int) bool { return v.blocks[i].start >= b.start })
+	if i < len(v.blocks) && v.blocks[i] == b {
+		return i
+	}
+	return slices.Index(v.blocks, b)
 }
 
 // FirstTok is the first live token of the subtree of n (nil: none).
@@ -728,10 +825,11 @@ func (v *FlatView) lastOfPrefix(n *FlatNode) *FlatTok {
 	if p == nil {
 		return nil
 	}
-	i := slices.Index(p.Children, n)
+	kids := v.kids(p)
+	i := slices.Index(kids, n)
 	for j := i - 1; j >= 0; j-- {
-		if p.Children[j].last != nil {
-			return p.Children[j].last
+		if kids[j].last != nil {
+			return kids[j].last
 		}
 	}
 	if p.Marker != nil {
@@ -790,7 +888,7 @@ func (v *FlatView) Deepening(tok *FlatTok) int {
 func (v *FlatView) IndexOf(n *FlatNode) int {
 	idx := 0
 	for c := n; c.Parent != nil; c = c.Parent {
-		for _, s := range c.Parent.Children {
+		for _, s := range v.kids(c.Parent) {
 			if s == c {
 				break
 			}
