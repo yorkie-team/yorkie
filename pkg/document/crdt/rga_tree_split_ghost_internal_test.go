@@ -206,6 +206,46 @@ func TestGhostPurge(t *testing.T) {
 	})
 }
 
+// plainValue is a run of characters that cannot be a ghost.
+type plainValue struct{ s string }
+
+func (v *plainValue) Split(offset int) RGATreeSplitValue {
+	tail := &plainValue{s: v.s[offset:]}
+	v.s = v.s[:offset]
+	return tail
+}
+func (v *plainValue) Len() int                    { return len(v.s) }
+func (v *plainValue) DeepCopy() RGATreeSplitValue { c := *v; return &c }
+func (v *plainValue) String() string              { return v.s }
+func (v *plainValue) Marshal() string             { return v.s }
+func (v *plainValue) toTestString() string        { return v.s }
+func (v *plainValue) DataSize() resource.DataSize {
+	return resource.DataSize{Data: 2 * len(v.s)}
+}
+
+func TestGhostPurgeOfAValueThatCannotBeAGhost(t *testing.T) {
+	// With ghost purging on, a value that cannot be a ghost is unlinked as
+	// before: kept in place it would never be collected.
+	s := NewRGATreeSplit(NewRGATreeSplitNode(initialNodeID, &plainValue{}))
+	s.SetGhostPurge(true)
+	tick := func(l int64) *time.Ticket { return time.NewTicket(l, 0, ghostActorA) }
+	from, to, err := s.createRange(0, 0)
+	require.NoError(t, err)
+	_, _, _, _, err = s.edit(from, to, &plainValue{s: "abcd"}, tick(1), nil)
+	require.NoError(t, err)
+	from, to, err = s.createRange(1, 3)
+	require.NoError(t, err)
+	_, pairs, _, _, err := s.edit(from, to, &plainValue{}, tick(2), nil)
+	require.NoError(t, err)
+	require.Len(t, pairs, 1)
+	node := pairs[0].Child.(*RGATreeSplitNode[*plainValue])
+
+	res, err := s.PurgeSized(node)
+	require.NoError(t, err)
+	assert.Zero(t, res)
+	assert.NotContains(t, s.nodes(), node, "the node is gone")
+}
+
 func TestGhostJoin(t *testing.T) {
 	t.Run("joins neighbouring ghosts of one insertion and one actor", func(t *testing.T) {
 		f := newGhostFixture(t, true)

@@ -1804,7 +1804,8 @@ func (s *RGATreeSplit[V]) Purge(child GCChild) error {
 // (see GCSizedParent).
 func (s *RGATreeSplit[V]) PurgeSized(child GCChild) (PurgeResult, error) {
 	node := child.(*RGATreeSplitNode[V])
-	if s.ghostPurge {
+	// A value that cannot be a ghost is unlinked as without ghost purging.
+	if _, ok := any(node.value).(ghostable); ok && s.ghostPurge {
 		return PurgeResult{Live: s.purgeToGhost(node)}, nil
 	}
 	s.unlink(node)
@@ -1817,9 +1818,7 @@ func (s *RGATreeSplit[V]) PurgeSized(child GCChild) (PurgeResult, error) {
 // ghosts left behind add to the document (live, since GC never takes them).
 func (s *RGATreeSplit[V]) purgeToGhost(node *RGATreeSplitNode[V]) resource.DataSize {
 	var kept resource.DataSize
-	if g, ok := any(node.value).(ghostable); ok {
-		g.toGhost()
-	}
+	any(node.value).(ghostable).toGhost()
 	kept.Add(node.DataSize())
 
 	ghost := node
