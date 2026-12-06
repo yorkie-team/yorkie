@@ -27,9 +27,9 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
-// ghostValue is a ghostable run of characters for these tests: no element
-// type implements ghostable yet, and the ghost purge must work for any value
-// that does. A ghost keeps its length and drops its characters.
+// ghostValue is a minimal ghostable run of characters for these tests: the
+// ghost purge must work for any value that implements ghostable, not only
+// FlatTokens. A ghost keeps its length and drops its characters.
 type ghostValue struct {
 	s     string
 	n     int

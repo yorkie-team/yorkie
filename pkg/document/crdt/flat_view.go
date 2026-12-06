@@ -1,0 +1,749 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package crdt
+
+// The view reads the live tokens of a FlatTree as a Yorkie Tree: a marker
+// of type "text" opens a text node, any other marker an element. A node
+// closes before the first later marker whose level is not greater than its
+// own. A character with no open text node gets a virtual text node. The
+// view never reads tombstones.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf16"
+)
+
+// FlatTextType is the marker type that opens a text node.
+const FlatTextType = "text"
+
+// ErrFlatIndexOutOfRange is returned for an index outside the tree.
+var ErrFlatIndexOutOfRange = errors.New("flat tree: index out of range")
+
+// FlatTok is one live token with where it lives in the RGA.
+type FlatTok struct {
+	Node   *RGATreeSplitNode[*FlatTokens]
+	Offset int
+	Token  FlatToken
+	Seq    int
+}
+
+// After is the RGA position right after this token.
+func (t *FlatTok) After() *RGATreeSplitNodePos {
+	return NewRGATreeSplitNodePos(t.Node.id, t.Offset+1)
+}
+
+// ID is the id of this token (its node's id plus its offset).
+func (t *FlatTok) ID() *RGATreeSplitNodeID {
+	return NewRGATreeSplitNodeID(t.Node.id.createdAt, t.Node.id.offset+t.Offset)
+}
+
+// FlatNode is a node of the view.
+type FlatNode struct {
+	Type     string
+	Parent   *FlatNode
+	Children []*FlatNode
+	Level    FlatLevel
+
+	// Implicit marks the text node of a text-only parent (no marker, not
+	// virtual).
+	Implicit bool
+
+	// Marker is the open marker; nil for the root and for a virtual node.
+	Marker *FlatTok
+
+	// Chars are the characters of a text node.
+	Chars []*FlatTok
+
+	// last is the last token of the node's subtree (nil: none).
+	last *FlatTok
+
+	// Col is a cell's column key ("" when none).
+	Col string
+
+	// Group are the markers folded into this node: markers that made the
+	// same virtual node real concurrently.
+	Group []*FlatTok
+}
+
+// registers are the attribute registers of the node, per key the latest of
+// its marker and the markers folded into it (per-key LWW).
+func (n *FlatNode) registers() map[string]*FlatAttr {
+	if n.Marker == nil || n.Marker.Token.Marker == nil {
+		return nil
+	}
+	out := map[string]*FlatAttr{}
+	for _, tok := range append([]*FlatTok{n.Marker}, n.Group...) {
+		for _, a := range tok.Token.Marker.Attrs {
+			if cur, ok := out[a.Key]; !ok ||
+				(a.UpdatedAt != nil && cur.UpdatedAt != nil && a.UpdatedAt.After(cur.UpdatedAt)) {
+				out[a.Key] = a
+			}
+		}
+	}
+	return out
+}
+
+// attr is a live attribute of the node's marker.
+func (n *FlatNode) attr(key string) (string, bool) {
+	if a, ok := n.registers()[key]; ok && !a.Removed {
+		return a.Value, true
+	}
+	return "", false
+}
+
+// IsText tells whether n is a text node.
+func (n *FlatNode) IsText() bool { return n.Type == FlatTextType }
+
+// Virtual tells whether n has no marker of its own (and is not the root).
+func (n *FlatNode) Virtual() bool { return n.Marker == nil && n.Parent != nil && !n.Implicit }
+
+// Value is the text of a text node.
+func (n *FlatNode) Value() string {
+	var b strings.Builder
+	for _, c := range n.Chars {
+		b.WriteRune(c.Token.Char)
+	}
+	return b.String()
+}
+
+// Attrs are the attributes of an element.
+func (n *FlatNode) Attrs() map[string]string {
+	if n.Marker == nil || n.Marker.Token.Marker == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for k, a := range n.registers() {
+		if a.Removed {
+			continue
+		}
+		out[k] = a.Value
+	}
+	return out
+}
+
+// Size is the node's length in Tree indexes.
+func (n *FlatNode) Size() int {
+	if n.IsText() {
+		return len(utf16.Encode([]rune(n.Value())))
+	}
+	s := 0
+	for _, c := range n.Children {
+		s += c.Size()
+	}
+	if n.Parent != nil {
+		s += 2
+	}
+	return s
+}
+
+// Path is the child-index path of n from the root.
+func (n *FlatNode) Path() []int {
+	var path []int
+	for c := n; c.Parent != nil; c = c.Parent {
+		path = append([]int{slices.Index(c.Parent.Children, c)}, path...)
+	}
+	return path
+}
+
+// Last is the last token of n's subtree (nil: none).
+func (n *FlatNode) Last() *FlatTok { return n.last }
+
+// FlatView is the Yorkie Tree view of a FlatTree.
+type FlatView struct {
+	Root *FlatNode
+	Toks []*FlatTok
+
+	// head is the RGA head, for insertions before every token.
+	head *RGATreeSplitNode[*FlatTokens]
+}
+
+// FlatSchema is what the view corrects with. Accept[type] lists the
+// children a type takes (missing: any); Atomic types take none; Default is
+// the child a container is filled with; Required containers must hold one;
+// Scoped containers take what was put inside them away with them.
+type FlatSchema struct {
+	Accept   map[string][]string
+	Atomic   map[string]bool
+	Default  map[string]string
+	Required map[string]bool
+	Scoped   map[string]bool
+
+	// Grid names the table, row and cell types; nil: no grid.
+	Grid *FlatGrid
+}
+
+// FlatGrid names the table types.
+type FlatGrid struct{ Table, Row, Cell string }
+
+// FlatTestSchema is the schema every FlatTree view is corrected with. It is
+// a process-wide hook for tests until FlatTree takes its schema from the
+// document.
+var FlatTestSchema *FlatSchema
+
+// TextOnly tells whether a type takes text and nothing else (its content
+// names only the text type, e.g. inline-text: "text*"). Its characters are
+// its text node: they carry no text marker, and the view opens an implicit
+// text node for them.
+func (s *FlatSchema) TextOnly(typ string) bool {
+	if s == nil {
+		return false
+	}
+	list, ok := s.Accept[typ]
+	return ok && len(list) == 1 && list[0] == FlatTextType
+}
+
+func (s *FlatSchema) accepts(parent, child string) bool {
+	if s == nil {
+		return true
+	}
+	if s.Atomic[parent] {
+		return false
+	}
+	list, ok := s.Accept[parent]
+	if !ok {
+		return true
+	}
+	return slices.Contains(list, child)
+}
+
+// chain is the default-child chain from parent down to a type that takes
+// child (nil when none).
+func (s *FlatSchema) chain(parent, child string) []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	cur := parent
+	for range 8 {
+		d, ok := s.Default[cur]
+		if !ok {
+			return nil
+		}
+		out = append(out, d)
+		if s.accepts(d, child) {
+			return out
+		}
+		cur = d
+	}
+	return nil
+}
+
+func (s *FlatSchema) grid() *FlatGrid {
+	if s == nil {
+		return nil
+	}
+	return s.Grid
+}
+
+func cellOf(row *FlatNode, col string) *FlatNode {
+	for _, c := range row.Children {
+		if c.Col == col {
+			return c
+		}
+	}
+	return nil
+}
+
+// spanned tells whether a table holds a cell with a colspan or rowspan
+// attribute; such a table is not padded.
+func spanned(table *FlatNode) bool {
+	for _, r := range table.Children {
+		for _, c := range r.Children {
+			for _, k := range []string{"colspan", "rowspan"} {
+				if v, ok := c.attr(k); ok && v != "1" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// padColumns gives a row without a cell for a live column an empty virtual
+// cell there. Columns are ordered by how the rows order them.
+func padColumns(n *FlatNode, g *FlatGrid) {
+	for _, c := range n.Children {
+		padColumns(c, g)
+	}
+	if n.Type != g.Table || spanned(n) {
+		return
+	}
+	var rows []*FlatNode
+	for _, r := range n.Children {
+		if r.Type == g.Row {
+			rows = append(rows, r)
+		}
+	}
+	order := colOrder(rows)
+	for _, r := range rows {
+		keyed := true
+		for _, c := range r.Children {
+			if c.Col == "" {
+				keyed = false
+			}
+		}
+		if !keyed {
+			continue
+		}
+		for k, key := range order {
+			if cellOf(r, key) != nil {
+				continue
+			}
+			pos := len(r.Children)
+			for _, later := range order[k+1:] {
+				if c := cellOf(r, later); c != nil {
+					pos = slices.Index(r.Children, c)
+					break
+				}
+			}
+			cell := &FlatNode{Type: g.Cell, Parent: r, Level: r.Level.Next(), Col: key}
+			r.Children = slices.Insert(r.Children, pos, cell)
+		}
+	}
+}
+
+// colOrder merges the rows' column key orders into one.
+func colOrder(rows []*FlatNode) []string {
+	var order []string
+	for _, r := range rows {
+		at := 0
+		for _, c := range r.Children {
+			if c.Col == "" {
+				continue
+			}
+			if k := slices.Index(order, c.Col); k < 0 {
+				order = slices.Insert(order, at, c.Col)
+				at++
+			} else if k+1 > at {
+				at = k + 1
+			}
+		}
+	}
+	return order
+}
+
+// LiveTokens lists the live tokens in order. A run inserted under a scoped
+// marker that is no longer live is left out with it.
+func (t *FlatTree) LiveTokens() []*FlatTok {
+	live := map[string]bool{}
+	for _, node := range t.Nodes() {
+		if node.removedAt != nil || node.value == nil {
+			continue
+		}
+		for i, tok := range node.value.Tokens {
+			if tok.Marker != nil && !tok.Ghost {
+				live[NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i).key()] = true
+			}
+		}
+	}
+	var out []*FlatTok
+	for _, node := range t.Nodes() {
+		if node.removedAt != nil || node.value == nil {
+			continue
+		}
+		if sc := node.value.Scope; sc != nil && !live[sc.key()] {
+			continue
+		}
+		for i, tok := range node.value.Tokens {
+			if tok.Ghost {
+				continue
+			}
+			out = append(out, &FlatTok{Node: node, Offset: i, Token: tok, Seq: len(out)})
+		}
+	}
+	return out
+}
+
+// View builds the Yorkie Tree view of the tree.
+func (t *FlatTree) View() *FlatView {
+	return t.FlatView(t.RootType())
+}
+
+// FlatView builds the Yorkie Tree view with the given root type, corrected
+// with FlatTestSchema: an atomic element takes no children, a token whose
+// parent cannot take it goes under the nearest open ancestor that can
+// (directly or through its default-child chain, filled with virtual nodes),
+// and a required container left empty gets its default child.
+func (t *FlatTree) FlatView(rootType string) *FlatView {
+	schema := FlatTestSchema
+	toks := t.LiveTokens()
+	root := &FlatNode{Type: rootType}
+	stack := []*FlatNode{root}
+	top := func() *FlatNode { return stack[len(stack)-1] }
+	mark := func(tok *FlatTok) {
+		for _, n := range stack {
+			n.last = tok
+		}
+	}
+	// place finds where a node of type typ goes: it trims the stack to the
+	// nearest open ancestor that takes it, filling a default chain when that
+	// is how it takes it, and returns the parent.
+	place := func(typ string) *FlatNode {
+		for k := len(stack) - 1; k >= 0; k-- {
+			anc := stack[k]
+			if anc.IsText() {
+				continue
+			}
+			if schema.accepts(anc.Type, typ) {
+				stack = stack[:k+1]
+				return anc
+			}
+			if ch := schema.chain(anc.Type, typ); ch != nil {
+				stack = stack[:k+1]
+				p := anc
+				for _, c := range ch {
+					n := &FlatNode{Type: c, Parent: p, Level: p.Level.Next()}
+					p.Children = append(p.Children, n)
+					stack = append(stack, n)
+					p = n
+				}
+				return p
+			}
+		}
+		// nothing takes it: under the innermost open element
+		for len(stack) > 1 && top().IsText() {
+			stack = stack[:len(stack)-1]
+		}
+		return top()
+	}
+	materialized := map[flatIdentity]*FlatNode{}
+	for _, tok := range toks {
+		if m := tok.Token.Marker; m != nil {
+			// A marker that made the same virtual node real as an open one
+			// opens nothing. The stack stays: the markers after it fold the
+			// same way, and one that does not is placed by its level.
+			id, isMat := m.identity()
+			if isMat {
+				if ex := materialized[id]; ex != nil && slices.Contains(stack, ex) {
+					ex.Group = append(ex.Group, tok)
+					mark(tok)
+					continue
+				}
+			}
+			for len(stack) > 1 && top().Level.Compare(m.level) >= 0 {
+				stack = stack[:len(stack)-1]
+			}
+			parent := place(m.Type)
+			n := &FlatNode{Type: m.Type, Parent: parent, Level: m.level, Marker: tok}
+			if g := schema.grid(); g != nil && m.Type == g.Cell {
+				n.Col = m.ColKey
+				// Two cells of one column in one row (a virtual cell made
+				// real twice): the later one opens nothing.
+				if n.Col != "" {
+					if same := cellOf(parent, n.Col); same != nil {
+						stack = append(stack, same)
+						mark(tok)
+						continue
+					}
+				}
+			}
+			parent.Children = append(parent.Children, n)
+			if isMat {
+				materialized[id] = n
+			}
+			if schema == nil || !schema.Atomic[m.Type] {
+				stack = append(stack, n)
+			} else {
+				n.last = tok // an atomic element is its own marker
+			}
+			mark(tok)
+			continue
+		}
+		parent := top()
+		if !parent.IsText() {
+			// a text-only parent's characters are its text node (no marker)
+			implicit := parent.Parent != nil && schema.TextOnly(parent.Type)
+			if !implicit {
+				parent = place(FlatTextType)
+			}
+			n := &FlatNode{Type: FlatTextType, Parent: parent, Level: parent.Level.Next(), Implicit: implicit}
+			parent.Children = append(parent.Children, n)
+			stack = append(stack, n)
+			parent = n
+		}
+		parent.Chars = append(parent.Chars, tok)
+		mark(tok)
+	}
+	if g := schema.grid(); g != nil {
+		padColumns(root, g)
+	}
+	if schema != nil {
+		fillRequired(root, schema)
+	}
+	return &FlatView{Root: root, Toks: toks, head: t.rgaTreeSplit.InitialHead()}
+}
+
+// fillRequired gives every required container left empty in n's subtree
+// its default children, as virtual nodes.
+func fillRequired(n *FlatNode, schema *FlatSchema) {
+	for _, c := range n.Children {
+		fillRequired(c, schema)
+	}
+	if n.IsText() || len(n.Children) > 0 || !schema.Required[n.Type] {
+		return
+	}
+	p := n
+	for range 8 {
+		d, ok := schema.Default[p.Type]
+		if !ok {
+			break
+		}
+		c := &FlatNode{Type: d, Parent: p, Level: p.Level.Next()}
+		p.Children = append(p.Children, c)
+		if !schema.Required[d] {
+			break
+		}
+		p = c
+	}
+}
+
+// ToXML is the XML of the view, in the format of Tree.ToXML.
+func (v *FlatView) ToXML() string {
+	var b strings.Builder
+	var walk func(n *FlatNode)
+	walk = func(n *FlatNode) {
+		if n.IsText() {
+			b.WriteString(n.Value())
+			return
+		}
+		b.WriteString("<" + n.Type)
+		if attrs := n.Attrs(); len(attrs) > 0 {
+			keys := make([]string, 0, len(attrs))
+			for k := range attrs {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				fmt.Fprintf(&b, ` %s="%s"`, k, EscapeString(attrs[k]))
+			}
+		}
+		b.WriteString(">")
+		for _, c := range n.Children {
+			walk(c)
+		}
+		b.WriteString("</" + n.Type + ">")
+	}
+	walk(v.Root)
+	return b.String()
+}
+
+// Len is the length of the root's content in Tree indexes.
+func (v *FlatView) Len() int { return v.Root.Size() }
+
+// FlatGap is where a Tree index falls: inside a text node at a character
+// offset, or between the children of an element.
+type FlatGap struct {
+	Parent *FlatNode
+
+	// Child is the child offset in Parent when Text is nil.
+	Child int
+
+	// Text and Offset locate the gap inside a text node.
+	Text   *FlatNode
+	Offset int
+}
+
+// GapAt resolves a Tree index. At a boundary between a text node and the
+// next child the text node (its end) is chosen, and so is the start of a text
+// node right after an element: the gap where text goes in.
+func (v *FlatView) GapAt(index int) (*FlatGap, error) {
+	return v.gapAt(index, false)
+}
+
+// GapAtEnd resolves the end of a range. At a boundary between an element and
+// the text node after it, the gap after the element is chosen: a range that
+// ends there does not reach into that text node (its marker stays).
+func (v *FlatView) GapAtEnd(index int) (*FlatGap, error) {
+	return v.gapAt(index, true)
+}
+
+func (v *FlatView) gapAt(index int, end bool) (*FlatGap, error) {
+	if index < 0 || index > v.Len() {
+		return nil, fmt.Errorf("%w: %d", ErrFlatIndexOutOfRange, index)
+	}
+	bad := false
+	var locate func(n *FlatNode, idx int) *FlatGap
+	locate = func(n *FlatNode, idx int) *FlatGap {
+		pos := 0
+		for i, c := range n.Children {
+			if c.IsText() {
+				l := c.Size()
+				if end && idx == pos && i > 0 && !n.Children[i-1].IsText() {
+					return &FlatGap{Parent: n, Child: i}
+				}
+				if idx >= pos && idx <= pos+l {
+					k, ok := charIndexOf(c.Chars, idx-pos)
+					if !ok {
+						bad = true
+					}
+					return &FlatGap{Parent: n, Text: c, Offset: k}
+				}
+				pos += l
+				continue
+			}
+			if idx == pos {
+				return &FlatGap{Parent: n, Child: i}
+			}
+			s := c.Size()
+			if idx < pos+s {
+				return locate(c, idx-pos-1)
+			}
+			pos += s
+		}
+		return &FlatGap{Parent: n, Child: len(n.Children)}
+	}
+	g := locate(v.Root, index)
+	if bad {
+		return nil, fmt.Errorf("%w: %d is inside a surrogate pair", ErrFlatIndexOutOfRange, index)
+	}
+	return g, nil
+}
+
+// charIndexOf maps a UTF-16 offset in a text node to a character index
+// (false: the offset is inside a surrogate pair).
+func charIndexOf(chars []*FlatTok, units int) (int, bool) {
+	u, k := 0, 0
+	for u < units && k < len(chars) {
+		u += utf16.RuneLen(chars[k].Token.Char)
+		k++
+	}
+	return k, u == units
+}
+
+// unitsOf is the UTF-16 length of the first n characters.
+func unitsOf(chars []*FlatTok, n int) int {
+	u := 0
+	for _, c := range chars[:n] {
+		u += utf16.RuneLen(c.Token.Char)
+	}
+	return u
+}
+
+// TokBefore is the last live token before the subtree of n (nil: none).
+func (v *FlatView) TokBefore(n *FlatNode) *FlatTok {
+	first := v.FirstTok(n)
+	if first == nil {
+		// an empty virtual node: the last token before it is the one before
+		// its next sibling, or its parent's last one
+		return v.lastOfPrefix(n)
+	}
+	if first.Seq == 0 {
+		return nil
+	}
+	return v.Toks[first.Seq-1]
+}
+
+// FirstTok is the first live token of the subtree of n (nil: none).
+func (v *FlatView) FirstTok(n *FlatNode) *FlatTok {
+	if n.Marker != nil {
+		return n.Marker
+	}
+	if len(n.Chars) > 0 {
+		return n.Chars[0]
+	}
+	for _, c := range n.Children {
+		if t := v.FirstTok(c); t != nil {
+			return t
+		}
+	}
+	return nil
+}
+
+func (v *FlatView) lastOfPrefix(n *FlatNode) *FlatTok {
+	p := n.Parent
+	if p == nil {
+		return nil
+	}
+	i := slices.Index(p.Children, n)
+	for j := i - 1; j >= 0; j-- {
+		if p.Children[j].last != nil {
+			return p.Children[j].last
+		}
+	}
+	if p.Marker != nil {
+		return p.Marker
+	}
+	return v.lastOfPrefix(p)
+}
+
+// Anchor is the last live token before the gap (nil: before every token).
+func (v *FlatView) Anchor(g *FlatGap) *FlatTok {
+	if g.Text != nil {
+		if g.Offset > 0 {
+			return g.Text.Chars[g.Offset-1]
+		}
+		if g.Text.Marker != nil {
+			return g.Text.Marker
+		}
+		return v.TokBefore(g.Text)
+	}
+	if g.Child == 0 {
+		if g.Parent.Marker != nil {
+			return g.Parent.Marker
+		}
+		if g.Parent.Parent == nil {
+			return nil
+		}
+		return v.TokBefore(g.Parent)
+	}
+	prev := g.Parent.Children[g.Child-1]
+	if prev.last != nil {
+		return prev.last
+	}
+	return v.lastOfPrefix(prev)
+}
+
+// PosAfter is the RGA position right after tok (the head when nil).
+func (v *FlatView) PosAfter(tok *FlatTok) *RGATreeSplitNodePos {
+	if tok == nil {
+		return NewRGATreeSplitNodePos(v.head.id, 0)
+	}
+	return tok.After()
+}
+
+// IndexOf is the Tree index right before n's open tag (or its first
+// character for a text node).
+func (v *FlatView) IndexOf(n *FlatNode) int {
+	idx := 0
+	for c := n; c.Parent != nil; c = c.Parent {
+		for _, s := range c.Parent.Children {
+			if s == c {
+				break
+			}
+			idx += s.Size()
+		}
+		if c.Parent.Parent != nil {
+			idx++
+		}
+	}
+	return idx
+}
+
+// Walk visits every node in document order.
+func (v *FlatView) Walk(fn func(n *FlatNode)) {
+	var walk func(n *FlatNode)
+	walk = func(n *FlatNode) {
+		fn(n)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(v.Root)
+}

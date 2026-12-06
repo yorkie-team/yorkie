@@ -86,6 +86,8 @@ func gcParentsAreComparable() {
 	comparableGCParent[*TextValue](nil)
 	comparableGCParent[*RGATreeList](nil)
 	comparableGCParent[*RGATreeSplit[*TextValue]](nil)
+	comparableGCParent[*FlatTree](nil)
+	comparableGCParent[*RGATreeSplit[*FlatTokens]](nil)
 }
 
 var _ = gcParentsAreComparable
@@ -234,6 +236,13 @@ func (r *Root) registerInternalGCPairs(element Element) {
 		case *Tree:
 			for _, pair := range e.GCPairs() {
 				r.RegisterGCPair(pair)
+			}
+		case *FlatTree:
+			for _, pair := range e.GCPairs() {
+				r.RegisterGCPair(pair)
+			}
+			if e.HasCancelledRemovals() {
+				r.RegisterLedgerHolder(e)
 			}
 		}
 	}
