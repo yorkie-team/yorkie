@@ -37,13 +37,25 @@ const FlatTextType = "text"
 // ErrFlatIndexOutOfRange is returned for an index outside the tree.
 var ErrFlatIndexOutOfRange = errors.New("flat tree: index out of range")
 
-// FlatTok is one live token with where it lives in the RGA.
+// FlatTok is one live token with where it lives in the RGA. In the lists
+// a view keeps (a block's tokens, a text node's characters) one FlatTok
+// stands for a run of characters next to each other in one insertion
+// (count of them, from Offset): a view holds no object per character. The
+// view hands out single tokens (see tokAt).
 type FlatTok struct {
 	Node   *RGATreeSplitNode[*FlatTokens]
 	Offset int
-	Token  FlatToken
 
-	// Seq is the token's index in its block (see flatBlock).
+	// Token is the marker, or the first character of a run.
+	Token FlatToken
+
+	// count is how many tokens it stands for (1 for a marker), chars the
+	// characters of a run: a view of the run's storage, which a split
+	// shares and a ghost purge leaves as it was (see FlatTokens.toGhost).
+	count int
+	chars []FlatToken
+
+	// Seq is the index in its block of the (first) token (see flatBlock).
 	Seq int
 	blk *flatBlock
 
@@ -56,8 +68,52 @@ type FlatTok struct {
 	Level FlatLevel
 
 	// deepening is the deepening of a token inserted right after this one
-	// (see FlatView.Deepening).
+	// (see FlatView.Deepening), the same after every character of a run.
 	deepening int
+}
+
+// Len is how many tokens t stands for.
+func (t *FlatTok) Len() int {
+	return t.count
+}
+
+// tokAt is the k-th token of t: t itself when it stands for one.
+func (t *FlatTok) tokAt(k int) *FlatTok {
+	if t.count == 1 {
+		return t
+	}
+	return &FlatTok{Node: t.Node, Offset: t.Offset + k, Token: t.chars[k], count: 1, chars: t.chars[k : k+1],
+		Seq: t.Seq + k, blk: t.blk, txt: t.txt, deepening: t.deepening}
+}
+
+// lastTok is the last token of t.
+func (t *FlatTok) lastTok() *FlatTok {
+	return t.tokAt(t.count - 1)
+}
+
+// sub is the run of t's characters [from, to), t itself when that is all.
+func (t *FlatTok) sub(from, to int) *FlatTok {
+	if from == 0 && to == t.count {
+		return t
+	}
+	return &FlatTok{Node: t.Node, Offset: t.Offset + from, Token: t.chars[from], count: to - from,
+		chars: t.chars[from:to], Seq: t.Seq + from, blk: t.blk, txt: t.txt, deepening: t.deepening}
+}
+
+// units is the UTF-16 length of the first n characters of a run.
+func (t *FlatTok) units(n int) int {
+	u := 0
+	for _, c := range t.chars[:n] {
+		u += utf16.RuneLen(c.Char)
+	}
+	return u
+}
+
+// value writes the characters of a run.
+func (t *FlatTok) value(b *strings.Builder) {
+	for _, c := range t.chars {
+		b.WriteRune(c.Char)
+	}
 }
 
 // After is the RGA position right after this token.
@@ -93,10 +149,13 @@ type FlatNode struct {
 	// Marker is the open marker; nil for the root and for a virtual node.
 	Marker *FlatTok
 
-	// Chars are the characters of a text node.
-	Chars []*FlatTok
+	// runs are the characters of a text node, as runs (see FlatTok), and
+	// nChars how many there are.
+	runs   []*FlatTok
+	nChars int
 
-	// last is the last token of the node's subtree (nil: none).
+	// last is the last token of the node's subtree (nil: none), or the run
+	// it is the last character of.
 	last *FlatTok
 
 	// Col is a cell's column key ("" when none).
@@ -151,10 +210,68 @@ func (n *FlatNode) Virtual() bool { return n.Marker == nil && n.Parent != nil &&
 // Value is the text of a text node.
 func (n *FlatNode) Value() string {
 	var b strings.Builder
-	for _, c := range n.Chars {
-		b.WriteRune(c.Token.Char)
+	for _, r := range n.runs {
+		r.value(&b)
 	}
 	return b.String()
+}
+
+// CharCount is the number of characters of a text node.
+func (n *FlatNode) CharCount() int {
+	return n.nChars
+}
+
+// CharAt is the k-th character of a text node.
+func (n *FlatNode) CharAt(k int) *FlatTok {
+	i, at := n.runOf(k)
+	return n.runs[i].tokAt(at)
+}
+
+// runOf is the run of a text node the k-th character is in and where in
+// it; for k at the end, the number of runs.
+func (n *FlatNode) runOf(k int) (int, int) {
+	for i, r := range n.runs {
+		if k < r.count {
+			return i, k
+		}
+		k -= r.count
+	}
+	return len(n.runs), 0
+}
+
+// addRun puts the characters of a run at the end of a text node.
+func (n *FlatNode) addRun(r *FlatTok) {
+	n.runs = append(n.runs, r)
+	n.nChars += r.count
+}
+
+// unitsIn is the UTF-16 length of the characters [from, to) of a text
+// node, read from them alone.
+func (n *FlatNode) unitsIn(from, to int) int {
+	i, at := n.runOf(from)
+	u := 0
+	for k := from; k < to; i, at = i+1, 0 {
+		r := n.runs[i]
+		end := min(r.count, at+to-k)
+		for _, c := range r.chars[at:end] {
+			u += utf16.RuneLen(c.Char)
+		}
+		k += end - at
+	}
+	return u
+}
+
+// units is the UTF-16 length of the first k characters of a text node.
+func (n *FlatNode) units(k int) int {
+	u := 0
+	for _, r := range n.runs {
+		if k <= r.count {
+			return u + r.units(k)
+		}
+		u += r.units(r.count)
+		k -= r.count
+	}
+	return u
 }
 
 // Attrs are the attributes of an element.
@@ -178,7 +295,7 @@ func (n *FlatNode) Size() int {
 		return n.size
 	}
 	if n.IsText() {
-		return unitsOf(n.Chars, len(n.Chars))
+		return n.units(n.nChars)
 	}
 	s := 0
 	for _, c := range n.Children {
@@ -200,7 +317,12 @@ func (n *FlatNode) Path() []int {
 }
 
 // Last is the last token of n's subtree (nil: none).
-func (n *FlatNode) Last() *FlatTok { return n.last }
+func (n *FlatNode) Last() *FlatTok {
+	if n.last == nil {
+		return nil
+	}
+	return n.last.lastTok()
+}
 
 // memoSizes memoizes the size of n and its subtree.
 func memoSizes(n *FlatNode) int {
@@ -459,7 +581,7 @@ func (t *FlatTree) LiveTokens() []*FlatTok {
 		if node.removedAt != nil || tok.Ghost || !t.scopeLive(node, live) {
 			return true
 		}
-		ft := &FlatTok{Node: node, Offset: i, Token: tok, Seq: len(out), deepening: after}
+		ft := &FlatTok{Node: node, Offset: i, Token: tok, count: 1, Seq: len(out), deepening: after}
 		if tok.Marker != nil {
 			ft.Level = tok.Marker.level.Add(depth)
 		}
@@ -577,7 +699,7 @@ func (b *flatBuilder) place(typ string) *FlatNode {
 	return b.top()
 }
 
-// add puts the next token in.
+// add puts the next token in, or the next run of characters.
 func (b *flatBuilder) add(tok *FlatTok) {
 	schema := b.schema
 	if m := tok.Token.Marker; m != nil {
@@ -642,7 +764,7 @@ func (b *flatBuilder) add(tok *FlatTok) {
 		b.stack = append(b.stack, n)
 		parent = n
 	}
-	parent.Chars = append(parent.Chars, tok)
+	parent.addRun(tok)
 	tok.txt = parent
 	b.mark(tok)
 }
@@ -746,7 +868,7 @@ func (v *FlatView) gapAt(index int, end bool) (*FlatGap, error) {
 					return &FlatGap{Parent: n, Child: i}
 				}
 				if idx >= pos && idx <= pos+l {
-					k, ok := charIndexOf(c.Chars, idx-pos)
+					k, ok := charIndexOf(c, idx-pos)
 					if !ok {
 						bad = true
 					}
@@ -775,22 +897,18 @@ func (v *FlatView) gapAt(index int, end bool) (*FlatGap, error) {
 
 // charIndexOf maps a UTF-16 offset in a text node to a character index
 // (false: the offset is inside a surrogate pair).
-func charIndexOf(chars []*FlatTok, units int) (int, bool) {
+func charIndexOf(n *FlatNode, units int) (int, bool) {
 	u, k := 0, 0
-	for u < units && k < len(chars) {
-		u += utf16.RuneLen(chars[k].Token.Char)
-		k++
+	for _, r := range n.runs {
+		for _, c := range r.chars {
+			if u >= units {
+				return k, u == units
+			}
+			u += utf16.RuneLen(c.Char)
+			k++
+		}
 	}
 	return k, u == units
-}
-
-// unitsOf is the UTF-16 length of the first n characters.
-func unitsOf(chars []*FlatTok, n int) int {
-	u := 0
-	for _, c := range chars[:n] {
-		u += utf16.RuneLen(c.Token.Char)
-	}
-	return u
 }
 
 // TokBefore is the last live token before the subtree of n (nil: none).
@@ -802,11 +920,11 @@ func (v *FlatView) TokBefore(n *FlatNode) *FlatTok {
 		return v.lastOfPrefix(n)
 	}
 	if first.Seq > 0 {
-		return first.blk.toks[first.Seq-1]
+		return first.blk.tokAt(first.Seq - 1)
 	}
 	for k := v.blockIndex(first.blk) - 1; k >= 0; k-- {
 		if toks := v.blocks[k].toks; len(toks) > 0 {
-			return toks[len(toks)-1]
+			return toks[len(toks)-1].lastTok()
 		}
 	}
 	return nil
@@ -827,8 +945,8 @@ func (v *FlatView) FirstTok(n *FlatNode) *FlatTok {
 	if n.Marker != nil {
 		return n.Marker
 	}
-	if len(n.Chars) > 0 {
-		return n.Chars[0]
+	if len(n.runs) > 0 {
+		return n.runs[0].tokAt(0)
 	}
 	for _, c := range n.Children {
 		if t := v.FirstTok(c); t != nil {
@@ -847,7 +965,7 @@ func (v *FlatView) lastOfPrefix(n *FlatNode) *FlatTok {
 	i := slices.Index(kids, n)
 	for j := i - 1; j >= 0; j-- {
 		if kids[j].last != nil {
-			return kids[j].last
+			return kids[j].Last()
 		}
 	}
 	if p.Marker != nil {
@@ -860,7 +978,7 @@ func (v *FlatView) lastOfPrefix(n *FlatNode) *FlatTok {
 func (v *FlatView) Anchor(g *FlatGap) *FlatTok {
 	if g.Text != nil {
 		if g.Offset > 0 {
-			return g.Text.Chars[g.Offset-1]
+			return g.Text.CharAt(g.Offset - 1)
 		}
 		if g.Text.Marker != nil {
 			return g.Text.Marker
@@ -878,7 +996,7 @@ func (v *FlatView) Anchor(g *FlatGap) *FlatTok {
 	}
 	prev := g.Parent.Children[g.Child-1]
 	if prev.last != nil {
-		return prev.last
+		return prev.Last()
 	}
 	return v.lastOfPrefix(prev)
 }

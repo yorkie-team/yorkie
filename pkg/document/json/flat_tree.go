@@ -354,7 +354,7 @@ func allText(nodes []*TreeNode) bool {
 
 // charsAfter tells whether characters of the gap's text node follow it.
 func charsAfter(g *crdt.FlatGap) bool {
-	return g.Text != nil && g.Offset < len(g.Text.Chars)
+	return g.Text != nil && g.Offset < g.Text.CharCount()
 }
 
 // flatContent translates the inserted nodes at gap g.

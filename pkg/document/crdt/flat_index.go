@@ -59,7 +59,8 @@ import (
 type flatBlock struct {
 	// start is the unit (the index in the RGA's live content, dead scopes
 	// and ghost characters included) the block starts at; len the units it
-	// spans.
+	// spans. toks are its live tokens, characters by runs (see FlatTok),
+	// each with the index of its (first) token (Seq).
 	start, len int
 	toks       []*FlatTok
 	nodes      []*FlatNode
@@ -78,6 +79,43 @@ type flatBlock struct {
 	// coupled tells that its nodes depend on other blocks (see
 	// flatBuilder.coupled).
 	coupled bool
+}
+
+// count is the number of live tokens of the block.
+func (b *flatBlock) count() int {
+	if len(b.toks) == 0 {
+		return 0
+	}
+	last := b.toks[len(b.toks)-1]
+	return last.Seq + last.count
+}
+
+// entry is the index in toks of what holds the token of index seq (the
+// number of entries for seq at the end).
+func (b *flatBlock) entry(seq int) int {
+	i := sort.Search(len(b.toks), func(i int) bool { return b.toks[i].Seq > seq }) - 1
+	if i < 0 || seq >= b.toks[i].Seq+b.toks[i].count {
+		return len(b.toks)
+	}
+	return i
+}
+
+// tokAt is the token of index seq.
+func (b *flatBlock) tokAt(seq int) *FlatTok {
+	e := b.toks[b.entry(seq)]
+	return e.tokAt(seq - e.Seq)
+}
+
+// renumber gives the entries of b from i on their indexes and the block.
+func (b *flatBlock) renumber(i int) {
+	seq := 0
+	if i > 0 {
+		seq = b.toks[i-1].Seq + b.toks[i-1].count
+	}
+	for _, x := range b.toks[i:] {
+		x.Seq, x.blk = seq, b
+		seq += x.count
+	}
 }
 
 // flatScope is a scope a block's run lies in and whether it was live.
@@ -594,9 +632,12 @@ type flatCollector struct {
 	cur    *flatBlock
 
 	// toks are the tokens of every block read, each block's a part of it
-	// from its first (at).
+	// from its first (at), and seq the number of tokens of the current
+	// block. A character next to the run before it in one insertion, with
+	// the same deepening after it, joins the run.
 	toks []*FlatTok
 	at   int
+	seq  int
 
 	// own are the scoped markers of the current block, live the scopes
 	// known live or dead.
@@ -613,6 +654,7 @@ func (c *flatCollector) begin(first *RGATreeSplitNodeID) {
 	c.cur = &flatBlock{start: c.u, first: first, deep: c.d.clone()}
 	c.blocks = append(c.blocks, c.cur)
 	c.own = nil
+	c.seq = 0
 }
 
 // seal gives the current block its tokens.
@@ -683,11 +725,32 @@ func (c *flatCollector) node(node *RGATreeSplitNode[*FlatTokens], off int) bool 
 		}
 		c.inScope(scope, node.value.Scope, true)
 		c.d.step(node, i, tok, depth)
-		c.toks = append(c.toks, &FlatTok{Node: node, Offset: i, Token: tok, Seq: len(c.toks) - c.at,
-			Level: level, deepening: len(c.d.count), blk: c.cur})
+		c.add(node, i, tok, level)
 		c.u++
 	}
 	return false
+}
+
+// add puts a live token of the current block in, a character in the run
+// before it when it can join it.
+func (c *flatCollector) add(node *RGATreeSplitNode[*FlatTokens], i int, tok FlatToken, level FlatLevel) {
+	deepening := len(c.d.count)
+	if tok.Marker == nil && len(c.toks) > c.at {
+		if r := c.toks[len(c.toks)-1]; r.Token.Marker == nil && r.Node == node &&
+			r.Offset+r.count == i && r.deepening == deepening {
+			r.count++
+			r.chars = node.value.Tokens[r.Offset : i+1 : i+1]
+			c.seq++
+			return
+		}
+	}
+	x := &FlatTok{Node: node, Offset: i, Token: tok, count: 1, Seq: c.seq, Level: level,
+		deepening: deepening, blk: c.cur}
+	if tok.Marker == nil {
+		x.chars = node.value.Tokens[i : i+1 : i+1]
+	}
+	c.toks = append(c.toks, x)
+	c.seq++
 }
 
 // marker starts a block at a block-start marker, or stops before it; true:
@@ -870,6 +933,7 @@ func flatSignature(v *FlatView) string {
 			b.WriteString("-")
 			return
 		}
+		x = x.lastTok()
 		fmt.Fprintf(&b, "%s/%s/%d", x.ID().key(), x.Level, x.deepening)
 	}
 	var walk func(n *FlatNode)
@@ -897,8 +961,8 @@ func flatSignature(v *FlatView) string {
 		}
 		if n.IsText() {
 			b.WriteString("\"")
-			for _, c := range n.Chars {
-				tok(c)
+			for k := range n.nChars {
+				tok(n.CharAt(k))
 				b.WriteString(",")
 			}
 			b.WriteString("\"")
@@ -922,12 +986,17 @@ func flatSignature(v *FlatView) string {
 func flatBlockTokens(v *FlatView) string {
 	var all []*FlatTok
 	for _, b := range v.blocks {
-		for i, x := range b.toks {
-			if x.Seq != i || x.blk != b {
+		seq := 0
+		for _, x := range b.toks {
+			if x.Seq != seq || x.blk != b || x.count < 1 || (x.Token.Marker != nil && x.count != 1) ||
+				(x.Token.Marker == nil && len(x.chars) != x.count) {
 				return "bad block index"
 			}
+			for k := range x.count {
+				all = append(all, x.tokAt(k))
+			}
+			seq += x.count
 		}
-		all = append(all, b.toks...)
 	}
 	return flatTokenSignature(all)
 }

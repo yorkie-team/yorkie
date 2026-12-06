@@ -407,13 +407,19 @@ func (z *FlatTokens) Split(offset int) RGATreeSplitValue {
 func (z *FlatTokens) additiveSize() {}
 
 // toGhost drops the characters (GC). Markers stay: their attributes are LWW
-// registers a concurrent write may still change.
+// registers a concurrent write may still change. The run gets new storage:
+// a view keeps the characters it shows as a view of the old one (see
+// FlatTok), which a view not yet updated may still read.
 func (z *FlatTokens) toGhost() {
+	tokens := make([]FlatToken, len(z.Tokens))
 	for i, t := range z.Tokens {
 		if t.Marker == nil {
-			z.Tokens[i] = FlatToken{Ghost: true}
+			tokens[i] = FlatToken{Ghost: true}
+		} else {
+			tokens[i] = t
 		}
 	}
+	z.Tokens = tokens
 	z.Ghost = true
 }
 

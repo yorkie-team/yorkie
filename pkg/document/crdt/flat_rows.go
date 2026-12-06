@@ -89,14 +89,12 @@ func (t *FlatTree) updateRows(base *FlatView, lo, hi, delta int, rootType string
 	if run == nil {
 		return flatRowBail("collect")
 	}
-	s0, s1 := startTok.Seq, len(tb.toks)
-	if endTok != nil {
-		s1 = endTok.Seq
-	}
-	if tb.toks[s0] != startTok || (endTok != nil && tb.toks[s1] != endTok) {
+	s0 := startTok.Seq
+	e0, e1, ok := rowEntries(tb, startTok, endTok)
+	if !ok {
 		return flatRowBail("seq")
 	}
-	if r := t.rowMarkers(tb, s0, s1, run, g, level); r != "" {
+	if r := t.rowMarkers(tb, e0, e1, run, g, level); r != "" {
 		return flatRowBail(r)
 	}
 	table2, built, r := t.buildRows(table, run, s0, g, level, rootType)
@@ -142,15 +140,26 @@ func (t *FlatTree) updateRows(base *FlatView, lo, hi, delta int, rootType string
 		}
 		nb.ext = ext
 	}
-	nb.toks = slices.Concat(tb.toks[:s0], run.toks, tb.toks[s1:])
-	for i, x := range nb.toks {
-		x.Seq, x.blk = i, nb
-	}
+	nb.toks = slices.Concat(tb.toks[:e0], run.toks, tb.toks[e1:])
+	nb.renumber(0)
 	v := t.replaceBlocks(base, k, k+1, []*flatBlock{nb}, delta, rootType)
 	if v != nil {
 		countFlatIndex(func(c *FlatIndexCounts) { c.Rows++ })
 	}
 	return v
+}
+
+// rowEntries is where the rows from the one of startTok to the one before
+// endTok's (nil: to the end) are in the block's entries: [e0, e1).
+func rowEntries(tb *flatBlock, startTok, endTok *FlatTok) (int, int, bool) {
+	e0, e1 := tb.entry(startTok.Seq), len(tb.toks)
+	if endTok != nil {
+		e1 = tb.entry(endTok.Seq)
+	}
+	if e0 >= len(tb.toks) || tb.toks[e0] != startTok || (endTok != nil && (e1 >= len(tb.toks) || tb.toks[e1] != endTok)) {
+		return 0, 0, false
+	}
+	return e0, e1, true
 }
 
 // rowBlock is the table block a change in units [lo, hi] is inside, with
@@ -281,12 +290,12 @@ func (t *FlatTree) stateAt(b *flatBlock, tok *FlatTok) (flatDeepening, bool) {
 }
 
 // rowMarkers checks the markers of the rows read again (run) against the
-// tokens they replace (tb.toks[s0:s1]): none made for a virtual node, none
+// tokens they replace (the entries tb.toks[e0:e1]): none made for a virtual node, none
 // at the rows' level or above but rows, and no run of another row in the
 // scope of a marker the change made or removed. It returns why not, or "".
-func (t *FlatTree) rowMarkers(tb *flatBlock, s0, s1 int, run *flatBlock, g *FlatGrid, level FlatLevel) string {
+func (t *FlatTree) rowMarkers(tb *flatBlock, e0, e1 int, run *flatBlock, g *FlatGrid, level FlatLevel) string {
 	old := map[string]bool{}
-	for _, x := range tb.toks[s0:s1] {
+	for _, x := range tb.toks[e0:e1] {
 		if x.Token.Marker != nil {
 			old[x.ID().key()] = true
 		}
@@ -316,8 +325,8 @@ func (t *FlatTree) rowMarkers(tb *flatBlock, s0, s1 int, run *flatBlock, g *Flat
 		return ""
 	}
 	for i := 1; i < len(tb.toks); i++ {
-		if i == s0 {
-			i = s1
+		if i == e0 {
+			i = e1
 		}
 		if i >= len(tb.toks) {
 			break
@@ -340,8 +349,10 @@ func (t *FlatTree) buildRows(
 	fake.Children = []*FlatNode{table2}
 	b := newFlatBuilder(t.schema, fake)
 	b.stack = append(b.stack, table2)
-	for i, x := range run.toks {
-		x.Seq = s0 + i
+	seq := s0
+	for _, x := range run.toks {
+		x.Seq = seq
+		seq += x.count
 		b.add(x)
 	}
 	built := table2.Children

@@ -51,10 +51,11 @@ type flatRun struct {
 	start, end int
 }
 
-// holds tells whether the runs hold the token of the given id.
-func (h *flatTextHint) holds(id *RGATreeSplitNodeID) bool {
+// holdsAt tells whether the runs hold the token at offset of node.
+func (h *flatTextHint) holdsAt(node *RGATreeSplitNode[*FlatTokens], offset int) bool {
+	at := node.id.offset + offset
 	for _, r := range h.removed {
-		if r.createdAt.Compare(id.createdAt) == 0 && id.offset >= r.start && id.offset < r.end {
+		if r.createdAt.Compare(node.id.createdAt) == 0 && at >= r.start && at < r.end {
 			return true
 		}
 	}
@@ -131,6 +132,10 @@ func textOf(tok *FlatTok) *FlatNode {
 // copied with the change, the block's token list and the starts of the
 // blocks after it are updated, and nothing is read again. It gives up
 // (nil) on anything else, and the blocks are rebuilt instead.
+//
+// The runs the change cuts are replaced by new ones (the part before it,
+// the inserted run, the part after it), in the text node and the block
+// alike; the runs it does not touch are kept.
 func (t *FlatTree) patchText(base *FlatView, h *flatTextHint, delta, total int, rootType string) *FlatView {
 	r := h.n - delta
 	if r < 0 || (h.n == 0 && r == 0) || r != h.nRemoved {
@@ -155,7 +160,7 @@ func (t *FlatTree) patchText(base *FlatView, h *flatTextHint, delta, total int, 
 		return nil
 	}
 	b := blocks[bi]
-	if b.len != len(b.toks) || probe >= b.start+b.len || from+r > b.start+b.len {
+	if b.len != b.count() || probe >= b.start+b.len || from+r > b.start+b.len {
 		return nil // dead scopes or ghosts in it, or it reaches out
 	}
 	at := from - b.start
@@ -168,12 +173,21 @@ func (t *FlatTree) patchText(base *FlatView, h *flatTextHint, delta, total int, 
 		return nil
 	}
 
+	// the runs the change replaces in the text node, and in the block
+	oldR := text.runs
+	lo, cut, ea, repl, ok := patchedRuns(b, text, k0, r, added)
+	if !ok {
+		return nil
+	}
+
 	// copy the text node and its ancestors with the change
-	removed := b.toks[at : at+r]
-	du := unitsOf(added, len(added)) - unitsOf(removed, len(removed))
-	oldC := text.Chars
-	newC := slices.Concat(oldC[:k0], added, oldC[k0+r:])
-	oldLast, newLast := oldC[len(oldC)-1], newC[len(newC)-1]
+	du := 0
+	if added != nil {
+		du = added.units(added.count)
+	}
+	du -= text.unitsIn(k0, k0+r)
+	newR := slices.Concat(oldR[:lo], repl, oldR[cut:])
+	oldLast, newLast := oldR[len(oldR)-1], newR[len(newR)-1]
 	cp := func(n *FlatNode) *FlatNode {
 		m := *n
 		if m.last == oldLast {
@@ -183,7 +197,7 @@ func (t *FlatTree) patchText(base *FlatView, h *flatTextHint, delta, total int, 
 		return &m
 	}
 	text2 := cp(text)
-	text2.Chars, text2.last = newC, newLast
+	text2.runs, text2.nChars, text2.last = newR, text.nChars-r+h.n, newLast
 	child, child2 := text, text2
 	var copies []*FlatNode
 	for p := text.Parent; p != nil && p.Parent != nil; p = p.Parent {
@@ -211,7 +225,7 @@ func (t *FlatTree) patchText(base *FlatView, h *flatTextHint, delta, total int, 
 
 	// nothing changed so far but new nodes: commit
 	text.next = text2
-	for _, x := range added {
+	for _, x := range repl {
 		x.txt = text2
 	}
 	for _, p2 := range copies {
@@ -229,15 +243,57 @@ func (t *FlatTree) patchText(base *FlatView, h *flatTextHint, delta, total int, 
 	}
 	b.nodes = slices.Clone(b.nodes)
 	b.nodes[ni] = child2
-	b.toks = slices.Replace(b.toks, at, at+r, added...)
-	for i := at; i < len(b.toks); i++ {
-		b.toks[i].Seq = i
-	}
+	b.toks = slices.Concat(b.toks[:ea], repl, b.toks[ea+cut-lo:])
+	b.renumber(ea)
 	b.len += delta
 	for _, x := range blocks[bi+1:] {
 		x.start += delta
 	}
 	return &FlatView{Root: root, blocks: blocks, head: t.rgaTreeSplit.InitialHead()}
+}
+
+// patchedRuns is what a change of the characters [k0, k0+r) of text, a
+// text node of block b, to added (nil: none) does to the runs: it replaces
+// text's runs [lo, cut) and the block's entries from ea, the same runs, by
+// repl, the part before the change, added and the part after it.
+func patchedRuns(b *flatBlock, text *FlatNode, k0, r int, added *FlatTok) (int, int, int, []*FlatTok, bool) {
+	oldR := text.runs
+	lo, off0 := text.runOf(k0)
+	hi, off1 := text.runOf(k0 + r)
+	cut := hi
+	if off1 > 0 {
+		cut++
+	}
+	var repl []*FlatTok
+	if off0 > 0 {
+		repl = append(repl, oldR[lo].sub(0, off0))
+	}
+	if added != nil {
+		repl = append(repl, added)
+	}
+	if off1 > 0 {
+		repl = append(repl, oldR[hi].sub(off1, oldR[hi].count))
+	}
+	// in the block, the same runs from entry ea (an insertion between two
+	// runs goes right after the anchor's)
+	var ea int
+	switch {
+	case cut > lo:
+		ea = b.entry(oldR[lo].Seq)
+	case lo > 0:
+		if ea = b.entry(oldR[lo-1].Seq); ea >= len(b.toks) || b.toks[ea] != oldR[lo-1] {
+			return 0, 0, 0, nil, false
+		}
+		ea++
+	default:
+		return 0, 0, 0, nil, false
+	}
+	for i := lo; i < cut; i++ {
+		if ea+i-lo >= len(b.toks) || b.toks[ea+i-lo] != oldR[i] {
+			return 0, 0, 0, nil, false
+		}
+	}
+	return lo, cut, ea, repl, true
 }
 
 // patchUnit is the unit of the edit in the view before: of the characters
@@ -266,7 +322,7 @@ func (t *FlatTree) patchUnit(h *flatTextHint, total int) (int, bool) {
 // tokens there, changes, with the character before the inserted ones and
 // the index in the node's characters the change starts at.
 func patchedText(b *flatBlock, at, r int, h *flatTextHint) (*FlatNode, *FlatTok, int, bool) {
-	if at+r > len(b.toks) {
+	if at+r > b.count() {
 		return nil, nil, 0, false
 	}
 	var text *FlatNode
@@ -275,50 +331,59 @@ func patchedText(b *flatBlock, at, r int, h *flatTextHint) (*FlatNode, *FlatTok,
 		if at < 1 {
 			return nil, nil, 0, false
 		}
-		anchor = b.toks[at-1]
+		anchor = b.tokAt(at - 1)
 		if anchor.Token.Marker != nil {
 			return nil, nil, 0, false
 		}
 		text = textOf(anchor)
 	}
-	removed := b.toks[at : at+r]
-	for _, x := range removed {
-		if x.Token.Marker != nil || !h.holds(x.ID()) {
+	// the removed tokens [at, at+r), run by run
+	for seq := at; seq < at+r; {
+		e := b.toks[b.entry(seq)]
+		if e.Token.Marker != nil {
 			return nil, nil, 0, false
 		}
-		n := textOf(x)
+		end := min(e.Seq+e.count, at+r)
+		for k := seq; k < end; k++ {
+			if !h.holdsAt(e.Node, e.Offset+k-e.Seq) {
+				return nil, nil, 0, false
+			}
+		}
+		n := textOf(e)
 		if n == nil || (text != nil && n != text) {
 			return nil, nil, 0, false
 		}
 		text = n
+		seq = end
 	}
-	if text == nil || text.Parent == nil || len(text.Chars) == 0 {
+	if text == nil || text.Parent == nil || text.nChars == 0 {
 		return nil, nil, 0, false
 	}
-	chars := text.Chars
-	first := chars[0].Seq
+	// the characters of the text node and of the block line up: the ones
+	// at the ends of the change are the block's
+	first := text.runs[0].Seq
 	var k0 int
 	if anchor != nil {
 		k0 = anchor.Seq - first + 1
-		if k0 < 1 || k0 > len(chars) || chars[k0-1] != anchor {
+		if k0 < 1 || k0 > text.nChars || text.CharAt(k0-1).Seq != anchor.Seq {
 			return nil, nil, 0, false
 		}
 	} else {
-		k0 = removed[0].Seq - first
+		k0 = at - first
 	}
-	if r > 0 && (k0 < 0 || k0+r > len(chars) || chars[k0] != removed[0] || chars[k0+r-1] != removed[r-1]) {
+	if r > 0 && (k0 < 0 || k0+r > text.nChars || text.CharAt(k0).Seq != at || text.CharAt(k0+r-1).Seq != at+r-1) {
 		return nil, nil, 0, false
 	}
-	if len(chars)-r+h.n == 0 {
+	if text.nChars-r+h.n == 0 {
 		return nil, nil, 0, false
 	}
 	return text, anchor, k0, true
 }
 
-// patchedChars are the characters an edit puts in block b after anchor,
-// with the deepening the walk gives them: the anchor's, the inserted run
-// coming right after it.
-func (t *FlatTree) patchedChars(b *flatBlock, h *flatTextHint, anchor *FlatTok, delta int) ([]*FlatTok, bool) {
+// patchedChars is the run of characters an edit puts in block b after
+// anchor, with the deepening the walk gives them: the anchor's, the
+// inserted run coming right after it (nil: none).
+func (t *FlatTree) patchedChars(b *flatBlock, h *flatTextHint, anchor *FlatTok, delta int) (*FlatTok, bool) {
 	if h.n == 0 {
 		return nil, true
 	}
@@ -347,9 +412,7 @@ func (t *FlatTree) patchedChars(b *flatBlock, h *flatTextHint, anchor *FlatTok, 
 			return nil, false
 		}
 	}
-	added := make([]*FlatTok, len(node.value.Tokens))
-	for i, tok := range node.value.Tokens {
-		added[i] = &FlatTok{Node: node, Offset: i, Token: tok, deepening: anchor.deepening, blk: b}
-	}
-	return added, true
+	tokens := node.value.Tokens
+	return &FlatTok{Node: node, Offset: 0, Token: tokens[0], count: h.n, chars: tokens[:h.n:h.n],
+		deepening: anchor.deepening, blk: b}, true
 }

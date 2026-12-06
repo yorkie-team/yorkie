@@ -115,7 +115,7 @@ func (v *FlatView) IndexToPath(index int) ([]int, error) {
 	}
 	switch {
 	case g.Text != nil && g.Text.Size() > 0:
-		path = append(path, sizeOfNodes(before)+unitsOf(g.Text.Chars, g.Offset))
+		path = append(path, sizeOfNodes(before)+g.Text.units(g.Offset))
 	case allText(kids):
 		path = append(path, sizeOfNodes(before))
 	default:
