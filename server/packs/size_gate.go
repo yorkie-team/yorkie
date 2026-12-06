@@ -65,6 +65,14 @@ func canGrow(cn *change.Change) bool {
 			if len(o.Contents()) == 0 && o.SplitLevel() == 0 && revived == 0 {
 				continue
 			}
+		case *operations.FlatTreeEdit:
+			revived := len(o.RestoreSpans())
+			if o.RestoreMode() == crdt.RestoreModeRetombstone {
+				revived = len(o.RetombstoneSpans())
+			}
+			if (o.Content() == nil || o.Content().Len() == 0) && revived == 0 {
+				continue
+			}
 		}
 		return true
 	}

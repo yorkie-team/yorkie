@@ -41,6 +41,9 @@ func TestCanGrow(t *testing.T) {
 			r.SetNewTree("tree", json.TreeNode{Type: "doc", Children: []json.TreeNode{
 				{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "ab"}}},
 			}})
+			r.SetNewFlatTree("flat", json.TreeNode{Type: "doc", Children: []json.TreeNode{
+				{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "ab"}}},
+			}})
 			r.SetNewCounter("cnt", 0)
 			return nil
 		}))
@@ -64,6 +67,15 @@ func TestCanGrow(t *testing.T) {
 			r.GetTree("tree").Edit(1, 1, &json.TreeNode{Type: "text", Value: "x"}, 0)
 		}, true},
 		{"tree delete", func(r *json.Object, _ *presence.Presence) { r.GetTree("tree").Edit(1, 2, nil, 0) }, false},
+		{"flat tree insert", func(r *json.Object, _ *presence.Presence) {
+			r.GetFlatTree("flat").Edit(1, 1, &json.TreeNode{Type: "text", Value: "x"}, 0)
+		}, true},
+		{"flat tree delete", func(r *json.Object, _ *presence.Presence) {
+			r.GetFlatTree("flat").Edit(1, 2, nil, 0)
+		}, false},
+		{"flat tree style", func(r *json.Object, _ *presence.Presence) {
+			r.GetFlatTree("flat").Style(0, 1, map[string]string{"b": "1"})
+		}, true},
 		{"counter", func(r *json.Object, _ *presence.Presence) { r.GetCounter("cnt").Increase(1) }, true},
 		{"presence only", func(_ *json.Object, p *presence.Presence) { p.Set("cursor", "1") }, false},
 	}
@@ -89,6 +101,7 @@ func TestCanGrowReadsTheSpansItsModeRevives(t *testing.T) {
 	at := time.NewTicket(1, 0, time.InitialActorID)
 	treeSpans := []*crdt.TreeRestoreSpan{{ID: crdt.NewTreeNodeID(at, 0), NodeType: "p"}}
 	textSpans := []*crdt.RestoreSpan{{}}
+	flatSpans := []*crdt.FlatRestoreSpan{{CreatedAt: at, Start: 0, End: 0, Value: crdt.NewFlatTokens(nil, nil)}}
 	changeOf := func(op operations.Operation) *change.Change {
 		id := change.NewID(1, 0, 1, time.InitialActorID, time.NewVersionVector())
 		return change.New(id, "", []operations.Operation{op}, nil)
@@ -118,5 +131,14 @@ func TestCanGrowReadsTheSpansItsModeRevives(t *testing.T) {
 		assert.Equal(t, tc.grows, canGrow(changeOf(tree)), "tree: %s", tc.name)
 		text := operations.NewRestoreEdit(at, textPos, textPos, at, xr, tc.mode, xt)
 		assert.Equal(t, tc.grows, canGrow(changeOf(text)), "text: %s", tc.name)
+		var fr, ft []*crdt.FlatRestoreSpan
+		if tc.restore {
+			fr = flatSpans
+		}
+		if tc.retomb {
+			ft = flatSpans
+		}
+		flat := operations.NewFlatTreeEdit(at, textPos, textPos, nil, at, fr, tc.mode, ft)
+		assert.Equal(t, tc.grows, canGrow(changeOf(flat)), "flat tree: %s", tc.name)
 	}
 }
