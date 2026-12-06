@@ -261,3 +261,70 @@ func TestFlatIndexDeepening(t *testing.T) {
 		})
 	})
 }
+
+// tableRules is a view schema with tables of rows of cells of paragraphs.
+var tableRules = []json.FlatTreeRule{
+	{NodeType: "root", Content: "block*"},
+	{NodeType: "p", Content: "text*", Group: "block"},
+	{NodeType: "table", Content: "tr+", Group: "block", TableRole: crdt.FlatTableRoleTable},
+	{NodeType: "tr", Content: "td+", TableRole: crdt.FlatTableRoleRow},
+	{NodeType: "td", Content: "p+", TableRole: crdt.FlatTableRoleCell},
+}
+
+// TestFlatIndexTableRows checks that a change inside a table rebuilds the
+// rows it is in, and gives the table back whole where its rows do not do.
+func TestFlatIndexTableRows(t *testing.T) {
+	const rows, cols = 6, 3
+	table := json.TreeNode{Type: "table"}
+	for range rows {
+		tr := json.TreeNode{Type: "tr"}
+		for range cols {
+			tr.Children = append(tr.Children, json.TreeNode{Type: "td", Children: []json.TreeNode{{Type: "p",
+				Children: []json.TreeNode{{Type: "text", Value: "ab"}}}}})
+		}
+		table.Children = append(table.Children, tr)
+	}
+	para := json.TreeNode{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "xy"}}}
+	init := json.TreeNode{Type: "root", Children: []json.TreeNode{para, table, para}}
+	// <p>xy</p> is 4; a cell <td><p>ab</p></td> 6, a row <tr> 3 cells </tr> 20
+	cell := func(r, c int) int { return 4 + 1 + 20*r + 1 + 6*c + 2 }
+
+	withFlatViewCheck(t, func() {
+		d1 := flatIndexDoc(t, 1, init, tableRules)
+		d2 := document.New("flat-index")
+		d2.SetActor(time.ActorID{2})
+		deliverEncoded(t, d1, d2)
+		_ = flatXML(d2, "f")
+
+		flatUpdate(t, d1, func(tr *json.FlatTree) {
+			tr.Edit(cell(2, 1)+1, cell(2, 1)+1, &json.TreeNode{Type: "text", Value: "k"}, 0)
+		})
+		flatUpdate(t, d1, func(tr *json.FlatTree) { tr.Edit(cell(3, 0)+1, cell(3, 0)+1, nil, 1) })
+		flatUpdate(t, d2, func(tr *json.FlatTree) {
+			tr.Edit(cell(4, 2), cell(4, 2)+2, nil, 0)
+		})
+		// a row put in after the second
+		flatUpdate(t, d2, func(tr *json.FlatTree) {
+			tr.Edit(4+1+20*2, 4+1+20*2, &json.TreeNode{Type: "tr", Children: []json.TreeNode{
+				{Type: "td", Children: []json.TreeNode{{Type: "p"}}},
+			}}, 0)
+		})
+		deliverEncoded(t, d1, d2)
+		deliverEncoded(t, d2, d1)
+		assert.Equal(t, flatXML(d1, "f"), flatXML(d2, "f"))
+		// across two rows, and the undos
+		flatUpdate(t, d1, func(tr *json.FlatTree) { tr.Edit(cell(0, 2)+1, cell(1, 0)+1, nil, 0) })
+		for range 3 {
+			require.NoError(t, d1.Undo())
+			tr := d1.Root().GetFlatTree("f")
+			require.Equal(t, tr.FlatView(tr.RootType()).ToXML(), tr.ToXML())
+		}
+		// a cell put in the first row: a new column, the whole table
+		flatUpdate(t, d1, func(tr *json.FlatTree) {
+			tr.Edit(4+2, 4+2, &json.TreeNode{Type: "td", Children: []json.TreeNode{{Type: "p"}}}, 0)
+		})
+		st := crdt.FlatIndexStats()
+		assert.Positive(t, st.Rows, "rows rebuilt alone: %+v", st)
+		assert.Positive(t, st.RowBail["columns"], "a new column rebuilds the table: %+v", st)
+	})
+}

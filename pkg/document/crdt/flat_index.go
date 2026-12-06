@@ -116,6 +116,11 @@ type FlatIndexCounts struct {
 	Notes         map[string]int `json:"notes"`
 	RebuiltBlocks int            `json:"rebuiltBlocks"`
 
+	// Rows counts the views made by rebuilding table rows only, RowBail
+	// why that gave up.
+	Rows    int            `json:"rows"`
+	RowBail map[string]int `json:"rowBail"`
+
 	// Checked and Mismatches count the views compared with a one-pass
 	// build in check mode and the ones that differed; Example is the first.
 	Checked    int    `json:"checked"`
@@ -125,7 +130,7 @@ type FlatIndexCounts struct {
 
 var (
 	flatIndexMu     sync.Mutex
-	flatIndexCounts = FlatIndexCounts{Reasons: map[string]int{}, Notes: map[string]int{}}
+	flatIndexCounts = FlatIndexCounts{Reasons: map[string]int{}, Notes: map[string]int{}, RowBail: map[string]int{}}
 	flatViewCheck   = os.Getenv("FLAT_VIEW_CHECK") != ""
 )
 
@@ -134,7 +139,7 @@ func FlatIndexStats() FlatIndexCounts {
 	flatIndexMu.Lock()
 	defer flatIndexMu.Unlock()
 	c := flatIndexCounts
-	c.Reasons, c.Notes = maps.Clone(c.Reasons), maps.Clone(c.Notes)
+	c.Reasons, c.Notes, c.RowBail = maps.Clone(c.Reasons), maps.Clone(c.Notes), maps.Clone(c.RowBail)
 	return c
 }
 
@@ -142,7 +147,7 @@ func FlatIndexStats() FlatIndexCounts {
 func ResetFlatIndexStats() {
 	flatIndexMu.Lock()
 	defer flatIndexMu.Unlock()
-	flatIndexCounts = FlatIndexCounts{Reasons: map[string]int{}, Notes: map[string]int{}}
+	flatIndexCounts = FlatIndexCounts{Reasons: map[string]int{}, Notes: map[string]int{}, RowBail: map[string]int{}}
 }
 
 // SetFlatViewCheck turns check mode on or off (see the note above).
@@ -324,6 +329,10 @@ func (t *FlatTree) updateView(c *flatViewCache, rootType string) *FlatView {
 		flatIndexReason("outside scope")
 		return nil
 	}
+	// a change inside one table: rebuild its rows only
+	if v := t.updateRows(c.view, lo, hi, delta, rootType); v != nil {
+		return v
+	}
 	for {
 		// The rebuild stops at the first kept block whose first token is
 		// at the unit it had (moved by the change) with the deepening state
@@ -346,14 +355,14 @@ func (t *FlatTree) updateView(c *flatViewCache, rootType string) *FlatView {
 		var res []*flatBlock
 		var stopped bool
 		if a == 0 {
-			res, _, stopped = t.collect(rga.initialHead.next, 0, 0, flatDeepening{}, stop)
+			res, _, stopped = t.collect(rga.initialHead.next, 0, 0, flatDeepening{}, stop, nil)
 		} else {
 			node, off, err := t.unitAt(blocks[a].start)
 			if err != nil {
 				flatIndexReason("position")
 				return nil
 			}
-			res, _, stopped = t.collect(node, off, blocks[a].start, blocks[a].deep.clone(), stop)
+			res, _, stopped = t.collect(node, off, blocks[a].start, blocks[a].deep.clone(), stop, nil)
 		}
 		// the first token there no longer starts a block: start one earlier
 		if a > 0 && len(res) > 0 && res[0].first == nil && len(res[0].toks) > 0 {
@@ -368,24 +377,106 @@ func (t *FlatTree) updateView(c *flatViewCache, rootType string) *FlatView {
 			t.buildBlock(b, rootType)
 		}
 		countFlatIndex(func(c *FlatIndexCounts) { c.RebuiltBlocks += len(res) })
-		var suffix []*flatBlock
-		if stopped {
-			suffix = blocks[k:]
+		if !stopped {
+			k = len(blocks)
 		}
-		next := make([]*flatBlock, 0, a+len(res)+len(suffix))
-		next = append(append(next, blocks[:a]...), res...)
-		next = append(next, suffix...)
-		v := t.assemble(next, rootType)
+		v := t.replaceBlocks(c.view, a, k, res, delta, rootType)
 		if v == nil {
 			flatIndexReason("coupled")
-			return nil
-		}
-		// commit: the kept blocks after the change moved by it
-		for _, b := range suffix {
-			b.start += delta
 		}
 		return v
 	}
+}
+
+// replaceBlocks is the view of base with its blocks [a, k) replaced by
+// res, the blocks from k moved by delta units.
+func (t *FlatTree) replaceBlocks(base *FlatView, a, k int, res []*flatBlock, delta int, rootType string) *FlatView {
+	blocks := base.blocks
+	next := make([]*flatBlock, 0, a+len(res)+len(blocks)-k)
+	next = append(append(next, blocks[:a]...), res...)
+	next = append(next, blocks[k:]...)
+	v := t.splice(base, next, a, k, res, rootType)
+	if v == nil {
+		if v = t.assemble(next, rootType); v == nil {
+			return nil
+		}
+	}
+	// commit: the kept blocks after the change moved by it
+	for _, b := range blocks[k:] {
+		b.start += delta
+	}
+	return v
+}
+
+// splice is the view whose root children are base's with the nodes of its
+// blocks [a, k) replaced by the nodes of res: two copies and the sizes of
+// the nodes in the window, where assemble touches every top-level node.
+// It is nil when base's root does not hold exactly its blocks' nodes or
+// assemble has more to do (a root that may be a table or empty).
+func (t *FlatTree) splice(base *FlatView, next []*flatBlock, a, k int, res []*flatBlock, rootType string) *FlatView {
+	blocks := base.blocks
+	if base.whole || base.Root.Type != rootType {
+		return nil
+	}
+	g := t.schema.grid()
+	s, w, total := 0, 0, 0
+	for i, b := range blocks {
+		switch {
+		case i < a:
+			s += len(b.nodes)
+		case i < k:
+			w += len(b.nodes)
+		}
+		total += len(b.nodes)
+	}
+	e := s + w
+	bc := base.Root.Children
+	if total != len(bc) {
+		return nil
+	}
+	size := base.Root.Size()
+	at := s
+	for i := a; i < k; i++ {
+		for _, n := range blocks[i].nodes {
+			if bc[at] != n {
+				return nil
+			}
+			size -= n.Size()
+			at++
+		}
+	}
+	fresh := 0
+	for _, b := range res {
+		if b.coupled {
+			return nil
+		}
+		for _, n := range b.nodes {
+			if g != nil && g.Table == "" && n.Type == g.Row {
+				return nil
+			}
+			fresh++
+		}
+	}
+	if len(bc)-w+fresh == 0 {
+		return nil
+	}
+	root := &FlatNode{Type: rootType, Children: make([]*FlatNode, 0, len(bc)-w+fresh)}
+	root.Children = append(root.Children, bc[:s]...)
+	for _, b := range res {
+		for _, n := range b.nodes {
+			n.Parent = root
+			root.Children = append(root.Children, n)
+			size += n.Size()
+		}
+	}
+	root.Children = append(root.Children, bc[e:]...)
+	root.size, root.sized = size, true
+	for i := len(next) - 1; i >= 0 && root.last == nil; i-- {
+		if toks := next[i].toks; len(toks) > 0 {
+			root.last = toks[len(toks)-1]
+		}
+	}
+	return &FlatView{Root: root, blocks: next, head: t.rgaTreeSplit.InitialHead()}
 }
 
 // dirtyUnits is the range of units the recorded ids are at (false: an id
@@ -448,22 +539,25 @@ func (t *FlatTree) collectAll() []*flatBlock {
 	if t.deepens || !t.deepensKnown {
 		t.deepenEnds = map[string][]*RGATreeSplitNodeID{}
 	}
-	blocks, _, _ := t.collect(t.rgaTreeSplit.initialHead.next, 0, 0, flatDeepening{}, nil)
+	blocks, _, _ := t.collect(t.rgaTreeSplit.initialHead.next, 0, 0, flatDeepening{}, nil, nil)
 	return blocks
 }
 
 // collect reads the line from token off of node, the given unit, with the
 // given deepening state (the walk's before that token) into blocks of live
 // tokens (a run in a dead scope and ghost characters take units but no
-// tokens). It stops before a block-start marker for which stop says so,
-// and returns the unit it ended at and whether it stopped.
+// tokens). It stops before a block-start marker, or the marker of id
+// stopAt (a row), for which stop says so, and returns the unit it ended at
+// and whether it stopped.
 func (t *FlatTree) collect(
 	node *RGATreeSplitNode[*FlatTokens],
 	off, unit int,
 	d flatDeepening,
 	stop func(u int, id *RGATreeSplitNodeID, d *flatDeepening) bool,
+	stopAt *RGATreeSplitNodeID,
 ) ([]*flatBlock, int, bool) {
-	c := &flatCollector{t: t, d: d, u: unit, stop: stop, live: map[string]bool{}, whole: unit == 0 && stop == nil}
+	c := &flatCollector{t: t, d: d, u: unit, stop: stop, stopAt: stopAt, live: map[string]bool{},
+		whole: unit == 0 && stop == nil}
 	for ; node != nil; node, off = node.next, 0 {
 		if node.value != nil && c.node(node, off) {
 			return c.finish(), c.u, true
@@ -481,6 +575,7 @@ type flatCollector struct {
 	d      flatDeepening
 	u      int
 	stop   func(u int, id *RGATreeSplitNodeID, d *flatDeepening) bool
+	stopAt *RGATreeSplitNodeID
 	blocks []*flatBlock
 	cur    *flatBlock
 
@@ -584,6 +679,10 @@ func (c *flatCollector) node(node *RGATreeSplitNode[*FlatTokens], off int) bool 
 // marker starts a block at a block-start marker, or stops before it; true:
 // it stopped.
 func (c *flatCollector) marker(node *RGATreeSplitNode[*FlatTokens], i int, m *FlatMarker, level FlatLevel) bool {
+	if c.stopAt != nil && c.stopAt.createdAt.Compare(node.id.createdAt) == 0 &&
+		c.stopAt.offset == node.id.offset+i && c.stop(c.u, c.stopAt, &c.d) {
+		return true
+	}
 	if flatBlockStart(m, level) {
 		id := NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i)
 		if c.stop != nil && c.stop(c.u, id, &c.d) {
