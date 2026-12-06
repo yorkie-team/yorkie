@@ -107,8 +107,12 @@ the rotation until they are given the new key. An event webhook request
 queued before the rotation carries the key it was queued with, retries
 included, so it still verifies against the old key until its retries end.
 A receiver that already accepts only the new key rejects such a request with
-401, which the sender does not retry, so that event is not delivered. A
-receiver that cannot lose events accepts both keys briefly around the cutover.
+401, which the sender does not retry, so that event is not delivered.
+Requests sent between the rotation and the receiver's update are rejected the
+same way, and accepting both keys afterwards cannot recover them. Without the
+overlap header (a follow-up) a rotation always has this gap; a receiver that
+cannot lose events has to stop webhook-producing traffic and let queued events
+drain before rotating, and update the receiver before traffic resumes.
 
 Rotating the secret key does not revoke the power to forge webhook requests:
 the signing key survives `RotateProjectKeys`, and on a legacy project it is
@@ -137,7 +141,7 @@ before sending a project to another node (`toWireProject`).
 | Rotating the signing key cuts receivers off | Same as rotating the secret key used to be, but now an explicit, separate action; overlap header is a follow-up |
 | A peer misses the cache invalidation after `RotateWebhookSigningKey` | It signs with the old key until its cached project expires; the failure is logged. Surfacing and retrying it is a #2236 follow-up |
 | A client reads `SecretKey` to verify webhooks and breaks on new projects | Receivers must use `webhook_signing_key`; legacy projects keep working until rotated, and the changelog calls it out |
-| An older node in a rolling upgrade signs with the secret key | An older node ignores the field and signs every project with its secret key. That breaks receivers of a project created mid-upgrade, and of any project whose keys are rotated mid-upgrade: after the pin, new nodes sign with the old secret key and older nodes with the new one. Complete the server rollout before creating projects that use webhooks or rotating project keys or signing keys, or have receivers accept both the secret key and the signing key until it completes |
+| An older node in a rolling upgrade signs with the secret key | An older node ignores the field and signs every project with its secret key. That breaks receivers of a project created mid-upgrade, and of any project whose keys are rotated mid-upgrade: after the pin, new nodes sign with the old secret key and older nodes with the new one. Complete the server rollout before rotating project keys or signing keys. For a project created during the rollout, either wait for it to complete or have the receiver accept both the project's secret key and its signing key until then; dual acceptance does not cover a rotation |
 
 ### Design Decisions
 
