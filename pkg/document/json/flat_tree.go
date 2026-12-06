@@ -222,15 +222,8 @@ func assignCols(
 		if n == nil {
 			continue
 		}
-		switch n.Type {
-		case g.Table:
-			for ri := range n.Children {
-				r := &n.Children[ri]
-				for ci := range r.Children {
-					set(&r.Children[ci], flatTicketKey(ticket)+"."+strconv.Itoa(ci))
-				}
-			}
-		case g.Row:
+		switch {
+		case n.Type == g.Row:
 			for ci := range n.Children {
 				if ci < len(ref) && ref[ci] != "" {
 					set(&n.Children[ci], ref[ci])
@@ -238,13 +231,38 @@ func assignCols(
 					set(&n.Children[ci], flatTicketKey(ticket)+"."+strconv.Itoa(ci))
 				}
 			}
-		case g.Cell:
+		case n.Type == g.Cell:
 			if cellKey != nil {
 				set(n, cellKey())
+			}
+		case isTableNode(g, n):
+			for ri := range n.Children {
+				r := &n.Children[ri]
+				for ci := range r.Children {
+					set(&r.Children[ci], flatTicketKey(ticket)+"."+strconv.Itoa(ci))
+				}
 			}
 		}
 	}
 	return cols
+}
+
+// isTableNode tells whether n is a table of grid g: of the table type when
+// g names one, else a node holding a row (see crdt.FlatGrid.IsTable).
+func isTableNode(g *crdt.FlatGrid, n *TreeNode) bool {
+	if g.Table != "" {
+		return n.Type == g.Table
+	}
+	return holdsRow(g, n.Children)
+}
+
+func holdsRow(g *crdt.FlatGrid, nodes []TreeNode) bool {
+	for _, c := range nodes {
+		if c.Type == g.Row {
+			return true
+		}
+	}
+	return false
 }
 
 // copyNodes deep-copies nodes, so the tokens made from them never share
@@ -706,7 +724,18 @@ func (t *FlatTree) keyContents(g *crdt.FlatGap, contents []*TreeNode, ticket *ti
 	}
 	parent := g.Parent
 	var ref []string
-	if parent.Type == grid.Table {
+	// The gap is in a table: one of the table type, or, when the grid names
+	// none, a node holding rows or getting them.
+	inTable := grid.IsTable(parent)
+	if !inTable && grid.Table == "" {
+		for _, c := range contents {
+			if c != nil && c.Type == grid.Row {
+				inTable = true
+				break
+			}
+		}
+	}
+	if inTable {
 		// a new row takes the keys of the row next to it
 		var near *crdt.FlatNode
 		if g.Child > 0 {
@@ -721,7 +750,7 @@ func (t *FlatTree) keyContents(g *crdt.FlatGap, contents []*TreeNode, ticket *ti
 		}
 	}
 	var cellKey func() string
-	if parent.Type == grid.Row && parent.Parent != nil && parent.Parent.Type == grid.Table &&
+	if parent.Type == grid.Row && parent.Parent != nil && grid.IsTable(parent.Parent) &&
 		parent.Parent.Marker != nil {
 		table := parent.Parent.Marker.ID()
 		group := table.CreatedAt().Key() + ":" + strconv.Itoa(table.Offset()) + "#" + strconv.Itoa(g.Child)

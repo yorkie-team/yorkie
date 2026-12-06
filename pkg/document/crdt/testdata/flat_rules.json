@@ -1,5 +1,5 @@
 {
-  "comment": "FlatTree view schema derivation (crdt.NewFlatSchema), shared with the JS SDK. Each case gives rules (TreeNodeRule plus table_role and scoped) and either the derived schema or error: true. In schema, accept keeps expression order; atomic, required and scoped are sorted sets; grid is null when there is none; schema is null for no rules.",
+  "comment": "FlatTree view schema derivation (crdt.NewFlatSchema), shared with the JS SDK. Each case gives rules (TreeNodeRule plus table_role and scoped) and either the derived schema or error: true. In schema, accept keeps expression order; atomic, required and scoped are sorted sets; grid is null when there is none, and its table is empty when no type has the table role (a table is then a node holding a row); schema is null for no rules.",
   "cases": [
     {
       "name": "no rules: no schema",
@@ -138,6 +138,24 @@
       }
     },
     {
+      "name": "wafflebase: no table type, a table is a block holding rows",
+      "rules": [
+        {"node_type": "doc", "content": "block+", "marks": "", "group": ""},
+        {"node_type": "block", "content": "(inline | row)*", "marks": "", "group": ""},
+        {"node_type": "inline", "content": "text*", "marks": "", "group": ""},
+        {"node_type": "row", "content": "cell+", "marks": "", "group": "", "table_role": "row"},
+        {"node_type": "cell", "content": "block+", "marks": "", "group": "", "table_role": "cell"}
+      ],
+      "schema": {
+        "accept": {"block": ["inline", "row"], "cell": ["block"], "doc": ["block"], "inline": ["text"], "row": ["cell"]},
+        "atomic": [],
+        "default": {"block": "inline", "cell": "block", "doc": "block", "row": "cell"},
+        "required": ["cell", "doc", "row"],
+        "scoped": ["cell", "row"],
+        "grid": {"table": "", "row": "row", "cell": "cell"}
+      }
+    },
+    {
       "name": "scoped on a leaf",
       "rules": [
         {"node_type": "mention", "content": "", "marks": "", "group": "", "scoped": true}
@@ -172,6 +190,30 @@
         {"node_type": "t2", "content": "r+", "marks": "", "group": "", "table_role": "table"},
         {"node_type": "r", "content": "c+", "marks": "", "group": "", "table_role": "row"},
         {"node_type": "c", "content": "", "marks": "", "group": "", "table_role": "cell"}
+      ],
+      "error": true
+    },
+    {
+      "name": "error: a row that does not take the cell",
+      "rules": [
+        {"node_type": "r", "content": "p+", "marks": "", "group": "", "table_role": "row"},
+        {"node_type": "c", "content": "p+", "marks": "", "group": "", "table_role": "cell"}
+      ],
+      "error": true
+    },
+    {
+      "name": "error: a table that does not take the row",
+      "rules": [
+        {"node_type": "t", "content": "p+", "marks": "", "group": "", "table_role": "table"},
+        {"node_type": "r", "content": "c+", "marks": "", "group": "", "table_role": "row"},
+        {"node_type": "c", "content": "p+", "marks": "", "group": "", "table_role": "cell"}
+      ],
+      "error": true
+    },
+    {
+      "name": "error: a table role without rows and cells",
+      "rules": [
+        {"node_type": "t", "content": "p+", "marks": "", "group": "", "table_role": "table"}
       ],
       "error": true
     },

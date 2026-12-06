@@ -25,6 +25,7 @@ package crdt
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/yorkie-team/yorkie/pkg/document/resource"
 	"github.com/yorkie-team/yorkie/pkg/schema/contentexpr"
@@ -89,11 +90,15 @@ func flatRulesDataSize(rules []FlatTreeRule) resource.DataSize {
 //     is not the text type, as ProseMirror's ContentMatch.defaultType.
 //   - Required[type]: its content matches no children (e.g. "li+").
 //   - Scoped[type]: scoped, or has a table role.
-//   - Grid: the types of the roles table, row and cell.
+//   - Grid: the types of the roles row and cell, and of table if a type has
+//     it. With no table type, a table is a node that holds a row (a block
+//     that is a table or a paragraph cannot have the role).
 //
 // It fails on a rule with no node type, two rules of one type, content that
-// does not parse, an unknown table role, two types of one role, or a grid
-// that misses a role (one or two of table, row and cell).
+// does not parse, an unknown table role, two types of one role, a grid
+// that misses the row or the cell role, or roles that disagree: a row whose
+// content does not name the cell type, or a table whose content does not
+// name the row type.
 func NewFlatSchema(rules []FlatTreeRule) (*FlatSchema, error) {
 	if len(rules) == 0 {
 		return nil, nil
@@ -157,16 +162,19 @@ func NewFlatSchema(rules []FlatTreeRule) (*FlatSchema, error) {
 			s.Required[r.NodeType] = true
 		}
 	}
-	switch len(roles) {
-	case 0:
-	case 3:
-		s.Grid = &FlatGrid{
-			Table: roles[FlatTableRoleTable],
-			Row:   roles[FlatTableRoleRow],
-			Cell:  roles[FlatTableRoleCell],
-		}
-	default:
-		return nil, fmt.Errorf("a grid needs table, row and cell roles: %w", ErrInvalidFlatTreeRules)
+	if len(roles) == 0 {
+		return s, nil
 	}
+	row, cell, table := roles[FlatTableRoleRow], roles[FlatTableRoleCell], roles[FlatTableRoleTable]
+	if row == "" || cell == "" {
+		return nil, fmt.Errorf("a grid needs row and cell roles: %w", ErrInvalidFlatTreeRules)
+	}
+	if !slices.Contains(s.Accept[row], cell) {
+		return nil, fmt.Errorf("row %q does not take cell %q: %w", row, cell, ErrInvalidFlatTreeRules)
+	}
+	if table != "" && !slices.Contains(s.Accept[table], row) {
+		return nil, fmt.Errorf("table %q does not take row %q: %w", table, row, ErrInvalidFlatTreeRules)
+	}
+	s.Grid = &FlatGrid{Table: table, Row: row, Cell: cell}
 	return s, nil
 }

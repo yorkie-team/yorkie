@@ -194,12 +194,29 @@ type FlatSchema struct {
 	Required map[string]bool
 	Scoped   map[string]bool
 
-	// Grid names the table, row and cell types; nil: no grid.
+	// Grid names the row and cell types, and the table type if there is
+	// one; nil: no grid.
 	Grid *FlatGrid
 }
 
-// FlatGrid names the table types.
+// FlatGrid names the table types. Row and Cell are always named; Table may
+// be empty, when no type is only a table (a block that is a table or a
+// paragraph): a table is then a node that holds a row.
 type FlatGrid struct{ Table, Row, Cell string }
+
+// IsTable tells whether n is a table of the grid: of the table type when the
+// grid names one, else a node holding a row.
+func (g *FlatGrid) IsTable(n *FlatNode) bool {
+	if g.Table != "" {
+		return n.Type == g.Table
+	}
+	for _, c := range n.Children {
+		if c.Type == g.Row {
+			return true
+		}
+	}
+	return false
+}
 
 // TextOnly tells whether a type takes text and nothing else (its content
 // names only the text type, e.g. inline-text: "text*"). Its characters are
@@ -314,7 +331,7 @@ func padColumns(n *FlatNode, g *FlatGrid) {
 	for _, c := range n.Children {
 		padColumns(c, g)
 	}
-	if n.Type != g.Table || spanned(n) {
+	if !g.IsTable(n) || spanned(n) {
 		return
 	}
 	var rows []*FlatNode

@@ -208,3 +208,82 @@ func TestFlatTreeDeepenCost(t *testing.T) {
 	assert.Equal(t, flatXML(d1, "f"), flatXML(d2, "f"))
 	assert.Contains(t, flatXML(d2, "f"), `<ul><li k="v"><p>y<img></img>`)
 }
+
+// waffleRules is a WaffleBase-shaped view schema: a table is a block (as a
+// paragraph is) holding rows, so no type has the table role and a table is
+// told by the rows it holds.
+var waffleRules = []json.FlatTreeRule{
+	{NodeType: "doc", Content: "block+"},
+	{NodeType: "block", Content: "(inline | row)*"},
+	{NodeType: "inline", Content: "text*"},
+	{NodeType: "row", Content: "cell+", TableRole: crdt.FlatTableRoleRow},
+	{NodeType: "cell", Content: "block+", TableRole: crdt.FlatTableRoleCell},
+}
+
+// TestFlatTreeGridWithoutTableType checks a grid whose table has no type of
+// its own: rows of unequal cells are padded, and a column inserted
+// concurrently with a row leaves the table rectangular.
+func TestFlatTreeGridWithoutTableType(t *testing.T) {
+	cell := func(v string) json.TreeNode {
+		return json.TreeNode{Type: "cell", Children: []json.TreeNode{{Type: "block", Children: []json.TreeNode{
+			{Type: "inline", Children: []json.TreeNode{{Type: "text", Value: v}}},
+		}}}}
+	}
+	row := func(cells ...json.TreeNode) json.TreeNode { return json.TreeNode{Type: "row", Children: cells} }
+	init := json.TreeNode{Type: "doc", Children: []json.TreeNode{
+		{Type: "block", Attributes: map[string]string{"type": "table"}, Children: []json.TreeNode{
+			row(cell("a"), cell("b")),
+			row(cell("c")),
+		}},
+	}}
+	const (
+		blockA = `<cell><block><inline>a</inline></block></cell>`
+		blockB = `<cell><block><inline>b</inline></block></cell>`
+		blockC = `<cell><block><inline>c</inline></block></cell>`
+		empty  = `<cell><block></block></cell>`
+	)
+	newDoc := func(actor string) *document.Document {
+		d := document.New("waffle-grid")
+		id, err := time.ActorIDFromHex(actor)
+		require.NoError(t, err)
+		d.SetActor(id)
+		return d
+	}
+	d1, d2 := newDoc("000000000000000000000001"), newDoc("000000000000000000000002")
+	require.NoError(t, d1.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetNewFlatTreeWithOptions("t", init, json.FlatTreeOptions{Rules: waffleRules})
+		return nil
+	}))
+	deliverEncoded(t, d1, d2)
+	padded := `<doc><block type="table"><row>` + blockA + blockB + `</row><row>` + blockC + empty + `</row></block></doc>`
+	assert.Equal(t, padded, flatXML(d1, "t"), "the short row is padded")
+	assert.Equal(t, padded, flatXML(d2, "t"))
+
+	// d1 inserts a column before the first; d2 appends a row of two cells,
+	// which takes the columns of the row before it and gets the new one
+	// padded.
+	require.NoError(t, d1.Update(func(r *json.Object, _ *presence.Presence) error {
+		tr := r.GetFlatTree("t")
+		tr.EditByPath([]int{0, 0, 0}, []int{0, 0, 0}, &json.TreeNode{Type: "cell", Children: []json.TreeNode{
+			{Type: "block"},
+		}}, 0)
+		tr.EditByPath([]int{0, 1, 0}, []int{0, 1, 0}, &json.TreeNode{Type: "cell", Children: []json.TreeNode{
+			{Type: "block"},
+		}}, 0)
+		return nil
+	}))
+	require.NoError(t, d2.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.GetFlatTree("t").EditByPath([]int{0, 2}, []int{0, 2}, &json.TreeNode{Type: "row", Children: []json.TreeNode{
+			cell("d"), cell("e"),
+		}}, 0)
+		return nil
+	}))
+	deliverEncoded(t, d1, d2)
+	deliverEncoded(t, d2, d1)
+	assert.Equal(t, flatXML(d1, "t"), flatXML(d2, "t"))
+	assert.Equal(t, `<doc><block type="table">`+
+		`<row>`+empty+blockA+blockB+`</row>`+
+		`<row>`+empty+blockC+empty+`</row>`+
+		`<row>`+empty+`<cell><block><inline>d</inline></block></cell><cell><block><inline>e</inline></block></cell></row>`+
+		`</block></doc>`, flatXML(d1, "t"), "every row has three cells")
+}
