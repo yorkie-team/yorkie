@@ -152,7 +152,7 @@ before sending a project to another node (`toWireProject`).
 |----------|--------|
 | A stored per-project key, not one derived from the secret key | A derived key changes the signature for every existing receiver and still rotates with the secret key |
 | Fall back to the secret key when empty | Existing receivers keep working with no migration and no action |
-| Pin on `RotateProjectKeys` | The one moment the old secret key stops being a credential is exactly when it can safely become the signing key |
+| Pin on `RotateProjectKeys` | Rotation is what retires the old secret key as a credential (fully once every node has dropped its cached project), so it is the point where that value can become the signing key |
 | One key for both webhooks | #2417's premise: one verifier on the receiver |
 | Same redaction as the secret key | One rule for both keys; opening the signing key to members can be decided separately |
 
