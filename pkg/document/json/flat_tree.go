@@ -817,10 +817,13 @@ func (t *FlatTree) style(fromIdx, toIdx int, writes []crdt.FlatAttrWrite) bool {
 		if l := n.Last(); l != nil && l != n.Marker {
 			last = l.ID()
 		}
-		_, pairs := t.FlatTree.SetAttrs(id, writes, ticket, last)
+		_, pairs, grew := t.FlatTree.SetAttrs(id, writes, ticket, last)
 		for _, pair := range pairs {
 			t.context.RegisterGCPair(pair)
 		}
+		// booked now, as Tree.Style does: the clone and the root must agree
+		t.context.Acc(grew.Live)
+		t.context.AccGC(grew.GC)
 		t.context.Push(operations.NewFlatTreeStyle(t.CreatedAt(), id, writes, last, ticket))
 	}
 	return true

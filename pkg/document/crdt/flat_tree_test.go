@@ -128,7 +128,7 @@ func TestFlatTreePendingRange(t *testing.T) {
 	last := crdt.NewRGATreeSplitNodeID(tick(1), 4)
 
 	writes := []crdt.FlatAttrWrite{{Key: "k", Value: "v"}}
-	prev, pairs := tree.SetAttrs(markerID, writes, tick(2), last)
+	prev, pairs, grew := tree.SetAttrs(markerID, writes, tick(2), last)
 	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "k", Removed: true}}, prev)
 	require.Len(t, pairs, 1)
 	assert.Equal(t, `<root><p k="v">abc</p><p>def</p></root>`, tree.ToXML())
@@ -136,7 +136,6 @@ func TestFlatTreePendingRange(t *testing.T) {
 	marker := tree.FindMarker(markerID)
 	require.Len(t, marker.Pending, 1)
 	assert.Equal(t, 0, tick(2).Compare(marker.Pending[0].Ticket))
-	grew := tree.TakeSizeDelta()
 	assert.Positive(t, grew.Live.Total())
 
 	parent, ok := pairs[0].Parent.(crdt.GCSizedParent)

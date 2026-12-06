@@ -102,11 +102,6 @@ type FlatTree struct {
 	// removed markers stay and keep deepening.
 	deepens, deepensKnown bool
 
-	// sizeDelta is how much the markers grew since TakeSizeDelta, in live
-	// and in gc as their nodes are: a marker changes in place, under no
-	// insertion or removal that would count it.
-	sizeDelta PurgeResult
-
 	// view is the view the tree last gave, kept by the block index (see
 	// flat_index.go); dirty the ids of the tokens changes touched since,
 	// and dirtyAll asks for a whole rebuild.
@@ -385,7 +380,10 @@ func (t *FlatTree) Edit(
 	if len(content.Tokens) > 0 {
 		t.noteDeepening(content)
 		t.markDeepening(NewRGATreeSplitNodeID(executedAt, 0), content.Tokens, true)
-		t.applyPending(executedAt, versionVector)
+		// range writes reach only the markers it put in, which are live
+		var grew PurgeResult
+		t.applyPending(&grew, executedAt, versionVector)
+		diff.Add(grew.Live)
 	}
 	spans := make([]*FlatRestoreSpan, 0, len(removed))
 	for _, span := range removed {
@@ -430,31 +428,22 @@ func (t *FlatTree) Restore(
 	}
 	t.markSpans(spans)
 	t.noteChange(nil)
-	// The caller counts the revived nodes at their sizes, markers included.
-	t.sizeDelta = PurgeResult{}
 	return untombstoned, recreated, stillTombstoned, ghostDiff, err
 }
 
-// resize applies change to marker of node and books how much the marker grew
-// (see sizeDelta). A ghost counts in live.
-func (t *FlatTree) resize(node *RGATreeSplitNode[*FlatTokens], marker *FlatMarker, change func(*FlatMarker)) {
+// resize applies change to marker of node and adds how much the marker grew
+// to grew, in live or in gc as the node is: a marker changes in place, under
+// no insertion or removal that would count it. A ghost counts in live.
+func resize(grew *PurgeResult, node *RGATreeSplitNode[*FlatTokens], marker *FlatMarker, change func(*FlatMarker)) {
 	before := marker.dataSize()
 	change(marker)
 	after := marker.dataSize()
-	bucket := &t.sizeDelta.Live
+	bucket := &grew.Live
 	if node != nil && node.removedAt != nil && (node.value == nil || !node.value.Ghost) {
-		bucket = &t.sizeDelta.GC
+		bucket = &grew.GC
 	}
 	bucket.Add(after)
 	bucket.Sub(before)
-}
-
-// TakeSizeDelta returns how much the markers grew since the last call (see
-// sizeDelta), for the root to book.
-func (t *FlatTree) TakeSizeDelta() PurgeResult {
-	delta := t.sizeDelta
-	t.sizeDelta = PurgeResult{}
-	return delta
 }
 
 // Retombstone re-removes the spans under their original identities (redo).
@@ -530,16 +519,18 @@ func (t *FlatTree) FindMarker(id *RGATreeSplitNodeID) *FlatMarker {
 // SetAttrs writes attributes on the marker of the given id, each a plain LWW
 // register. It returns the previous values of the writes that applied (an
 // undo writes them back) and the GC pairs of a range write. A non-nil last
-// makes the write a range up to last (see FlatStyleRegion).
+// makes the write a range up to last (see FlatStyleRegion). It also returns
+// how much the markers it wrote grew, in live and in gc.
 func (t *FlatTree) SetAttrs(
 	markerID *RGATreeSplitNodeID,
 	writes []FlatAttrWrite,
 	executedAt *time.Ticket,
 	last *RGATreeSplitNodeID,
-) ([]FlatAttrWrite, []GCPair) {
+) ([]FlatAttrWrite, []GCPair, PurgeResult) {
+	var grew PurgeResult
 	marker := t.FindMarker(markerID)
 	if marker == nil || len(writes) == 0 {
-		return nil, nil
+		return nil, nil, grew
 	}
 	t.markDirty(markerID)
 	if last != nil {
@@ -558,7 +549,7 @@ func (t *FlatTree) SetAttrs(
 			Ticket:   executedAt,
 		}
 	}
-	t.resize(t.rgaTreeSplit.FindNode(markerID), marker, func(m *FlatMarker) {
+	resize(&grew, t.rgaTreeSplit.FindNode(markerID), marker, func(m *FlatMarker) {
 		for _, w := range writes {
 			old, applied := m.Set(w.Key, w.Value, w.Removed, executedAt)
 			if !applied {
@@ -576,11 +567,11 @@ func (t *FlatTree) SetAttrs(
 	})
 	if region != nil {
 		t.pendingRegions()[executedAt.Key()] = region
-		t.applyRegion(region, nil)
+		t.applyRegion(&grew, region, nil)
 		size := region.DataSize()
 		pairs = append(pairs, GCPair{Parent: t, Child: region, GCOnlySize: &size})
 	}
-	return prev, pairs
+	return prev, pairs, grew
 }
 
 // pendingRegions returns the range writes still pending, read from the
@@ -615,7 +606,7 @@ func (t *FlatTree) pendingRegions() map[string]*FlatStyleRegion {
 // applyRegion writes a range write on the markers of its type between its
 // marker and Last that pieceOf accepts, removed ones included (an undo may
 // bring them back), or only on target when it is given. It returns whether
-// it reached target.
+// it reached target. How much the markers grew is added to grew.
 //
 // A marker in the range other than the write's was split off by a change
 // that did not know the write, or inserted there by one (a pasted
@@ -625,7 +616,7 @@ func (t *FlatTree) pendingRegions() map[string]*FlatStyleRegion {
 // deepening around it, which depends on deepening markers that may arrive
 // before or after the write, and replicas must give the write to the same
 // markers whatever arrived first.
-func (t *FlatTree) applyRegion(region *FlatStyleRegion, target *FlatMarker) bool {
+func (t *FlatTree) applyRegion(grew *PurgeResult, region *FlatStyleRegion, target *FlatMarker) bool {
 	node := t.rgaTreeSplit.FindNode(region.MarkerID)
 	if node == nil {
 		return false
@@ -648,7 +639,7 @@ func (t *FlatTree) applyRegion(region *FlatStyleRegion, target *FlatMarker) bool
 					// the view rebuilds the block of every marker written
 					t.markDirty(NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i))
 				}
-				t.resize(node, m, func(m *FlatMarker) {
+				resize(grew, node, m, func(m *FlatMarker) {
 					for _, w := range region.Writes {
 						m.Set(w.Key, w.Value, w.Removed, region.Ticket)
 					}
@@ -705,7 +696,7 @@ func sameFlatNode(a, b *FlatMarker) bool {
 
 // applyPending gives the markers of a run inserted by a change that did not
 // know a pending range write the write, when they fall in its range.
-func (t *FlatTree) applyPending(executedAt *time.Ticket, versionVector time.VersionVector) {
+func (t *FlatTree) applyPending(grew *PurgeResult, executedAt *time.Ticket, versionVector time.VersionVector) {
 	if len(versionVector) == 0 {
 		return
 	}
@@ -737,7 +728,7 @@ func (t *FlatTree) applyPending(executedAt *time.Ticket, versionVector time.Vers
 		}
 		for _, region := range regions {
 			if region.Type == tok.Marker.Type {
-				t.applyRegion(region, tok.Marker)
+				t.applyRegion(grew, region, tok.Marker)
 			}
 		}
 	}
@@ -757,12 +748,13 @@ func (t *FlatTree) PurgeSized(child GCChild) (PurgeResult, error) {
 		return PurgeResult{}, nil
 	}
 	delete(t.pendingRegions(), region.Ticket.Key())
+	var shrank PurgeResult
 	if marker := t.FindMarker(region.MarkerID); marker != nil {
-		t.resize(t.rgaTreeSplit.FindNode(region.MarkerID), marker, func(m *FlatMarker) {
+		resize(&shrank, t.rgaTreeSplit.FindNode(region.MarkerID), marker, func(m *FlatMarker) {
 			m.removePending(region.Ticket)
 		})
 	}
-	return t.TakeSizeDelta(), nil
+	return shrank, nil
 }
 
 // ToTestString shows every node, tombstones included.

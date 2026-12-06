@@ -73,14 +73,6 @@ func NewFlatTreeEdit(
 	}
 }
 
-// bookFlatSizeDelta books on the root how much the markers of tree changed
-// in place (see FlatTree.TakeSizeDelta).
-func bookFlatSizeDelta(root *crdt.Root, tree *crdt.FlatTree) {
-	delta := tree.TakeSizeDelta()
-	root.Acc(delta.Live)
-	root.AccGC(delta.GC)
-}
-
 // ValidateRestore checks the identity-preserving half of this edit against
 // the version vector of the change that carries it: every span identity,
 // and the edit's own ticket, must be causally known to that change, and
@@ -130,7 +122,6 @@ func (e *FlatTreeEdit) Execute(root *crdt.Root, source OpSource, vv time.Version
 	}
 	pairs, diff, removedSpans, err := tree.Edit(e.from, e.to, content, e.executedAt, vv)
 	root.Acc(diff)
-	bookFlatSizeDelta(root, tree)
 	for _, pair := range pairs {
 		root.RegisterGCPair(pair)
 	}
@@ -223,7 +214,6 @@ func (e *FlatTreeEdit) executeRestore(
 		}
 		root.Acc(diff)
 	}
-	bookFlatSizeDelta(root, tree)
 
 	if !source.NeedsReverse() {
 		return ExecutionResult{Observable: observable}, nil
@@ -321,11 +311,12 @@ func (e *FlatTreeStyle) Execute(root *crdt.Root, source OpSource, _ time.Version
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
 	}
-	prev, pairs := tree.SetAttrs(e.markerID, e.writes, e.executedAt, e.last)
+	prev, pairs, grew := tree.SetAttrs(e.markerID, e.writes, e.executedAt, e.last)
 	for _, pair := range pairs {
 		root.RegisterGCPair(pair)
 	}
-	bookFlatSizeDelta(root, tree)
+	root.Acc(grew.Live)
+	root.AccGC(grew.GC)
 	// a range write may change other markers even when its own kept a newer
 	// value
 	observable := len(prev) > 0 || e.last != nil

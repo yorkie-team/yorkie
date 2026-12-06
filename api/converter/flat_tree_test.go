@@ -70,7 +70,7 @@ func flatSample(t *testing.T) *crdt.FlatTree {
 
 	// a range write on the cell, still pending
 	cellID := crdt.NewRGATreeSplitNodeID(created, 5)
-	_, pairs := tree.SetAttrs(cellID, []crdt.FlatAttrWrite{{Key: "x", Value: "1"}, {Key: "k", Removed: true}},
+	_, pairs, _ := tree.SetAttrs(cellID, []crdt.FlatAttrWrite{{Key: "x", Value: "1"}, {Key: "k", Removed: true}},
 		flatTick(2), crdt.NewRGATreeSplitNodeID(created, 7))
 	require.Len(t, pairs, 1)
 
