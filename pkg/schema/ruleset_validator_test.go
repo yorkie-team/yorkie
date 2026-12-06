@@ -200,4 +200,17 @@ func TestRulesetValidator(t *testing.T) {
 			},
 		}, result.Errors)
 	})
+
+	t.Run("a FlatTree is a yorkie.Tree", func(t *testing.T) {
+		ruleset := []types.Rule{
+			{Path: "$", Type: "object"},
+			{Path: "$.tree", Type: "yorkie.Tree"},
+		}
+		doc := document.New(helper.TestKey(t))
+		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetNewFlatTree("tree", json.TreeNode{Type: "doc"})
+			return nil
+		}))
+		assert.True(t, schema.ValidateYorkieRuleset(doc.RootObject(), ruleset).Valid)
+	})
 }
