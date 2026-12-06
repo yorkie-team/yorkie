@@ -99,6 +99,11 @@ const (
 	// argument and may therefore be written with no argument at all.
 	ctorText = "Text"
 	ctorTree = "Tree"
+
+	// ctorFlatTree is the constructor of a FlatTree:
+	// FlatTree({"root":<root as in Tree(...)>,"rules":[<rule>,...]}), rules
+	// left out when the tree has none.
+	ctorFlatTree = "FlatTree"
 )
 
 var (
@@ -152,6 +157,18 @@ type Tree struct {
 	Root TreeNode
 }
 
+// FlatTreeRule is a rule of a FlatTree's view schema. In YSON it is written
+// as the JSON of types.TreeNodeRule plus table_role and scoped when set:
+// {"node_type":..,"content":..,"marks":..,"group":..[,"table_role":..][,"scoped":true]}.
+type FlatTreeRule = crdt.FlatTreeRule
+
+// FlatTree represents a FlatTree value: its view as a tree, and the rules of
+// its view schema (none: no schema).
+type FlatTree struct {
+	Root  TreeNode
+	Rules []FlatTreeRule
+}
+
 // TextNode represents a text node in the tree.
 type TextNode struct {
 	// Value is the text content of this node.
@@ -166,11 +183,12 @@ type Text struct {
 	Nodes []TextNode
 }
 
-func (y Object) isElement()  {}
-func (y Array) isElement()   {}
-func (y Counter) isElement() {}
-func (y Text) isElement()    {}
-func (y Tree) isElement()    {}
+func (y Object) isElement()   {}
+func (y Array) isElement()    {}
+func (y Counter) isElement()  {}
+func (y Text) isElement()     {}
+func (y Tree) isElement()     {}
+func (y FlatTree) isElement() {}
 
 // Validate reports whether the counter is one the apply path can build.
 // json.Object.SetYSONElement and json.Array.AddYSON panic rather than return
@@ -247,6 +265,16 @@ func (y Tree) Validate() error {
 	return nil
 }
 
+// Validate reports whether the FlatTree is one the apply path can build:
+// json's FlatTree builder takes any root, so only the rules are checked,
+// which must make a view schema.
+func (y FlatTree) Validate() error {
+	if _, err := crdt.NewFlatSchema(y.Rules); err != nil {
+		return fmt.Errorf("validate flat tree: %w: %w", err, ErrInvalidYSON)
+	}
+	return nil
+}
+
 // validateTreeNode validates a descendant of the tree root the way
 // json.buildDescendants builds it: a text node must carry a value, and the
 // children it may also carry are ignored rather than appended, so only an
@@ -282,6 +310,8 @@ func ValidateElement(elem any) error {
 	case Array:
 		return v.Validate()
 	case Tree:
+		return v.Validate()
+	case FlatTree:
 		return v.Validate()
 	case Text:
 		// Every node is applied with Text.Edit at the position the nodes
@@ -454,6 +484,49 @@ func (y Tree) Marshal() (string, error) {
 	return fmt.Sprintf("Tree(%s)", root), nil
 }
 
+// Marshal marshals the FlatTree: FlatTree({"root":..,"rules":[..]}), rules
+// left out when there are none.
+func (y FlatTree) Marshal() (string, error) {
+	root, err := y.Root.Marshal()
+	if err != nil {
+		return "", err
+	}
+	if len(y.Rules) == 0 {
+		return fmt.Sprintf(`FlatTree({"root":%s})`, root), nil
+	}
+
+	rules := make([]string, 0, len(y.Rules))
+	for _, r := range y.Rules {
+		rule, err := marshalFlatTreeRule(r)
+		if err != nil {
+			return "", err
+		}
+		rules = append(rules, rule)
+	}
+	return fmt.Sprintf(`FlatTree({"root":%s,"rules":[%s]})`, root, strings.Join(rules, ",")), nil
+}
+
+func marshalFlatTreeRule(r FlatTreeRule) (string, error) {
+	fields := []struct{ key, value string }{
+		{"node_type", r.NodeType}, {"content", r.Content}, {"marks", r.Marks}, {"group", r.Group},
+	}
+	if r.TableRole != "" {
+		fields = append(fields, struct{ key, value string }{"table_role", r.TableRole})
+	}
+	parts := make([]string, 0, len(fields)+1)
+	for _, f := range fields {
+		value, err := quoteString(f.value)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, fmt.Sprintf(`"%s":%s`, f.key, value))
+	}
+	if r.Scoped {
+		parts = append(parts, `"scoped":true`)
+	}
+	return "{" + strings.Join(parts, ",") + "}", nil
+}
+
 func (n *TreeNode) Marshal() (string, error) {
 	typ, err := quoteString(n.Type)
 	if err != nil {
@@ -555,6 +628,20 @@ func Unmarshal(data string, elem Element) error {
 		} else {
 			return fmt.Errorf("unmarshal tree: %w", ErrInvalidYSON)
 		}
+	case *FlatTree:
+		tree, ok := raw.(map[string]any)
+		if !ok || tree[tagKey] != ctorFlatTree {
+			return fmt.Errorf("unmarshal flat tree: %w", ErrInvalidYSON)
+		}
+		v, ok := tree["value"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("unmarshal flat tree: %w", ErrInvalidYSON)
+		}
+		parsed, err := parseFlatTree(v)
+		if err != nil {
+			return err
+		}
+		*e = parsed
 	case *Text:
 		text, ok := raw.(map[string]any)
 		if !ok {
@@ -662,6 +749,11 @@ func parseTypedValue(raw map[string]any) (any, error) {
 		}
 
 		return nil, fmt.Errorf("parse counter: %w", ErrInvalidYSON)
+	case ctorFlatTree:
+		if value, ok := raw["value"].(map[string]any); ok {
+			return parseFlatTree(value)
+		}
+		return nil, fmt.Errorf("parse flat tree: %w", ErrInvalidYSON)
 	case ctorText:
 		if value, ok := raw["value"].([]any); ok {
 			return parseText(value)
@@ -895,6 +987,81 @@ func parseTree(raw map[string]any) (Tree, error) {
 	return Tree{Root: root}, nil
 }
 
+// parseFlatTree parses the argument of FlatTree(...): the root, a tree node
+// as in Tree(...), and the rules, if any. The rules are checked to make a
+// view schema.
+func parseFlatTree(raw map[string]any) (FlatTree, error) {
+	for k := range raw {
+		if k != "root" && k != "rules" {
+			return FlatTree{}, fmt.Errorf("parse flat tree: unknown key %q: %w", k, ErrInvalidYSON)
+		}
+	}
+	rawRoot, ok := raw["root"].(map[string]any)
+	if !ok {
+		return FlatTree{}, fmt.Errorf("parse flat tree root: %w", ErrInvalidYSON)
+	}
+	root, err := parseTreeNode(rawRoot)
+	if err != nil {
+		return FlatTree{}, err
+	}
+	tree := FlatTree{Root: root}
+
+	if rulesVal, present := raw["rules"]; present {
+		rawRules, ok := rulesVal.([]any)
+		if !ok {
+			return FlatTree{}, fmt.Errorf("parse flat tree rules: %w", ErrInvalidYSON)
+		}
+		for _, item := range rawRules {
+			rawRule, ok := item.(map[string]any)
+			if !ok {
+				return FlatTree{}, fmt.Errorf("parse flat tree rule: %w", ErrInvalidYSON)
+			}
+			rule, err := parseFlatTreeRule(rawRule)
+			if err != nil {
+				return FlatTree{}, err
+			}
+			tree.Rules = append(tree.Rules, rule)
+		}
+	}
+	if err := tree.Validate(); err != nil {
+		return FlatTree{}, err
+	}
+	return tree, nil
+}
+
+func parseFlatTreeRule(raw map[string]any) (FlatTreeRule, error) {
+	var rule FlatTreeRule
+	for k, v := range raw {
+		if k == "scoped" {
+			b, ok := v.(bool)
+			if !ok {
+				return FlatTreeRule{}, fmt.Errorf("parse flat tree rule scoped: %w", ErrInvalidYSON)
+			}
+			rule.Scoped = b
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return FlatTreeRule{}, fmt.Errorf("parse flat tree rule %q: %w", k, ErrInvalidYSON)
+		}
+		switch k {
+		case "node_type":
+			rule.NodeType = s
+		case "content":
+			rule.Content = s
+		case "marks":
+			rule.Marks = s
+		case "group":
+			rule.Group = s
+		case "table_role":
+			rule.TableRole = s
+		default:
+			return FlatTreeRule{}, fmt.Errorf("parse flat tree rule: unknown key %q: %w", k, ErrInvalidYSON)
+		}
+	}
+	return rule, nil
+}
+
 func parseTreeNode(raw map[string]any) (TreeNode, error) {
 	node := TreeNode{}
 	if value, ok := raw["type"].(string); ok {
@@ -957,6 +1124,7 @@ type ysonConstructor struct {
 // longer name (e.g. DedupCounter before Counter). Names are matched only at a
 // token boundary, so this ordering is defensive rather than strictly required.
 var ysonConstructors = []ysonConstructor{
+	{ctorFlatTree, ctorFlatTree},
 	{"Counter", "Counter"},
 	{ctorText, ctorText},
 	{ctorTree, ctorTree},

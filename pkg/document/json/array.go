@@ -266,6 +266,8 @@ func (p *Array) AddYSON(value any) *Array {
 		t.EditFromYSON(y)
 	case yson.Tree:
 		p.AddNewTree(y.Root)
+	case yson.FlatTree:
+		p.AddNewFlatTreeWithOptions(y.Root, FlatTreeOptions{Rules: y.Rules})
 	default:
 		switch v := y.(type) {
 		case nil:

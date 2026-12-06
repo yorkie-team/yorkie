@@ -96,7 +96,16 @@ func TestFlatTreeAlongsideTree(t *testing.T) {
 
 	y, err := yson.FromCRDT(d.RootObject().Get("f"))
 	require.NoError(t, err)
-	assert.IsType(t, yson.Tree{}, y, "YSON has one notation for both trees")
+	require.IsType(t, yson.FlatTree{}, y, "a FlatTree stays a FlatTree in YSON")
+	ft := y.(yson.FlatTree)
+	root, err := ft.Root.Marshal()
+	require.NoError(t, err)
+	assert.Equal(t,
+		`{"type":"root","children":[`+
+			`{"type":"p","attrs":{"bold":"true"},"children":[{"type":"text","value":"ax"}]},`+
+			`{"type":"p","children":[{"type":"text","value":"b"}]},`+
+			`{"type":"p","children":[{"type":"text","value":"cd"}]}]}`,
+		root, "its root is written as a Tree's")
 }
 
 func TestFlatTreeSync(t *testing.T) {

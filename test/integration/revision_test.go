@@ -30,6 +30,7 @@ import (
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/server/revisions"
@@ -263,6 +264,64 @@ func TestRevision(t *testing.T) {
 		))
 		assert.NoError(t, c1.Sync(ctx))
 		assert.Equal(t, expected, doc.Marshal())
+
+		// 05. Clean up
+		assert.NoError(t, c1.Detach(ctx, doc))
+	})
+
+	t.Run("restore revision keeps a FlatTree and its rules test", func(t *testing.T) {
+		ctx := context.Background()
+		doc := document.New(helper.TestKey(t))
+		rules := []json.FlatTreeRule{
+			{NodeType: "doc", Content: "p*"},
+			{NodeType: "p", Content: "text*", Marks: "bold"},
+		}
+
+		// 01. Attach a document holding a FlatTree with a view schema
+		assert.NoError(t, c1.Attach(ctx, doc))
+		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetNewFlatTreeWithOptions("t", json.TreeNode{Type: "doc", Children: []json.TreeNode{
+				{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "ab"}}},
+			}}, json.FlatTreeOptions{Rules: rules})
+			return nil
+		}, "add flat tree"))
+		assert.NoError(t, c1.Sync(ctx))
+		expected := doc.Root().GetFlatTree("t").ToXML()
+
+		// 02. Create a revision: its YSON carries FlatTree(...) with the rules
+		docInfo, err := be.DB.FindDocInfoByKey(ctx, project.ID, doc.Key())
+		assert.NoError(t, err)
+		revision, err := revisions.Create(
+			ctx,
+			be,
+			types.DocRefKey{ProjectID: project.ID, DocID: docInfo.ID},
+			"v1.0",
+			"A FlatTree",
+		)
+		assert.NoError(t, err)
+		assert.Contains(t, string(revision.Snapshot), `"t":FlatTree(`)
+
+		// 03. Move the document away from the revision
+		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.GetFlatTree("t").Edit(1, 3, nil, 0)
+			return nil
+		}, "edit"))
+		assert.NoError(t, c1.Sync(ctx))
+		assert.NotEqual(t, expected, doc.Root().GetFlatTree("t").ToXML())
+
+		// 04. Restore: the tree comes back a FlatTree with the same rules
+		assert.NoError(t, revisions.Restore(
+			ctx, be, project,
+			types.DocRefKey{ProjectID: project.ID, DocID: docInfo.ID},
+			revision.ID,
+		))
+		assert.NoError(t, c1.Sync(ctx))
+		restored, ok := doc.RootObject().Get("t").(*crdt.FlatTree)
+		assert.True(t, ok, "restored as a FlatTree, not a Tree")
+		if ok {
+			assert.Equal(t, rules, restored.Rules())
+			assert.Equal(t, expected, restored.ToXML())
+		}
 
 		// 05. Clean up
 		assert.NoError(t, c1.Detach(ctx, doc))

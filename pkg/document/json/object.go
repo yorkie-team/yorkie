@@ -307,6 +307,8 @@ func (p *Object) SetYSONElement(k string, v any) *Object {
 		text.EditFromYSON(y)
 	case yson.Tree:
 		p.SetNewTree(k, y.Root)
+	case yson.FlatTree:
+		p.SetNewFlatTreeWithOptions(k, y.Root, FlatTreeOptions{Rules: y.Rules})
 	default:
 		switch v := v.(type) {
 		case nil:

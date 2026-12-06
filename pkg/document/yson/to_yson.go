@@ -19,6 +19,7 @@ package yson
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 )
@@ -131,9 +132,9 @@ func toTree(crdtTree *crdt.Tree) Tree {
 	}
 }
 
-// toFlatTree represents a FlatTree as a Tree: the view of its live tokens.
-// YSON has one notation for both trees.
-func toFlatTree(flat *crdt.FlatTree) Tree {
+// toFlatTree represents a FlatTree as its view, with the rules of its view
+// schema.
+func toFlatTree(flat *crdt.FlatTree) FlatTree {
 	var build func(n *crdt.FlatNode) TreeNode
 	build = func(n *crdt.FlatNode) TreeNode {
 		if n.IsText() {
@@ -149,5 +150,9 @@ func toFlatTree(flat *crdt.FlatTree) Tree {
 		}
 		return node
 	}
-	return Tree{Root: build(flat.View().Root)}
+	var rules []FlatTreeRule
+	if r := flat.Rules(); len(r) > 0 {
+		rules = slices.Clone(r)
+	}
+	return FlatTree{Root: build(flat.View().Root), Rules: rules}
 }
