@@ -25,6 +25,7 @@ package crdt
 // snapshots.
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -413,6 +414,9 @@ func toFlatRestoreSpanValues(spans []*FlatRestoreSpan) []restoreSpanValue[*FlatT
 // Restore revives the spans under their original identities (undo). It
 // returns the nodes it revived, the nodes it recreated, the born-tombstoned
 // remainders its splits left and how much reviving ghosts changed live by.
+// Spans that cannot be restored are refused before anything changes
+// (ErrInvalidRestoreValue); any other error comes with what was done
+// before it, which the caller still accounts.
 func (t *FlatTree) Restore(
 	spans []*FlatRestoreSpan,
 	executedAt *time.Ticket,
@@ -423,12 +427,28 @@ func (t *FlatTree) Restore(
 ) {
 	untombstoned, recreated, stillTombstoned, ghostDiff, err = t.rgaTreeSplit.restore(
 		toFlatRestoreSpanValues(spans), from, executedAt)
+	if errors.Is(err, ErrInvalidRestoreValue) {
+		// refused before anything changed
+		return nil, nil, nil, resource.DataSize{}, err
+	}
 	for _, node := range recreated {
 		t.noteDeepening(node.value)
 	}
 	t.markSpans(spans)
 	t.noteChange(nil)
+	if err != nil {
+		// Some of the spans were restored: the view is rebuilt whole, and
+		// the caller accounts what the results name.
+		t.dirty, t.dirtyAll, t.hints = nil, true, nil
+	}
 	return untombstoned, recreated, stillTombstoned, ghostDiff, err
+}
+
+// ValidateRestore checks that Restore can revive every span, so an undo
+// that re-removes some runs and revives others can be refused before it
+// changes anything (see RGATreeSplit.validateRestore).
+func (t *FlatTree) ValidateRestore(spans []*FlatRestoreSpan) error {
+	return t.rgaTreeSplit.validateRestore(toFlatRestoreSpanValues(spans))
 }
 
 // resize applies change to marker of node and adds how much the marker grew

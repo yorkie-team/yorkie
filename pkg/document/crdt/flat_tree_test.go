@@ -122,6 +122,67 @@ func TestFlatTreeUndoAfterGhostPurge(t *testing.T) {
 	assert.Equal(t, "<root><p>abc</p></root>", tree.ToXML())
 }
 
+func TestFlatTreeRestoreRefusesWhatItCannotRefill(t *testing.T) {
+	// A restore span whose value has no character where a ghost lost one
+	// would leave a live run holding a ghost: invisible, never collected and
+	// encoded differently. It is refused before anything changes.
+	tree := crdt.NewFlatTree(tick(1), flatParas("abcd"), "root")
+	head := crdt.NewRGATreeSplitNodeID(tick(1), 0)
+	from, to := crdt.NewRGATreeSplitNodePos(head, 3), crdt.NewRGATreeSplitNodePos(head, 5)
+	pairs, _, spans, err := tree.Edit(from, to, nil, tick(2), nil)
+	require.NoError(t, err)
+	require.Len(t, spans, 1)
+	for _, pair := range pairs {
+		_, err := pair.Parent.(crdt.GCSizedParent).PurgeSized(pair.Child)
+		require.NoError(t, err)
+	}
+	xml, nodes, size := tree.ToXML(), tree.ToTestString(), tree.DataSize()
+
+	for name, value := range map[string][]crdt.FlatToken{
+		"a marker where a character was": {
+			{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(1))}, {Char: 'c'},
+		},
+		"a ghost where a character was": {{Char: 'b'}, {Ghost: true}},
+		"fewer tokens than the span":    {{Char: 'b'}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := []*crdt.FlatRestoreSpan{{
+				CreatedAt: spans[0].CreatedAt, Start: spans[0].Start, End: spans[0].End,
+				Value: crdt.NewFlatTokens(value, nil),
+			}}
+			assert.ErrorIs(t, tree.ValidateRestore(bad), crdt.ErrInvalidRestoreValue)
+			untombstoned, recreated, still, diff, err := tree.Restore(bad, tick(3), from)
+			assert.ErrorIs(t, err, crdt.ErrInvalidRestoreValue)
+			assert.Empty(t, untombstoned)
+			assert.Empty(t, recreated)
+			assert.Empty(t, still)
+			assert.Zero(t, diff)
+			assert.Equal(t, xml, tree.ToXML())
+			assert.Equal(t, nodes, tree.ToTestString())
+			assert.Equal(t, size, tree.DataSize())
+		})
+	}
+
+	_, _, _, _, err = tree.Restore(spans, tick(4), from)
+	require.NoError(t, err)
+	assert.Equal(t, "<root><p>abcd</p></root>", tree.ToXML())
+}
+
+func TestFlatTokensRefill(t *testing.T) {
+	ghost := crdt.NewFlatTokens([]crdt.FlatToken{{Ghost: true}, {Ghost: true}}, nil)
+	ghost.Ghost = true
+	source := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'a'}, {Marker: crdt.NewFlatMarker("p", crdt.IntLevel(1))}}, nil)
+	assert.False(t, crdt.FlatTokensCanRefillForTest(ghost, source, 0))
+	assert.Error(t, crdt.FlatTokensRefillForTest(ghost, source, 0))
+	assert.True(t, ghost.Ghost, "a run with a ghost left stays a ghost")
+
+	full := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'x'}, {Char: 'b'}, {Char: 'c'}}, nil)
+	assert.True(t, crdt.FlatTokensCanRefillForTest(ghost, full, 1))
+	assert.NoError(t, crdt.FlatTokensRefillForTest(ghost, full, 1))
+	assert.False(t, ghost.Ghost)
+	assert.Equal(t, "bc", ghost.String())
+}
+
 func TestFlatTreePendingRange(t *testing.T) {
 	tree := crdt.NewFlatTree(tick(1), flatParas("abc", "def"), "root")
 	markerID := crdt.NewRGATreeSplitNodeID(tick(1), 0)

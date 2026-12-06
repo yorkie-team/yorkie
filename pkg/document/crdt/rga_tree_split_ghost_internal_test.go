@@ -63,8 +63,11 @@ func (v *ghostValue) DataSize() resource.DataSize {
 
 func (v *ghostValue) toGhost() { v.s, v.ghost = "", true }
 
-func (v *ghostValue) refill(from RGATreeSplitValue, offset int) {
+func (v *ghostValue) canRefill(RGATreeSplitValue, int) bool { return true }
+
+func (v *ghostValue) refill(from RGATreeSplitValue, offset int) error {
 	v.s, v.ghost = from.String()[offset:offset+v.n], false
+	return nil
 }
 
 func (v *ghostValue) isGhost() bool { return v.ghost }

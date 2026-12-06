@@ -175,6 +175,14 @@ func (e *FlatTreeEdit) executeRestore(
 		toRestore, toRetombstone = e.retombstoneSpans, e.restoreSpans
 	}
 
+	// Refused before the re-removal, so a restore that cannot be done
+	// leaves the tree as it was.
+	if len(toRestore) > 0 {
+		if err := tree.ValidateRestore(toRestore); err != nil {
+			return ExecutionResult{}, err
+		}
+	}
+
 	// The reverse names only the pieces the removal was recorded on, as
 	// Edit does: naming it on a piece someone else removed would cancel a
 	// removal that piece never had.
@@ -193,10 +201,9 @@ func (e *FlatTreeEdit) executeRestore(
 		}
 	}
 	if len(toRestore) > 0 {
+		// On an error after the spans were checked, what was restored is
+		// still accounted before the error is returned.
 		untombstoned, recreated, stillTombstoned, ghostDiff, err := tree.Restore(toRestore, e.executedAt, e.from)
-		if err != nil {
-			return ExecutionResult{}, err
-		}
 		if tree.HasCancelledRemovals() {
 			root.RegisterLedgerHolder(tree)
 		}
@@ -213,6 +220,9 @@ func (e *FlatTreeEdit) executeRestore(
 			diff.Add(node.DataSize())
 		}
 		root.Acc(diff)
+		if err != nil {
+			return ExecutionResult{}, err
+		}
 	}
 
 	if !source.NeedsReverse() {

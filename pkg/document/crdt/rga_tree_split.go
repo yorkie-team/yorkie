@@ -17,6 +17,7 @@
 package crdt
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -82,6 +83,12 @@ type LedgerCancel struct {
 
 var (
 	initialNodeID = NewRGATreeSplitNodeID(time.InitialTicket, 0)
+
+	// ErrInvalidRestoreValue is returned when a restore span's value cannot
+	// revive what the span names: it holds a different number of tokens than
+	// the span, or misses a character of a ghost it covers. Nothing has
+	// changed when a restore returns it.
+	ErrInvalidRestoreValue = errors.New("invalid restore span value")
 )
 
 // RGATreeSplitValue is a value of RGATreeSplitNode.
@@ -774,7 +781,11 @@ func (s *RGATreeSplit[V]) SetGhostPurge(on bool) {
 // restore can refill.
 type ghostable interface {
 	toGhost()
-	refill(from RGATreeSplitValue, offset int)
+	// canRefill tells whether refill can put back every ghost character of
+	// the value that a restore span value starting offset tokens before it
+	// covers; refill puts them back, and fails when one is missing.
+	canRefill(from RGATreeSplitValue, offset int) bool
+	refill(from RGATreeSplitValue, offset int) error
 	// isGhost tells whether a ghost purge stripped the value. A ghost is not
 	// garbage any more: what it keeps stays until an undo revives it.
 	isGhost() bool
@@ -1372,6 +1383,18 @@ func (s *RGATreeSplit[V]) restore(
 	// prepending at the same fixed fallback (initialHead), which would rebuild
 	// the run reversed. Spans arrive in document order, so this is always the
 	// recreated fragment's left neighbour.
+	// Checked before anything changes, so a span that cannot be restored
+	// leaves the tree as it was.
+	if err := s.validateRestore(spans); err != nil {
+		return nil, nil, nil, ghostDiff, err
+	}
+	// A failure past the check breaks an invariant; what was done until then
+	// is returned with it, for the caller to account.
+	defer func() {
+		if err != nil {
+			stillTombstoned = s.drainPendingGCPairs()
+		}
+	}()
 	var chainAnchor *RGATreeSplitNode[V]
 	for _, span := range spans {
 		pieces := s.findPiecesOverlapping(span.createdAt, span.start, span.end)
@@ -1392,7 +1415,7 @@ func (s *RGATreeSplit[V]) restore(
 				if piece.removedAt != nil {
 					target, splitDiff, isoErr := s.isolateRange(piece, cursor, overlapEnd)
 					if isoErr != nil {
-						return nil, nil, nil, ghostDiff, isoErr
+						return untombstoned, recreated, nil, ghostDiff, isoErr
 					}
 					ghostDiff.Add(splitDiff)
 					wasGhost := isGhostValue(target.value)
@@ -1407,8 +1430,10 @@ func (s *RGATreeSplit[V]) restore(
 						s.trackCancelled(target)
 					}
 					if live {
-						if g, ok := any(target.value).(ghostable); ok {
-							g.refill(span.value, target.id.offset-span.start)
+						if g, ok := any(target.value).(ghostable); ok && g.isGhost() {
+							if err := g.refill(span.value, target.id.offset-span.start); err != nil {
+								return untombstoned, recreated, nil, ghostDiff, err
+							}
 						}
 						s.treeByIndex.Splay(target.indexNode)
 						if wasGhost {
@@ -1484,6 +1509,29 @@ func (s *RGATreeSplit[V]) restore(
 	// un-register on a never-registered split piece would leak GC size).
 	stillTombstoned = s.drainPendingGCPairs()
 	return untombstoned, recreated, stillTombstoned, ghostDiff, nil
+}
+
+// validateRestore checks that restore can revive every span: the value of
+// a span gives a character for every ghost character it covers (see
+// ghostable.canRefill), and a value holds as many tokens as its span.
+func (s *RGATreeSplit[V]) validateRestore(spans []restoreSpanValue[V]) error {
+	for _, span := range spans {
+		if span.start < 0 || span.end < span.start || span.value.Len() != span.end-span.start {
+			return fmt.Errorf("span [%d, %d) holds %d tokens: %w",
+				span.start, span.end, span.value.Len(), ErrInvalidRestoreValue)
+		}
+		for _, piece := range s.findPiecesOverlapping(span.createdAt, span.start, span.end) {
+			g, ok := any(piece.value).(ghostable)
+			if !ok || !g.isGhost() {
+				continue
+			}
+			if !g.canRefill(span.value, piece.id.offset-span.start) {
+				return fmt.Errorf("span [%d, %d) misses a character of a ghost: %w",
+					span.start, span.end, ErrInvalidRestoreValue)
+			}
+		}
+	}
+	return nil
 }
 
 // retombstone re-removes the characters in spans under their original

@@ -449,18 +449,41 @@ func (z *FlatTokens) absorb(next RGATreeSplitValue) {
 	z.Tokens = append(z.Tokens, next.(*FlatTokens).Tokens...)
 }
 
-// refill puts back the characters of a ghost from a restore span value.
-func (z *FlatTokens) refill(from RGATreeSplitValue, offset int) {
+// canRefill tells whether a restore span value starting offset tokens
+// before this run gives a character for every ghost of the run it covers.
+func (z *FlatTokens) canRefill(from RGATreeSplitValue, offset int) bool {
 	source := from.(*FlatTokens).Tokens
 	for i, t := range z.Tokens {
-		if !t.Ghost || offset+i >= len(source) {
+		if !t.Ghost || offset+i < 0 || offset+i >= len(source) {
 			continue
 		}
-		if s := source[offset+i]; s.Marker == nil && !s.Ghost {
-			z.Tokens[i] = s
+		if s := source[offset+i]; s.Marker != nil || s.Ghost {
+			return false
+		}
+	}
+	return true
+}
+
+// refill puts back the characters of a ghost from a restore span value. The
+// run stops being a ghost only when no ghost character is left, so a value
+// that misses one is an error, and the run is left as it was.
+func (z *FlatTokens) refill(from RGATreeSplitValue, offset int) error {
+	source := from.(*FlatTokens).Tokens
+	for i, t := range z.Tokens {
+		if !t.Ghost {
+			continue
+		}
+		if offset+i < 0 || offset+i >= len(source) || source[offset+i].Marker != nil || source[offset+i].Ghost {
+			return fmt.Errorf("refill a ghost: the span has no character at %d", offset+i)
+		}
+	}
+	for i, t := range z.Tokens {
+		if t.Ghost {
+			z.Tokens[i] = source[offset+i]
 		}
 	}
 	z.Ghost = false
+	return nil
 }
 
 // Len returns the number of tokens.
