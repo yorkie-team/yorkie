@@ -19,6 +19,7 @@ package conformance
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	gotime "time"
@@ -33,10 +34,12 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
-// TestFlatPerf measures the view build, a keystroke, an Enter and the
-// remote apply of a keystroke on a document of about a million characters
-// without materialized markers (with and without removed text), and on a
-// list of 400 items made real (opt-in: FLAT_PERF=1).
+// TestFlatPerf measures, per operation, the median and 95th percentile of:
+// a view built from scratch, a keystroke (local, the remote apply, and the
+// remote apply followed by a view read), an Enter and its undo. It runs on
+// a document of about a million characters without materialized markers
+// (with and without removed text), on a list of 400 items made real, and
+// in a cell of a 50x4 table between paragraphs (opt-in: FLAT_PERF=1).
 func TestFlatPerf(t *testing.T) {
 	if os.Getenv("FLAT_PERF") == "" {
 		t.Skip("set FLAT_PERF")
@@ -45,11 +48,11 @@ func TestFlatPerf(t *testing.T) {
 	defer func() { flatRules = nil }()
 	text := "The quick brown fox jumps over the lazy dog."
 
+	para := json.TreeNode{Type: "p", Children: []json.TreeNode{{Type: "text", Value: text}}}
 	plain := func(paras int) json.TreeNode {
 		root := json.TreeNode{Type: "root"}
 		for range paras {
-			root.Children = append(root.Children, json.TreeNode{Type: "p",
-				Children: []json.TreeNode{{Type: "text", Value: text}}})
+			root.Children = append(root.Children, para)
 		}
 		return root
 	}
@@ -88,6 +91,25 @@ func TestFlatPerf(t *testing.T) {
 			}
 		},
 	})
+	// a 50x4 table between 100 paragraphs before and after; a cell is
+	// <td><p>abcdefgh</p></td> = 12, a row <tr> 4 cells </tr> = 50
+	const rows, cols, around = 50, 4, 100
+	table := json.TreeNode{Type: "table"}
+	for range rows {
+		tr := json.TreeNode{Type: "tr"}
+		for range cols {
+			tr.Children = append(tr.Children, json.TreeNode{Type: "td", Children: []json.TreeNode{{Type: "p",
+				Children: []json.TreeNode{{Type: "text", Value: "abcdefgh"}}}}})
+		}
+		table.Children = append(table.Children, tr)
+	}
+	withTable := plain(around)
+	withTable.Children = append(withTable.Children, table)
+	withTable.Children = append(withTable.Children, plain(around).Children...)
+	setups = append(setups, setup{
+		name: "50x4 table cell", root: withTable,
+		at: around*(len(text)+2) + 1 + (rows/2)*50 + 1 + 12 + 2 + 2,
+	})
 
 	for _, s := range setups {
 		if only := os.Getenv("FLAT_PERF_ONLY"); only != "" && !strings.Contains(s.name, only) {
@@ -112,30 +134,33 @@ func TestFlatPerf(t *testing.T) {
 		require.NoError(t, b.ApplyChangePack(change.NewPack("perf", change.NewCheckpoint(0, 0), nil,
 			a.VersionVector(), bytes)))
 		_ = a.CreateChangePack()
+		_ = b.Root().GetFlatTree("t").View()
 
 		tree := func() *json.FlatTree {
 			return a.Root().GetFlatTree("t")
 		}
-		const views, keys, enters = 10, 30, 10
-		t0 := gotime.Now()
-		for range views {
-			_ = tree().View()
+		const builds, keys, enters = 10, 50, 20
+		var build, local, remote, remoteView, enter, undo []gotime.Duration
+		for range builds {
+			tr := tree()
+			t0 := gotime.Now()
+			_ = tr.FlatView(tr.RootType())
+			build = append(build, gotime.Since(t0))
 		}
-		view := gotime.Since(t0) / views
-
-		var local, remote, enter gotime.Duration
 		for k := range keys {
 			t0 := gotime.Now()
 			require.NoError(t, a.Update(func(r *json.Object, _ *presence.Presence) error {
 				r.GetFlatTree("t").Edit(s.at+k, s.at+k, &json.TreeNode{Type: "text", Value: "x"}, 0)
 				return nil
 			}))
-			local += gotime.Since(t0)
+			local = append(local, gotime.Since(t0))
 			pack := a.CreateChangePack()
 			t1 := gotime.Now()
 			require.NoError(t, b.ApplyChangePack(change.NewPack("perf", change.NewCheckpoint(0, 0),
 				pack.Changes, nil, nil)))
-			remote += gotime.Since(t1)
+			remote = append(remote, gotime.Since(t1))
+			_ = b.Root().GetFlatTree("t").View()
+			remoteView = append(remoteView, gotime.Since(t1))
 		}
 		for k := range enters {
 			t0 := gotime.Now()
@@ -143,12 +168,27 @@ func TestFlatPerf(t *testing.T) {
 				r.GetFlatTree("t").Edit(s.at+keys+3*k, s.at+keys+3*k, nil, 1)
 				return nil
 			}))
-			enter += gotime.Since(t0)
+			enter = append(enter, gotime.Since(t0))
 		}
-		ms := func(d gotime.Duration, n int) string {
-			return fmt.Sprintf("%.2f", float64(d.Microseconds())/1000/float64(n))
+		for range enters {
+			t0 := gotime.Now()
+			require.NoError(t, a.Undo())
+			_ = tree().View()
+			undo = append(undo, gotime.Since(t0))
 		}
-		fmt.Println(strings.Join([]string{"PERF", s.name, "view " + ms(view, 1), "type " + ms(local, keys),
-			"apply " + ms(remote, keys), "enter " + ms(enter, enters)}, "\t"))
+		fmt.Println(strings.Join([]string{"PERF", s.name, "build " + pcts(build), "type " + pcts(local),
+			"apply " + pcts(remote), "apply+view " + pcts(remoteView), "enter " + pcts(enter),
+			"undo " + pcts(undo)}, "\t"))
 	}
+}
+
+// pcts is the median and the 95th percentile of the samples in
+// milliseconds, as "p50/p95".
+func pcts(ds []gotime.Duration) string {
+	s := slices.Clone(ds)
+	slices.Sort(s)
+	at := func(p float64) float64 {
+		return float64(s[int(p*float64(len(s)-1)+0.5)].Microseconds()) / 1000
+	}
+	return fmt.Sprintf("%.2f/%.2f", at(0.5), at(0.95))
 }
