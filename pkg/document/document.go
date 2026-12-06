@@ -476,6 +476,9 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	if err := d.ensureClone(); err != nil {
 		return err
 	}
+	if entries, err = expandFlatStyleUndos(d.cloneRoot, entries); err != nil {
+		return err
+	}
 
 	// As in Update, d.mu is held for writing here, so this reads the internal
 	// document directly rather than through the exported ActorID.
@@ -629,6 +632,30 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	d.doc.localChanges = append(d.doc.localChanges, c)
 	d.doc.changeID = ctx.NextID()
 	return nil
+}
+
+// expandFlatStyleUndos replaces the reverse of a range style in entries
+// with one write per marker, each writing back that marker's own previous
+// value, as the markers of the range may have held different values. Which
+// markers is read from the given root now, so a piece split off since is
+// undone too.
+func expandFlatStyleUndos(root *crdt.Root, entries []HistoryOperation) ([]HistoryOperation, error) {
+	var expanded []HistoryOperation
+	for _, entry := range entries {
+		style, ok := entry.Op.(*operations.FlatTreeStyle)
+		if !ok || !style.HasUndo() {
+			expanded = append(expanded, entry)
+			continue
+		}
+		ops, err := style.ExpandUndo(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, op := range ops {
+			expanded = append(expanded, HistoryOperation{Op: op})
+		}
+	}
+	return expanded, nil
 }
 
 // UndoStackLenForTest returns the undo stack depth for testing.

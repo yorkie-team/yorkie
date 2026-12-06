@@ -536,17 +536,35 @@ func (t *FlatTree) FindMarker(id *RGATreeSplitNodeID) *FlatMarker {
 	return node.value.Tokens[idx].Marker
 }
 
+// FlatMarkerPrev is what a style write changed on one marker: the values the
+// writes that applied replaced, which an undo writes back on that marker.
+type FlatMarkerPrev struct {
+	MarkerID *RGATreeSplitNodeID
+	Writes   []FlatAttrWrite
+}
+
+// prevOf returns the value a write replaced, old being the register before
+// it (nil: none).
+func prevOf(key string, old *FlatAttr) FlatAttrWrite {
+	if old == nil {
+		return FlatAttrWrite{Key: key, Removed: true}
+	}
+	return FlatAttrWrite{Key: key, Value: old.Value, Removed: old.Removed}
+}
+
 // SetAttrs writes attributes on the marker of the given id, each a plain LWW
-// register. It returns the previous values of the writes that applied (an
-// undo writes them back) and the GC pairs of a range write. A non-nil last
-// makes the write a range up to last (see FlatStyleRegion). It also returns
-// how much the markers it wrote grew, in live and in gc.
+// register. A non-nil last makes the write a range up to last (see
+// FlatStyleRegion). It returns, per marker it changed (the marker first,
+// then the pieces the range reached in token order), the previous values of
+// the writes that applied, which an undo writes back marker by marker; the
+// GC pairs of a range write; and how much the markers it wrote grew, in live
+// and in gc.
 func (t *FlatTree) SetAttrs(
 	markerID *RGATreeSplitNodeID,
 	writes []FlatAttrWrite,
 	executedAt *time.Ticket,
 	last *RGATreeSplitNodeID,
-) ([]FlatAttrWrite, []GCPair, PurgeResult) {
+) ([]FlatMarkerPrev, []GCPair, PurgeResult) {
 	var grew PurgeResult
 	marker := t.FindMarker(markerID)
 	if marker == nil || len(writes) == 0 {
@@ -557,6 +575,7 @@ func (t *FlatTree) SetAttrs(
 		t.markDirty(last)
 	}
 	t.noteChange(nil)
+	var prevs []FlatMarkerPrev
 	var prev []FlatAttrWrite
 	var pairs []GCPair
 	var region *FlatStyleRegion
@@ -571,27 +590,24 @@ func (t *FlatTree) SetAttrs(
 	}
 	resize(&grew, t.rgaTreeSplit.FindNode(markerID), marker, func(m *FlatMarker) {
 		for _, w := range writes {
-			old, applied := m.Set(w.Key, w.Value, w.Removed, executedAt)
-			if !applied {
-				continue
+			if old, applied := m.Set(w.Key, w.Value, w.Removed, executedAt); applied {
+				prev = append(prev, prevOf(w.Key, old))
 			}
-			before := FlatAttrWrite{Key: w.Key, Removed: true}
-			if old != nil {
-				before = FlatAttrWrite{Key: w.Key, Value: old.Value, Removed: old.Removed}
-			}
-			prev = append(prev, before)
 		}
 		if region != nil {
 			m.addPending(&FlatPendingRange{Ticket: executedAt, Last: last, Writes: writes})
 		}
 	})
+	if len(prev) > 0 {
+		prevs = append(prevs, FlatMarkerPrev{MarkerID: markerID, Writes: prev})
+	}
 	if region != nil {
 		t.pendingRegions()[executedAt.Key()] = region
-		t.applyRegion(&grew, region, nil)
+		t.applyRegion(&grew, region, nil, &prevs)
 		size := region.DataSize()
 		pairs = append(pairs, GCPair{Parent: t, Child: region, GCOnlySize: &size})
 	}
-	return prev, pairs, grew
+	return prevs, pairs, grew
 }
 
 // pendingRegions returns the range writes still pending, read from the
@@ -626,7 +642,8 @@ func (t *FlatTree) pendingRegions() map[string]*FlatStyleRegion {
 // applyRegion writes a range write on the markers of its type between its
 // marker and Last that pieceOf accepts, removed ones included (an undo may
 // bring them back), or only on target when it is given. It returns whether
-// it reached target. How much the markers grew is added to grew.
+// it reached target. How much the markers grew is added to grew, and, when
+// prevs is not nil, what it changed on each marker to prevs.
 //
 // A marker in the range other than the write's was split off by a change
 // that did not know the write, or inserted there by one (a pasted
@@ -636,42 +653,127 @@ func (t *FlatTree) pendingRegions() map[string]*FlatStyleRegion {
 // deepening around it, which depends on deepening markers that may arrive
 // before or after the write, and replicas must give the write to the same
 // markers whatever arrived first.
-func (t *FlatTree) applyRegion(grew *PurgeResult, region *FlatStyleRegion, target *FlatMarker) bool {
-	node := t.rgaTreeSplit.FindNode(region.MarkerID)
+func (t *FlatTree) applyRegion(
+	grew *PurgeResult, region *FlatStyleRegion, target *FlatMarker, prevs *[]FlatMarkerPrev,
+) bool {
+	reached := false
+	t.eachPiece(region.MarkerID, region.Last, region.Type, func(
+		id *RGATreeSplitNodeID, node *RGATreeSplitNode[*FlatTokens], m *FlatMarker,
+	) bool {
+		if target != nil && m != target {
+			return true
+		}
+		if node.removedAt == nil {
+			// the view rebuilds the block of every marker written
+			t.markDirty(id)
+		}
+		var prev []FlatAttrWrite
+		resize(grew, node, m, func(m *FlatMarker) {
+			for _, w := range region.Writes {
+				if old, applied := m.Set(w.Key, w.Value, w.Removed, region.Ticket); applied {
+					prev = append(prev, prevOf(w.Key, old))
+				}
+			}
+		})
+		if prevs != nil && len(prev) > 0 {
+			*prevs = append(*prevs, FlatMarkerPrev{MarkerID: id, Writes: prev})
+		}
+		if target != nil {
+			reached = true
+			return false
+		}
+		return true
+	})
+	return reached
+}
+
+// eachPiece calls fn, in token order, on the markers of the given type
+// after the marker of markerID and before last (nil: the end) that pieceOf
+// accepts, removed ones included, until fn returns false.
+func (t *FlatTree) eachPiece(
+	markerID, until *RGATreeSplitNodeID, typ string,
+	fn func(id *RGATreeSplitNodeID, node *RGATreeSplitNode[*FlatTokens], m *FlatMarker) bool,
+) {
+	node := t.rgaTreeSplit.FindNode(markerID)
 	if node == nil {
-		return false
+		return
 	}
-	origin := t.FindMarker(region.MarkerID)
-	until := region.Last
-	i := region.MarkerID.offset - node.id.offset + 1
+	origin := t.FindMarker(markerID)
+	i := markerID.offset - node.id.offset + 1
 	for ; node != nil; node = node.next {
 		if node.value != nil {
 			last := until != nil && node.id.createdAt.Compare(until.createdAt) == 0
 			for ; i < len(node.value.Tokens); i++ {
 				if last && node.id.offset+i == until.offset {
-					return false
+					return
 				}
 				m := node.value.Tokens[i].Marker
-				if m == nil || m.Type != region.Type || (target != nil && m != target) || !t.pieceOf(m, origin) {
+				if m == nil || m.Type != typ || !t.pieceOf(m, origin) {
 					continue
 				}
-				if node.removedAt == nil {
-					// the view rebuilds the block of every marker written
-					t.markDirty(NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i))
-				}
-				resize(grew, node, m, func(m *FlatMarker) {
-					for _, w := range region.Writes {
-						m.Set(w.Key, w.Value, w.Removed, region.Ticket)
-					}
-				})
-				if target != nil {
-					return true
+				if !fn(NewRGATreeSplitNodeID(node.id.createdAt, node.id.offset+i), node, m) {
+					return
 				}
 			}
 		}
 		i = 0
 	}
-	return false
+}
+
+// FlatStyleUndo is what the undo of a range style needs beyond its writes:
+// the style's ticket and, per marker it changed, the values it replaced. It
+// is kept on the reverse by the replica that made the style and never
+// encoded; the undo is sent as plain writes, one per marker (see
+// UndoTargets).
+type FlatStyleUndo struct {
+	Ticket *time.Ticket
+	Prevs  []FlatMarkerPrev
+}
+
+// UndoTargets returns what the undo of the range style that started at
+// markerID and ran up to last writes, marker by marker. A marker the style
+// changed gets back the values it replaced. Any other piece of the marker in
+// the range -- a split the style reached later, or a copy a split made of a
+// marker that held it -- gets the marker's previous value for each key that
+// still holds the style's ticket; a key another write set since keeps its
+// value. Which pieces there are is read now, not when the style ran, so a
+// split made after it is undone too.
+func (t *FlatTree) UndoTargets(markerID, last *RGATreeSplitNodeID, undo *FlatStyleUndo) []FlatMarkerPrev {
+	var targets []FlatMarkerPrev
+	var originPrev []FlatAttrWrite
+	recorded := make(map[string]bool, len(undo.Prevs))
+	for _, p := range undo.Prevs {
+		targets = append(targets, p)
+		recorded[p.MarkerID.key()] = true
+		if p.MarkerID.Equal(markerID) {
+			originPrev = p.Writes
+		}
+	}
+	origin := t.FindMarker(markerID)
+	if origin == nil || len(originPrev) == 0 {
+		return targets
+	}
+	t.eachPiece(markerID, last, origin.Type, func(
+		id *RGATreeSplitNodeID, _ *RGATreeSplitNode[*FlatTokens], m *FlatMarker,
+	) bool {
+		if recorded[id.key()] {
+			return true
+		}
+		var writes []FlatAttrWrite
+		for _, w := range originPrev {
+			for _, attr := range m.Attrs {
+				if attr.Key == w.Key && attr.UpdatedAt.Compare(undo.Ticket) == 0 {
+					writes = append(writes, w)
+					break
+				}
+			}
+		}
+		if len(writes) > 0 {
+			targets = append(targets, FlatMarkerPrev{MarkerID: id, Writes: writes})
+		}
+		return true
+	})
+	return targets
 }
 
 // pieceOf tells whether m, of origin's type, gets a range write that
@@ -748,7 +850,7 @@ func (t *FlatTree) applyPending(grew *PurgeResult, executedAt *time.Ticket, vers
 		}
 		for _, region := range regions {
 			if region.Type == tok.Marker.Type {
-				t.applyRegion(grew, region, tok.Marker)
+				t.applyRegion(grew, region, tok.Marker, nil)
 			}
 		}
 	}

@@ -154,8 +154,67 @@ func TestFlatTreeStyle(t *testing.T) {
 	reverse, ok := res.Reverse.(*operations.FlatTreeStyle)
 	require.True(t, ok)
 	assert.Equal(t, last, reverse.Last())
+	assert.True(t, reverse.HasUndo())
 	reverse.SetExecutedAt(tick(3))
 	_, err = reverse.Execute(root, operations.OpSourceUndoRedo, nil)
 	require.NoError(t, err)
 	assert.Equal(t, `<root><p>abc</p><p>def</p></root>`, tree.ToXML())
+}
+
+func TestFlatTreeStyleReversePerMarker(t *testing.T) {
+	actor, _ := time.ActorIDFromHex("aaaaaaaaaaaaaaaaaaaaaaaa")
+	tick := func(lamport int64) *time.Ticket { return time.NewTicket(lamport, 0, actor) }
+	created := time.NewTicket(1, 1, actor)
+	first, second := crdt.NewRGATreeSplitNodeID(created, 0), crdt.NewRGATreeSplitNodeID(created, 5)
+	last := crdt.NewRGATreeSplitNodeID(created, 9)
+
+	// the second paragraph is a piece of the first, with a value of its own
+	setup := func(t *testing.T) (*crdt.Root, *crdt.FlatTree) {
+		root, tree := newFlatTreeTestRoot(t, actor)
+		tree.FindMarker(first).Set("a", "1", false, tick(2))
+		tree.FindMarker(second).Set("a", "2", false, tick(3))
+		tree.FindMarker(second).SplitOf = first
+		return root, tree
+	}
+
+	t.Run("each marker gets its own value back", func(t *testing.T) {
+		root, tree := setup(t)
+		style := operations.NewFlatTreeStyle(tree.CreatedAt(), first, []crdt.FlatAttrWrite{{Key: "a", Value: "3"}},
+			last, tick(4))
+		res, err := style.Execute(root, operations.OpSourceLocal, nil)
+		require.NoError(t, err)
+		assert.Equal(t, `<root><p a="3">abc</p><p a="3">def</p></root>`, tree.ToXML())
+		reverse, ok := res.Reverse.(*operations.FlatTreeStyle)
+		require.True(t, ok)
+		reverses, err := reverse.ExpandUndo(root)
+		require.NoError(t, err)
+		require.Len(t, reverses, 2)
+		for i, r := range reverses {
+			assert.Nil(t, r.Last())
+			r.SetExecutedAt(tick(int64(5 + i)))
+			_, err := r.Execute(root, operations.OpSourceUndoRedo, nil)
+			require.NoError(t, err)
+		}
+		assert.Equal(t, `<root><p a="1">abc</p><p a="2">def</p></root>`, tree.ToXML())
+	})
+
+	t.Run("a write that changed only a piece still has a reverse", func(t *testing.T) {
+		root, tree := setup(t)
+		tree.FindMarker(first).Set("a", "9", false, tick(10))
+		style := operations.NewFlatTreeStyle(tree.CreatedAt(), first, []crdt.FlatAttrWrite{{Key: "a", Value: "3"}},
+			last, tick(4))
+		res, err := style.Execute(root, operations.OpSourceLocal, nil)
+		require.NoError(t, err)
+		assert.Equal(t, `<root><p a="9">abc</p><p a="3">def</p></root>`, tree.ToXML())
+		reverse, ok := res.Reverse.(*operations.FlatTreeStyle)
+		require.True(t, ok)
+		reverses, err := reverse.ExpandUndo(root)
+		require.NoError(t, err)
+		require.Len(t, reverses, 1)
+		assert.True(t, reverses[0].MarkerID().Equal(second))
+		reverses[0].SetExecutedAt(tick(11))
+		_, err = reverses[0].Execute(root, operations.OpSourceUndoRedo, nil)
+		require.NoError(t, err)
+		assert.Equal(t, `<root><p a="9">abc</p><p a="2">def</p></root>`, tree.ToXML())
+	})
 }

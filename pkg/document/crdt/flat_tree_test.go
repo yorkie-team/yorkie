@@ -189,8 +189,10 @@ func TestFlatTreePendingRange(t *testing.T) {
 	last := crdt.NewRGATreeSplitNodeID(tick(1), 4)
 
 	writes := []crdt.FlatAttrWrite{{Key: "k", Value: "v"}}
-	prev, pairs, grew := tree.SetAttrs(markerID, writes, tick(2), last)
-	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "k", Removed: true}}, prev)
+	prevs, pairs, grew := tree.SetAttrs(markerID, writes, tick(2), last)
+	require.Len(t, prevs, 1)
+	assert.True(t, prevs[0].MarkerID.Equal(markerID))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "k", Removed: true}}, prevs[0].Writes)
 	require.Len(t, pairs, 1)
 	assert.Equal(t, `<root><p k="v">abc</p><p>def</p></root>`, tree.ToXML())
 
@@ -207,6 +209,81 @@ func TestFlatTreePendingRange(t *testing.T) {
 	assert.Negative(t, shrank.Live.Total())
 	assert.Empty(t, tree.GCPairs())
 	assert.Equal(t, `<root><p k="v">abc</p><p>def</p></root>`, tree.ToXML())
+}
+
+func TestFlatTreeRangeStylePrevs(t *testing.T) {
+	// a paragraph split in two: the second marker is a piece of the first
+	tokens := flatParas("ab", "cd")
+	first, second := tokens[0].Marker, tokens[4].Marker
+	first.Set("a", "5", false, tick(10))
+	second.Set("a", "1", false, tick(1))
+	second.SplitOf = crdt.NewRGATreeSplitNodeID(tick(1), 0)
+	tree := crdt.NewFlatTree(tick(1), tokens, "root")
+	firstID, secondID := crdt.NewRGATreeSplitNodeID(tick(1), 0), crdt.NewRGATreeSplitNodeID(tick(1), 4)
+
+	// a range write older than the first marker's value reaches only the
+	// piece: what it changed there is all an undo has to write back
+	prevs, _, _ := tree.SetAttrs(firstID, []crdt.FlatAttrWrite{{Key: "a", Value: "3"}},
+		tick(5), crdt.NewRGATreeSplitNodeID(tick(1), 7))
+	require.Len(t, prevs, 1)
+	assert.True(t, prevs[0].MarkerID.Equal(secondID))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "1"}}, prevs[0].Writes)
+
+	// a newer one changes both, each from its own value
+	prevs, _, _ = tree.SetAttrs(firstID, []crdt.FlatAttrWrite{{Key: "a", Value: "4"}, {Key: "b", Value: "x"}},
+		tick(11), crdt.NewRGATreeSplitNodeID(tick(1), 7))
+	require.Len(t, prevs, 2)
+	assert.True(t, prevs[0].MarkerID.Equal(firstID))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "5"}, {Key: "b", Removed: true}}, prevs[0].Writes)
+	assert.True(t, prevs[1].MarkerID.Equal(secondID))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "3"}, {Key: "b", Removed: true}}, prevs[1].Writes)
+}
+
+func TestFlatTreeUndoTargets(t *testing.T) {
+	// a paragraph split in three after a range write set a=3 on it at 5:
+	// the second piece copied the write, the third was set since
+	tokens := flatParas("ab", "cd", "ef")
+	var ids []*crdt.RGATreeSplitNodeID
+	for i, tok := range tokens {
+		if tok.Marker != nil && tok.Marker.Type == "p" {
+			ids = append(ids, crdt.NewRGATreeSplitNodeID(tick(1), i))
+		}
+	}
+	require.Len(t, ids, 3)
+	markers := []*crdt.FlatMarker{tokens[ids[0].Offset()].Marker, tokens[ids[1].Offset()].Marker,
+		tokens[ids[2].Offset()].Marker}
+	markers[0].Set("a", "3", false, tick(5))
+	markers[1].Set("a", "3", false, tick(5))
+	markers[2].Set("a", "2", false, tick(7))
+	markers[1].SplitOf, markers[2].SplitOf = ids[0], ids[0]
+	tree := crdt.NewFlatTree(tick(1), tokens, "root")
+
+	// the write changed the first marker from 1: the copy gets that back,
+	// the piece set since keeps its value
+	undo := &crdt.FlatStyleUndo{Ticket: tick(5), Prevs: []crdt.FlatMarkerPrev{
+		{MarkerID: ids[0], Writes: []crdt.FlatAttrWrite{{Key: "a", Value: "1"}}},
+	}}
+	targets := tree.UndoTargets(ids[0], nil, undo)
+	require.Len(t, targets, 2)
+	assert.True(t, targets[0].MarkerID.Equal(ids[0]))
+	assert.True(t, targets[1].MarkerID.Equal(ids[1]))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "1"}}, targets[1].Writes)
+
+	// a piece the write changed gets its own previous value back, whatever
+	// it holds now
+	undo.Prevs = append(undo.Prevs, crdt.FlatMarkerPrev{
+		MarkerID: ids[2], Writes: []crdt.FlatAttrWrite{{Key: "a", Value: "9"}},
+	})
+	targets = tree.UndoTargets(ids[0], nil, undo)
+	require.Len(t, targets, 3)
+	assert.True(t, targets[1].MarkerID.Equal(ids[2]))
+	assert.Equal(t, []crdt.FlatAttrWrite{{Key: "a", Value: "9"}}, targets[1].Writes)
+
+	// a write that did not change the first marker undoes no other piece
+	undo.Prevs = undo.Prevs[1:]
+	targets = tree.UndoTargets(ids[0], nil, undo)
+	require.Len(t, targets, 1)
+	assert.True(t, targets[0].MarkerID.Equal(ids[2]))
 }
 
 func TestFlatViewWrapping(t *testing.T) {

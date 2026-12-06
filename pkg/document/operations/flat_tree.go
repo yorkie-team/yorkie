@@ -284,7 +284,9 @@ func (e *FlatTreeEdit) RetombstoneSpans() []*crdt.FlatRestoreSpan { return e.ret
 
 // FlatTreeStyle writes attributes on one marker with last-writer-wins. A
 // non-nil last makes it a range write (see crdt.FlatStyleRegion). Its
-// reverse writes back the previous values, over the same range.
+// reverse writes back the previous values; that of a range write is
+// expanded by the undo into one write per marker (see ExpandUndo), as the
+// markers of the range may have held different values.
 type FlatTreeStyle struct {
 	parentCreatedAt *time.Ticket
 	markerID        *crdt.RGATreeSplitNodeID
@@ -296,6 +298,10 @@ type FlatTreeStyle struct {
 	// FlatTreeEdit.SetLasting): it writes nothing and reverses to itself.
 	// It is not encoded; only the local execution reads it.
 	placeholder bool
+
+	// undo, on the reverse of a range write, is what the write changed on
+	// each marker (see ExpandUndo). It is not encoded.
+	undo *crdt.FlatStyleUndo
 }
 
 // NewFlatTreeStyle creates a new instance of FlatTreeStyle.
@@ -321,7 +327,7 @@ func (e *FlatTreeStyle) Execute(root *crdt.Root, source OpSource, _ time.Version
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
 	}
-	prev, pairs, grew := tree.SetAttrs(e.markerID, e.writes, e.executedAt, e.last)
+	prevs, pairs, grew := tree.SetAttrs(e.markerID, e.writes, e.executedAt, e.last)
 	for _, pair := range pairs {
 		root.RegisterGCPair(pair)
 	}
@@ -329,19 +335,49 @@ func (e *FlatTreeStyle) Execute(root *crdt.Root, source OpSource, _ time.Version
 	root.AccGC(grew.GC)
 	// a range write may change other markers even when its own kept a newer
 	// value
-	observable := len(prev) > 0 || e.last != nil
+	observable := len(prevs) > 0 || e.last != nil
 	if e.placeholder && source.NeedsReverse() {
 		reverse := NewFlatTreeStyle(e.parentCreatedAt, e.markerID, nil, nil, nil)
 		reverse.placeholder = true
 		return ExecutionResult{Reverse: reverse}, nil
 	}
-	if !source.NeedsReverse() || len(prev) == 0 {
+	if !source.NeedsReverse() || len(prevs) == 0 {
 		return ExecutionResult{Observable: observable}, nil
 	}
-	return ExecutionResult{
-		Reverse:    NewFlatTreeStyle(e.parentCreatedAt, e.markerID, prev, e.last, nil),
-		Observable: true,
-	}, nil
+	if e.last == nil {
+		return ExecutionResult{
+			Reverse:    NewFlatTreeStyle(e.parentCreatedAt, e.markerID, prevs[0].Writes, nil, nil),
+			Observable: true,
+		}, nil
+	}
+	var writes []crdt.FlatAttrWrite
+	if prevs[0].MarkerID.Equal(e.markerID) {
+		writes = prevs[0].Writes
+	}
+	reverse := NewFlatTreeStyle(e.parentCreatedAt, e.markerID, writes, e.last, nil)
+	reverse.undo = &crdt.FlatStyleUndo{Ticket: e.executedAt, Prevs: prevs}
+	return ExecutionResult{Reverse: reverse, Observable: true}, nil
+}
+
+// HasUndo tells whether this is the reverse of a range write, which the
+// undo expands with ExpandUndo before it runs.
+func (e *FlatTreeStyle) HasUndo() bool { return e.undo != nil }
+
+// ExpandUndo returns the writes that undo the range write this reverses,
+// one per marker (see crdt.FlatTree.UndoTargets), unissued: each piece of
+// the range gets back its own previous value, and a piece another write set
+// since keeps its value. A single range write cannot say that, so the undo
+// sends these instead of this operation.
+func (e *FlatTreeStyle) ExpandUndo(root *crdt.Root) ([]*FlatTreeStyle, error) {
+	tree, ok := root.FindByCreatedAt(e.parentCreatedAt).(*crdt.FlatTree)
+	if !ok {
+		return nil, ErrNotApplicableDataType
+	}
+	var ops []*FlatTreeStyle
+	for _, target := range tree.UndoTargets(e.markerID, e.last, e.undo) {
+		ops = append(ops, NewFlatTreeStyle(e.parentCreatedAt, target.MarkerID, target.Writes, nil, nil))
+	}
+	return ops, nil
 }
 
 // ExecutedAt returns execution time of this operation.
