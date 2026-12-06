@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
+	"github.com/yorkie-team/yorkie/pkg/errors"
 )
 
 // flatParas returns the tokens of paragraphs at level 1 holding texts, as
@@ -153,6 +154,8 @@ func TestFlatTreeRestoreRefusesWhatItCannotRefill(t *testing.T) {
 			assert.ErrorIs(t, tree.ValidateRestore(bad), crdt.ErrInvalidRestoreValue)
 			untombstoned, recreated, still, diff, err := tree.Restore(bad, tick(3), from)
 			assert.ErrorIs(t, err, crdt.ErrInvalidRestoreValue)
+			// a client's bad operation, not a server failure
+			assert.Equal(t, errors.ErrCodeInvalidArgument, errors.StatusOf(err))
 			assert.Empty(t, untombstoned)
 			assert.Empty(t, recreated)
 			assert.Empty(t, still)
@@ -173,7 +176,9 @@ func TestFlatTokensRefill(t *testing.T) {
 	ghost.Ghost = true
 	source := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'a'}, {Marker: crdt.NewFlatMarker("p", crdt.IntLevel(1))}}, nil)
 	assert.False(t, crdt.FlatTokensCanRefillForTest(ghost, source, 0))
-	assert.Error(t, crdt.FlatTokensRefillForTest(ghost, source, 0))
+	err := crdt.FlatTokensRefillForTest(ghost, source, 0)
+	assert.ErrorIs(t, err, crdt.ErrInvalidRestoreValue)
+	assert.Equal(t, errors.ErrCodeInvalidArgument, errors.StatusOf(err))
 	assert.True(t, ghost.Ghost, "a run with a ghost left stays a ghost")
 
 	full := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'x'}, {Char: 'b'}, {Char: 'c'}}, nil)

@@ -474,7 +474,7 @@ func (z *FlatTokens) refill(from RGATreeSplitValue, offset int) error {
 			continue
 		}
 		if offset+i < 0 || offset+i >= len(source) || source[offset+i].Marker != nil || source[offset+i].Ghost {
-			return fmt.Errorf("refill a ghost: the span has no character at %d", offset+i)
+			return fmt.Errorf("refill a ghost: the span has no character at %d: %w", offset+i, ErrInvalidRestoreValue)
 		}
 	}
 	for i, t := range z.Tokens {

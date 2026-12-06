@@ -17,7 +17,6 @@
 package crdt
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -27,6 +26,7 @@ import (
 
 	"github.com/yorkie-team/yorkie/pkg/document/resource"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
+	"github.com/yorkie-team/yorkie/pkg/errors"
 	"github.com/yorkie-team/yorkie/pkg/llrb"
 	"github.com/yorkie-team/yorkie/pkg/splay"
 )
@@ -87,8 +87,8 @@ var (
 	// ErrInvalidRestoreValue is returned when a restore span's value cannot
 	// revive what the span names: it holds a different number of tokens than
 	// the span, or misses a character of a ghost it covers. Nothing has
-	// changed when a restore returns it.
-	ErrInvalidRestoreValue = errors.New("invalid restore span value")
+	// changed when a restore returns it. It is the client's error.
+	ErrInvalidRestoreValue = errors.InvalidArgument("invalid restore span value").WithCode("ErrInvalidRestoreValue")
 )
 
 // RGATreeSplitValue is a value of RGATreeSplitNode.
@@ -1420,6 +1420,16 @@ func (s *RGATreeSplit[V]) restore(
 					ghostDiff.Add(splitDiff)
 					wasGhost := isGhostValue(target.value)
 					ghostSize := target.DataSize()
+					// A ghost the span cannot refill is refused before its
+					// removal is cancelled: a live ghost would stay so.
+					// (validateRestore has checked it already.)
+					g, _ := any(target.value).(ghostable)
+					offset := target.id.offset - span.start
+					if wasGhost && !g.canRefill(span.value, offset) {
+						return untombstoned, recreated, nil, ghostDiff, fmt.Errorf(
+							"span [%d, %d) misses a character of a ghost: %w",
+							span.start, span.end, ErrInvalidRestoreValue)
+					}
 					// An undo reverses its own actor's change, so the removal it
 					// cancels is the one uncancelled removal by that actor:
 					// one actor cannot remove a piece already removed in its
@@ -1430,8 +1440,11 @@ func (s *RGATreeSplit[V]) restore(
 						s.trackCancelled(target)
 					}
 					if live {
-						if g, ok := any(target.value).(ghostable); ok && g.isGhost() {
-							if err := g.refill(span.value, target.id.offset-span.start); err != nil {
+						if wasGhost {
+							if err := g.refill(span.value, offset); err != nil {
+								// reported with the result, so its GC pair is
+								// released
+								untombstoned = append(untombstoned, target)
 								return untombstoned, recreated, nil, ghostDiff, err
 							}
 						}
