@@ -332,6 +332,10 @@ func ToOperations(ops []operations.Operation) ([]*api.Operation, error) {
 			pbOperation.Body, err = toTreeStyle(op)
 		case *operations.ArraySet:
 			pbOperation.Body, err = toArraySet(op)
+		case *operations.FlatTreeEdit:
+			pbOperation.Body = toFlatTreeEdit(op)
+		case *operations.FlatTreeStyle:
+			pbOperation.Body = toFlatTreeStyle(op)
 		default:
 			return nil, ErrUnsupportedOperation
 		}
@@ -640,6 +644,16 @@ func toJSONElementSimple(elem crdt.Element) (*api.JSONElementSimple, error) {
 		}
 		return &api.JSONElementSimple{
 			Type:      api.ValueType_VALUE_TYPE_TREE,
+			CreatedAt: ToTimeTicket(elem.CreatedAt()),
+			Value:     bytes,
+		}, nil
+	case *crdt.FlatTree:
+		bytes, err := flatTreeToBytes(elem)
+		if err != nil {
+			return nil, err
+		}
+		return &api.JSONElementSimple{
+			Type:      api.ValueType_VALUE_TYPE_FLAT_TREE,
 			CreatedAt: ToTimeTicket(elem.CreatedAt()),
 			Value:     bytes,
 		}, nil

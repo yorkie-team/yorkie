@@ -71,4 +71,11 @@ var (
 	// stored-decode path (FromStoredOperations) can tell an operation that can
 	// never be applied apart from a decode failure it must surface.
 	ErrMissingTicket = errors.InvalidArgument("missing time ticket").WithCode("ErrMissingTicket")
+
+	// ErrInvalidFlatTreeMarker is returned when a FlatTree marker is
+	// malformed: its level is missing, below 1, or written as a key that is
+	// empty or an integer, or its materialized anchor is after no token.
+	ErrInvalidFlatTreeMarker = errors.InvalidArgument(
+		"invalid flat tree marker",
+	).WithCode("ErrInvalidFlatTreeMarker")
 )

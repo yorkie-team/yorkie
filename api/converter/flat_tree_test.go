@@ -1,0 +1,232 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package converter_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/yorkie-team/yorkie/api/converter"
+	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
+	"github.com/yorkie-team/yorkie/pkg/document/operations"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
+)
+
+var flatActor, _ = time.ActorIDFromHex("000000000000000000000001")
+
+func flatTick(lamport int64) *time.Ticket {
+	return time.NewTicket(lamport, 0, flatActor)
+}
+
+// flatSample builds a FlatTree whose tokens use every stored field: a table
+// cell with a column key and attributes, a materialized marker anchored
+// after a token and one at the start of the document, a key level, a
+// pending range write, a scoped run and a ghost.
+func flatSample(t *testing.T) *crdt.FlatTree {
+	t.Helper()
+	created := flatTick(1)
+	mk := func(typ string, level crdt.FlatLevel) *crdt.FlatMarker {
+		return crdt.NewFlatMarker(typ, level)
+	}
+	start := mk("p", crdt.IntLevel(1))
+	start.Materialized = &crdt.FlatAnchor{}
+	cell := mk("td", crdt.IntLevel(3))
+	cell.ColKey = "1:0:col"
+	cell.Attrs = []*crdt.FlatAttr{{Key: "k", Value: "v", UpdatedAt: flatTick(1)}}
+	after := mk("p", crdt.IntLevel(4))
+	after.Materialized = &crdt.FlatAnchor{ID: crdt.NewRGATreeSplitNodeID(created, 2), After: true}
+	keyed := mk("li", crdt.KeyLevel("a0V"))
+	tokens := []crdt.FlatToken{
+		{Marker: start}, {Char: 'a'}, {Char: '😀'},
+		{Marker: mk("table", crdt.IntLevel(1))}, {Marker: mk("tr", crdt.IntLevel(2))},
+		{Marker: cell}, {Marker: after}, {Char: 'b'},
+		{Marker: keyed}, {Char: 'c'}, {Char: 'd'},
+	}
+	tree := crdt.NewFlatTree(created, tokens, "root")
+
+	// a range write on the cell, still pending
+	cellID := crdt.NewRGATreeSplitNodeID(created, 5)
+	_, pairs := tree.SetAttrs(cellID, []crdt.FlatAttrWrite{{Key: "x", Value: "1"}, {Key: "k", Removed: true}},
+		flatTick(2), crdt.NewRGATreeSplitNodeID(created, 7))
+	require.Len(t, pairs, 1)
+
+	// a run inserted under the cell's scope
+	pos := crdt.NewRGATreeSplitNodePos(crdt.NewRGATreeSplitNodeID(created, 0), 8)
+	_, _, _, err := tree.Edit(pos, pos, crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'z'}}, cellID), flatTick(3), nil)
+	require.NoError(t, err)
+
+	// remove "cd" and strip it to a ghost
+	tail := crdt.NewRGATreeSplitNodeID(created, 8)
+	from, end := crdt.NewRGATreeSplitNodePos(tail, 1), crdt.NewRGATreeSplitNodePos(tail, 3)
+	removed, _, _, err := tree.Edit(from, end, nil, flatTick(4), nil)
+	require.NoError(t, err)
+	for _, pair := range removed {
+		_, err := pair.Parent.(crdt.GCSizedParent).PurgeSized(pair.Child)
+		require.NoError(t, err)
+	}
+	return tree
+}
+
+func flatRoundTrip(t *testing.T, tree *crdt.FlatTree) *crdt.FlatTree {
+	t.Helper()
+	obj := crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket)
+	obj.Set("t", tree)
+	bytes, err := converter.ObjectToBytes(obj)
+	require.NoError(t, err)
+	decoded, err := converter.BytesToObject(bytes)
+	require.NoError(t, err)
+	out, ok := decoded.Get("t").(*crdt.FlatTree)
+	require.True(t, ok)
+	return out
+}
+
+func TestFlatTreeSnapshot(t *testing.T) {
+	tree := flatSample(t)
+	got := flatRoundTrip(t, tree)
+
+	assert.Equal(t, tree.ToTestString(), got.ToTestString())
+	assert.Equal(t, tree.MarshalTokens(), got.MarshalTokens())
+	assert.Equal(t, tree.DataSize(), got.DataSize())
+	assert.Equal(t, len(tree.GCPairs()), len(got.GCPairs()), "the pending range write comes back as GC")
+
+	ghosts, scoped := 0, 0
+	for _, node := range got.Nodes() {
+		if node.Value().Ghost {
+			ghosts++
+		}
+		if node.Value().Scope != nil {
+			scoped++
+		}
+	}
+	assert.Equal(t, 1, ghosts)
+	assert.Equal(t, 1, scoped)
+
+	cell := got.FindMarker(crdt.NewRGATreeSplitNodeID(flatTick(1), 5))
+	require.NotNil(t, cell)
+	assert.Equal(t, "1:0:col", cell.ColKey)
+	require.Len(t, cell.Pending, 1)
+	assert.Equal(t, 0, flatTick(2).Compare(cell.Pending[0].Ticket))
+
+	start := got.FindMarker(crdt.NewRGATreeSplitNodeID(flatTick(1), 0))
+	require.NotNil(t, start.Materialized, "the start of the document is still materialized")
+	assert.Nil(t, start.Materialized.ID)
+
+	keyed := got.FindMarker(crdt.NewRGATreeSplitNodeID(flatTick(1), 8))
+	assert.Equal(t, crdt.KeyLevel("a0V"), keyed.Level())
+
+	// a second trip gives the same bytes
+	obj := crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket)
+	obj.Set("t", tree)
+	a, err := converter.ObjectToBytes(obj)
+	require.NoError(t, err)
+	obj2 := crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket)
+	obj2.Set("t", got)
+	b, err := converter.ObjectToBytes(obj2)
+	require.NoError(t, err)
+	assert.Equal(t, a, b)
+}
+
+func TestFlatTreeOperations(t *testing.T) {
+	created := flatTick(1)
+	id := crdt.NewRGATreeSplitNodeID(created, 3)
+	pos := crdt.NewRGATreeSplitNodePos(id, 1)
+	marker := crdt.NewFlatMarker("p", crdt.IntLevel(2))
+	marker.Materialized = &crdt.FlatAnchor{ID: id}
+	marker.ColKey = "c"
+	content := crdt.NewFlatTokens([]crdt.FlatToken{{Marker: marker}, {Char: 'x'}}, id)
+	span := &crdt.FlatRestoreSpan{
+		CreatedAt: created, Start: 2, End: 4,
+		Value: crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'a'}, {Char: 'b'}}, nil),
+	}
+	ops := []operations.Operation{
+		operations.NewFlatTreeEdit(created, pos, pos, content, flatTick(5), nil, crdt.RestoreModeNone, nil),
+		operations.NewFlatTreeEdit(created, pos, pos, nil, flatTick(6),
+			[]*crdt.FlatRestoreSpan{span}, crdt.RestoreModeRestore, nil),
+		operations.NewFlatTreeStyle(created, id, []crdt.FlatAttrWrite{{Key: "k", Value: "v"}, {Key: "r", Removed: true}},
+			crdt.NewRGATreeSplitNodeID(created, 9), flatTick(7)),
+		operations.NewFlatTreeStyle(created, id, []crdt.FlatAttrWrite{{Key: "k", Value: "w"}}, nil, flatTick(8)),
+	}
+	pbOps, err := converter.ToOperations(ops)
+	require.NoError(t, err)
+	assert.Nil(t, pbOps[0].GetFlatTreeEdit().GetContent().GetScope(), "an edit carries its scope outside the tokens")
+	assert.NotNil(t, pbOps[0].GetFlatTreeEdit().GetScope())
+	got, err := converter.FromOperations(pbOps)
+	require.NoError(t, err)
+	again, err := converter.ToOperations(got)
+	require.NoError(t, err)
+	for i := range pbOps {
+		assert.True(t, proto.Equal(pbOps[i], again[i]), "op %d", i)
+	}
+
+	edit := got[0].(*operations.FlatTreeEdit)
+	assert.True(t, edit.Content().Scope.Equal(id))
+	assert.Equal(t, "c", edit.Content().Tokens[0].Marker.ColKey)
+	assert.Equal(t, crdt.IntLevel(2), edit.Content().Tokens[0].Marker.Level())
+	assert.Nil(t, got[3].(*operations.FlatTreeStyle).Last())
+	assert.True(t, got[2].(*operations.FlatTreeStyle).Last().Equal(crdt.NewRGATreeSplitNodeID(created, 9)))
+}
+
+func TestFlatTreeMarkerValidation(t *testing.T) {
+	created := flatTick(1)
+	encode := func(m *api.FlatTreeMarker) *api.Operation {
+		return &api.Operation{Body: &api.Operation_FlatTreeEdit_{FlatTreeEdit: &api.Operation_FlatTreeEdit{
+			ParentCreatedAt: converter.ToTimeTicket(created),
+			From:            &api.TextNodePos{CreatedAt: converter.ToTimeTicket(created)},
+			To:              &api.TextNodePos{CreatedAt: converter.ToTimeTicket(created)},
+			ExecutedAt:      converter.ToTimeTicket(flatTick(2)),
+			Content: &api.FlatTreeTokens{Tokens: []*api.FlatTreeToken{
+				{Body: &api.FlatTreeToken_Marker{Marker: m}},
+			}},
+		}}}
+	}
+	for name, m := range map[string]*api.FlatTreeMarker{
+		"level_int below 1": {Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: 0}},
+		"no level":          {Type: "p"},
+		"empty level_key":   {Type: "p", Level: &api.FlatTreeMarker_LevelKey{LevelKey: ""}},
+		"integer level_key": {Type: "p", Level: &api.FlatTreeMarker_LevelKey{LevelKey: "2"}},
+		"anchor after no token": {
+			Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: 1},
+			Materialized: &api.FlatTreeAnchor{After: true},
+		},
+		"pending without ticket": {
+			Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: 1},
+			PendingRanges: []*api.FlatTreePendingRange{{}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := converter.FromOperations([]*api.Operation{encode(m)})
+			assert.Error(t, err)
+		})
+	}
+
+	t.Run("a valid marker passes", func(t *testing.T) {
+		m := &api.FlatTreeMarker{Type: "p", Level: &api.FlatTreeMarker_LevelKey{LevelKey: "a0"},
+			Materialized: &api.FlatTreeAnchor{}}
+		_, err := converter.FromOperations([]*api.Operation{encode(m)})
+		assert.NoError(t, err)
+	})
+
+	t.Run("a marker error names the marker", func(t *testing.T) {
+		m := &api.FlatTreeMarker{Type: "p", Level: &api.FlatTreeMarker_LevelInt{LevelInt: -1}}
+		_, err := converter.FromOperations([]*api.Operation{encode(m)})
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeMarker)
+	})
+}

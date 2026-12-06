@@ -377,6 +377,10 @@ func fromOperation(pbOp *api.Operation) (operations.Operation, error) {
 		return fromTreeStyle(decoded.TreeStyle)
 	case *api.Operation_ArraySet_:
 		return fromArraySet(decoded.ArraySet)
+	case *api.Operation_FlatTreeEdit_:
+		return fromFlatTreeEdit(decoded.FlatTreeEdit)
+	case *api.Operation_FlatTreeStyle_:
+		return fromFlatTreeStyle(decoded.FlatTreeStyle)
 	default:
 		return nil, ErrUnsupportedOperation
 	}
@@ -1653,6 +1657,15 @@ func checkRemovalEvents(elem crdt.Element) error {
 				)
 			}
 		}
+	case *crdt.FlatTree:
+		for _, node := range e.Nodes() {
+			if n := len(node.RemovalEvents()); n > maxTextRemovalEvents {
+				return fmt.Errorf(
+					"%d removal events on a flat tree node exceeds %d: %w",
+					n, maxTextRemovalEvents, ErrUnsupportedElement,
+				)
+			}
+		}
 	case *crdt.Object:
 		for _, node := range e.RHTNodes() {
 			if err := checkRemovalEvents(node.Element()); err != nil {
@@ -1772,6 +1785,8 @@ func fromElement(pbElement *api.JSONElementSimple) (crdt.Element, error) {
 		return counter, nil
 	case api.ValueType_VALUE_TYPE_TREE:
 		return sanitizeElement(BytesToTree(pbElement.Value))
+	case api.ValueType_VALUE_TYPE_FLAT_TREE:
+		return sanitizeElement(bytesToFlatTree(pbElement.Value))
 	}
 
 	return nil, fmt.Errorf("%d, %w", pbElement.Type, ErrUnsupportedElement)
