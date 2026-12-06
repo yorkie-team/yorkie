@@ -116,6 +116,9 @@ type FlatIndexCounts struct {
 	Notes         map[string]int `json:"notes"`
 	RebuiltBlocks int            `json:"rebuiltBlocks"`
 
+	// FastText counts the views made by patching one text node.
+	FastText int `json:"fastText"`
+
 	// Rows counts the views made by rebuilding table rows only, RowBail
 	// why that gave up.
 	Rows    int            `json:"rows"`
@@ -205,7 +208,7 @@ func (t *FlatTree) View() *FlatView {
 func (t *FlatTree) keepView(v *FlatView, rootType string) {
 	t.view = &flatViewCache{schema: t.schema, rootType: rootType, view: v,
 		total: t.rgaTreeSplit.treeByIndex.Len()}
-	t.dirty, t.dirtyAll = t.dirty[:0], false
+	t.dirty, t.dirtyAll, t.hints = t.dirty[:0], false, t.hints[:0]
 }
 
 // buildView builds the view from scratch, block by block, or in one pass
@@ -290,25 +293,20 @@ func (t *FlatTree) assemble(blocks []*flatBlock, rootType string) *FlatView {
 // updateView is the view after the changes the tree recorded, rebuilding
 // the blocks they touched, or nil when it cannot tell them.
 func (t *FlatTree) updateView(c *flatViewCache, rootType string) *FlatView {
-	if t.dirtyAll {
-		flatIndexReason("too many changes")
-		return nil
-	}
-	if c.view.whole {
-		flatIndexReason("one-pass view")
+	if r := t.unindexable(c); r != "" {
+		flatIndexReason(r)
 		return nil
 	}
 	rga := t.rgaTreeSplit
 	total := rga.treeByIndex.Len()
 	delta := total - c.total
 	blocks := c.view.blocks
-	if len(t.dirty) == 0 {
-		flatIndexReason("unrecorded change")
-		return nil
-	}
-	if len(blocks) == 0 {
-		flatIndexReason("empty")
-		return nil
+	// a characters-only edit inside one text node: patch it
+	if len(t.hints) == 1 && t.hints[0] != nil && len(t.dirty) == t.hints[0].dirtyLen {
+		if v := t.patchText(c.view, t.hints[0], delta, total, rootType); v != nil {
+			countFlatIndex(func(c *FlatIndexCounts) { c.FastText++ })
+			return v
+		}
 	}
 	lo, hi, ok := t.dirtyUnits(total)
 	if !ok {
@@ -386,6 +384,22 @@ func (t *FlatTree) updateView(c *flatViewCache, rootType string) *FlatView {
 		}
 		return v
 	}
+}
+
+// unindexable tells why the kept view cannot be updated by block ("": it
+// can).
+func (t *FlatTree) unindexable(c *flatViewCache) string {
+	switch {
+	case t.dirtyAll:
+		return "too many changes"
+	case c.view.whole:
+		return "one-pass view"
+	case len(t.dirty) == 0:
+		return "unrecorded change"
+	case len(c.view.blocks) == 0:
+		return "empty"
+	}
+	return ""
 }
 
 // replaceBlocks is the view of base with its blocks [a, k) replaced by
@@ -776,7 +790,7 @@ func (t *FlatTree) markDirty(ids ...*RGATreeSplitNodeID) {
 	}
 	t.dirty = append(t.dirty, ids...)
 	if len(t.dirty) > maxFlatDirty {
-		t.dirty, t.dirtyAll = nil, true
+		t.dirty, t.dirtyAll, t.hints = nil, true, nil
 	}
 }
 

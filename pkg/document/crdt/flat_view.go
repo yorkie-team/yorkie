@@ -47,6 +47,10 @@ type FlatTok struct {
 	Seq int
 	blk *flatBlock
 
+	// txt is the text node of a character (follow FlatNode.next to the
+	// copy that replaced it).
+	txt *FlatNode
+
 	// Level is a marker's level in the tree: its stored level plus the
 	// deepening it lies in.
 	Level FlatLevel
@@ -97,6 +101,10 @@ type FlatNode struct {
 	// once built, and views share the nodes of the blocks they share.
 	size  int
 	sized bool
+
+	// next is the copy that replaced this text node in a later view (see
+	// FlatTree.patchText).
+	next *FlatNode
 }
 
 // registers are the attribute registers of the node, per key the latest of
@@ -626,6 +634,7 @@ func (b *flatBuilder) add(tok *FlatTok) {
 		parent = n
 	}
 	parent.Chars = append(parent.Chars, tok)
+	tok.txt = parent
 	b.mark(tok)
 }
 

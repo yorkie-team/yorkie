@@ -328,3 +328,40 @@ func TestFlatIndexTableRows(t *testing.T) {
 		assert.Positive(t, st.RowBail["columns"], "a new column rebuilds the table: %+v", st)
 	})
 }
+
+// TestFlatIndexPatchText checks the fast path of a characters-only edit
+// inside one text node: the node is copied with the change, and the view
+// is the one a rebuild gives.
+func TestFlatIndexPatchText(t *testing.T) {
+	withFlatViewCheck(t, func() {
+		d1 := flatIndexDoc(t, 1, flatParas("abcdefgh", "ijklmnop", "qrstuvwx"), nil)
+		d2 := document.New("flat-index")
+		d2.SetActor(time.ActorID{2})
+		deliverEncoded(t, d1, d2)
+		_ = flatXML(d2, "f")
+		type1 := func(d *document.Document, at int, s string) {
+			flatUpdate(t, d, func(tr *json.FlatTree) {
+				tr.Edit(at, at, &json.TreeNode{Type: "text", Value: s}, 0)
+			})
+		}
+		type1(d1, 13, "1")
+		type1(d1, 14, "2")
+		type1(d1, 3, "😀")
+		flatUpdate(t, d1, func(tr *json.FlatTree) { tr.Edit(15, 17, nil, 0) })
+		flatUpdate(t, d1, func(tr *json.FlatTree) {
+			tr.Edit(5, 7, &json.TreeNode{Type: "text", Value: "XY"}, 0)
+		})
+		type1(d2, 23, "z")
+		flatUpdate(t, d2, func(tr *json.FlatTree) { tr.Edit(25, 26, nil, 0) })
+		deliverEncoded(t, d1, d2)
+		deliverEncoded(t, d2, d1)
+		assert.Equal(t, flatXML(d1, "f"), flatXML(d2, "f"))
+		for range 3 {
+			require.NoError(t, d1.Undo())
+			tr := d1.Root().GetFlatTree("f")
+			require.Equal(t, tr.FlatView(tr.RootType()).ToXML(), tr.ToXML())
+		}
+		st := crdt.FlatIndexStats()
+		assert.Positive(t, st.FastText, "%+v", st)
+	})
+}

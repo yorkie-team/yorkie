@@ -114,6 +114,11 @@ type FlatTree struct {
 	dirty    []*RGATreeSplitNodeID
 	dirtyAll bool
 
+	// hints has an entry per change recorded in dirty: what a
+	// characters-only edit did, for the view's fast path, nil for any
+	// other change.
+	hints []*flatTextHint
+
 	// deepenEnds are the ids of the deepening markers by the key of the
 	// DeepenEnd they name, read by the last whole walk and kept with the
 	// changes since (nil: none known).
@@ -356,10 +361,11 @@ func (t *FlatTree) Edit(
 	if content == nil {
 		content = &FlatTokens{}
 	}
-	_, pairs, diff, removed, err := t.rgaTreeSplit.edit(from, to, content, executedAt, versionVector)
+	caret, pairs, diff, removed, err := t.rgaTreeSplit.edit(from, to, content, executedAt, versionVector)
 	if err != nil {
 		return pairs, diff, nil, err
 	}
+	defer t.noteEdit(content, caret, removed, executedAt)
 	if t.view != nil {
 		// the edit's ends and what it put in
 		fromID, toID := from.getAbsoluteID(), to.getAbsoluteID()
@@ -423,6 +429,7 @@ func (t *FlatTree) Restore(
 		t.noteDeepening(node.value)
 	}
 	t.markSpans(spans)
+	t.noteChange(nil)
 	// The caller counts the revived nodes at their sizes, markers included.
 	t.sizeDelta = PurgeResult{}
 	return untombstoned, recreated, stillTombstoned, ghostDiff, err
@@ -461,6 +468,7 @@ func (t *FlatTree) Retombstone(
 	pairs, tombstoned, diff, recorded, err := t.rgaTreeSplit.retombstone(
 		toFlatRestoreSpanValues(spans), executedAt, versionVector)
 	t.markSpans(spans)
+	t.noteChange(nil)
 	if err != nil {
 		return nil, false, diff, nil, err
 	}
@@ -537,6 +545,7 @@ func (t *FlatTree) SetAttrs(
 	if last != nil {
 		t.markDirty(last)
 	}
+	t.noteChange(nil)
 	var prev []FlatAttrWrite
 	var pairs []GCPair
 	var region *FlatStyleRegion
