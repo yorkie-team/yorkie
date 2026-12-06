@@ -33,6 +33,8 @@ func toOriginal(elem crdt.Element) crdt.Element {
 		return elem.Counter
 	case *Tree:
 		return elem.Tree
+	case *FlatTree:
+		return elem.FlatTree
 	case *crdt.Primitive:
 		return elem
 	}

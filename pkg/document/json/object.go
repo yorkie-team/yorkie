@@ -154,6 +154,19 @@ func (p *Object) SetNewTree(k string, initialRoot ...TreeNode) *Tree {
 	return v.(*Tree)
 }
 
+// SetNewFlatTree sets a new FlatTree for the given key.
+func (p *Object) SetNewFlatTree(k string, initialRoot ...TreeNode) *FlatTree {
+	v := p.setInternal(k, func(ticket *time.Ticket) crdt.Element {
+		var root *TreeNode
+		if len(initialRoot) > 0 {
+			root = &initialRoot[0]
+		}
+		return NewFlatTree(p.context, buildFlatTree(root, ticket))
+	})
+
+	return v.(*FlatTree)
+}
+
 // SetNull sets the null for the given key.
 func (p *Object) SetNull(k string) *Object {
 	p.setInternal(k, func(ticket *time.Ticket) crdt.Element {
@@ -402,6 +415,23 @@ func (p *Object) GetTree(k string) *Tree {
 		tree := NewTree()
 		return tree.Initialize(p.context, elem)
 	case *Tree:
+		return elem
+	default:
+		panic("unsupported type")
+	}
+}
+
+// GetFlatTree returns FlatTree of the given key.
+func (p *Object) GetFlatTree(k string) *FlatTree {
+	elem := p.Object.Get(k)
+	if elem == nil {
+		return nil
+	}
+
+	switch elem := elem.(type) {
+	case *crdt.FlatTree:
+		return NewFlatTree(p.context, elem)
+	case *FlatTree:
 		return elem
 	default:
 		panic("unsupported type")

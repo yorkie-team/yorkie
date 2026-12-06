@@ -212,6 +212,18 @@ func (p *Array) AddNewTree(initialRoot ...TreeNode) *Tree {
 	return v.(*Tree)
 }
 
+// AddNewFlatTree adds a new FlatTree at the last.
+func (p *Array) AddNewFlatTree(initialRoot ...TreeNode) *FlatTree {
+	v := p.addInternal(func(ticket *time.Ticket) crdt.Element {
+		var root *TreeNode
+		if len(initialRoot) > 0 {
+			root = &initialRoot[0]
+		}
+		return NewFlatTree(p.context, buildFlatTree(root, ticket))
+	})
+	return v.(*FlatTree)
+}
+
 // AddNewObject adds a new object at the last.
 func (p *Array) AddNewObject() *Object {
 	v := p.addInternal(func(ticket *time.Ticket) crdt.Element {
@@ -431,6 +443,23 @@ func (p *Array) GetTree(idx int) *Tree {
 		tree := NewTree()
 		return tree.Initialize(p.context, elem)
 	case *Tree:
+		return elem
+	default:
+		panic("unsupported type")
+	}
+}
+
+// GetFlatTree returns FlatTree of the given index.
+func (p *Array) GetFlatTree(idx int) *FlatTree {
+	element := p.Get(idx)
+	if element == nil {
+		return nil
+	}
+
+	switch elem := element.(type) {
+	case *crdt.FlatTree:
+		return NewFlatTree(p.context, elem)
+	case *FlatTree:
 		return elem
 	default:
 		panic("unsupported type")

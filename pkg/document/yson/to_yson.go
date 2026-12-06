@@ -38,6 +38,8 @@ func FromCRDT(elem crdt.Element) (any, error) {
 		return toText(elem), nil
 	case *crdt.Tree:
 		return toTree(elem), nil
+	case *crdt.FlatTree:
+		return toFlatTree(elem), nil
 	default:
 		return nil, fmt.Errorf("%v: %w", reflect.TypeOf(elem), ErrUnsupported)
 	}
@@ -127,4 +129,25 @@ func toTree(crdtTree *crdt.Tree) Tree {
 	return Tree{
 		Root: root,
 	}
+}
+
+// toFlatTree represents a FlatTree as a Tree: the view of its live tokens.
+// YSON has one notation for both trees.
+func toFlatTree(flat *crdt.FlatTree) Tree {
+	var build func(n *crdt.FlatNode) TreeNode
+	build = func(n *crdt.FlatNode) TreeNode {
+		if n.IsText() {
+			return TreeNode{Type: n.Type, Value: n.Value()}
+		}
+		var attrs map[string]string
+		if a := n.Attrs(); len(a) > 0 {
+			attrs = a
+		}
+		node := TreeNode{Type: n.Type, Attributes: attrs}
+		for _, c := range n.Children {
+			node.Children = append(node.Children, build(c))
+		}
+		return node
+	}
+	return Tree{Root: build(flat.View().Root)}
 }
