@@ -295,9 +295,9 @@ func TestFlatTreeSnapshot(t *testing.T) {
 	})
 }
 
-// forgeRestoreKinds puts a marker at token at of every FlatTree restore span
-// the changes carry, where the run the span names has a character.
-func forgeRestoreKinds(changes []*change.Change, at int) int {
+// forgeRestoreSpans applies forge to every FlatTree restore span the
+// changes carry and returns how many it saw.
+func forgeRestoreSpans(changes []*change.Change, forge func(*crdt.FlatRestoreSpan)) int {
 	forged := 0
 	for _, c := range changes {
 		for _, op := range c.Operations() {
@@ -306,27 +306,42 @@ func forgeRestoreKinds(changes []*change.Change, at int) int {
 				continue
 			}
 			for _, span := range edit.RestoreSpans() {
-				if at < len(span.Value.Tokens) {
-					span.Value.Tokens[at] = crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(0))}
-					forged++
-				}
+				forge(span)
+				forged++
 			}
 		}
 	}
 	return forged
 }
 
-// TestFlatTreeForgedRestore pins that a stored restore whose span names a
-// marker where a character was, which the push path cannot check without the
-// document, stops neither the server rebuilding a document that holds the run
-// as a ghost, nor the pull that builds it, nor a client attaching from a
-// snapshot that holds the tombstone: the edit is a no-op wherever it replays.
+// TestFlatTreeForgedRestore pins that a stored restore no honest undo sends
+// (a marker where a character was, a range past the end of the run), which
+// the push path cannot check without the document, stops neither the server
+// rebuilding a document that holds the run as a ghost, nor the pull that
+// builds it, nor a client attaching from a snapshot that holds the
+// tombstone: the edit is a no-op wherever it replays.
 func TestFlatTreeForgedRestore(t *testing.T) {
 	clients := activeClients(t, 3)
 	c1, c2, c3 := clients[0], clients[1], clients[2]
 	defer deactivateAndCloseClients(t, clients)
-	ctx := context.Background()
 
+	for name, forge := range map[string]func(*crdt.FlatRestoreSpan){
+		"a marker where a character was": func(span *crdt.FlatRestoreSpan) {
+			span.Value.Tokens[1] = crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(0))}
+		},
+		"a range past the end of the run": func(span *crdt.FlatRestoreSpan) {
+			span.End += 2
+			span.Value.Tokens = append(span.Value.Tokens, crdt.FlatToken{Char: 'y'}, crdt.FlatToken{Char: 'z'})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testForgedRestore(t, c1, c2, c3, forge)
+		})
+	}
+}
+
+func testForgedRestore(t *testing.T, c1, c2, c3 *client.Client, forge func(*crdt.FlatRestoreSpan)) {
+	ctx := context.Background()
 	d1, d2 := attachFlat(t, c1, c2, flatParas("abcd"), nil)
 	assert.NoError(t, d1.ClearHistory())
 	updateFlat(t, d1, func(f *json.FlatTree) { f.Edit(2, 4, nil, 0) })
@@ -361,9 +376,9 @@ func TestFlatTreeForgedRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hasGhost(built.RootObject()), "the server's document collects the run")
 
-	// the undo, forged on its way out: a marker where c was; the push stores it
+	// the undo, forged on its way out; the push stores it
 	require.NoError(t, d1.Undo())
-	require.Equal(t, 1, forgeRestoreKinds(d1.CreateChangePack().Changes, 1))
+	require.Equal(t, 1, forgeRestoreSpans(d1.CreateChangePack().Changes, forge))
 	require.NoError(t, c1.Sync(ctx))
 
 	// the server rebuilds the document past it

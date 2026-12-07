@@ -105,6 +105,28 @@ func TestFlatTreeEdit(t *testing.T) {
 		assert.Equal(t, "<root><p>a</p><p>def</p></root>", tree.ToXML())
 	})
 
+	t.Run("a restore no honest undo sends is reported locally, skipped on replay", func(t *testing.T) {
+		root, tree := newFlatTreeTestRoot(t, actor)
+		head := crdt.NewRGATreeSplitNodeID(time.NewTicket(1, 1, actor), 0)
+		edit := operations.NewFlatTreeEdit(tree.CreatedAt(),
+			crdt.NewRGATreeSplitNodePos(head, 3), crdt.NewRGATreeSplitNodePos(head, 5),
+			nil, tick(2), nil, crdt.RestoreModeNone, nil)
+		res, err := edit.Execute(root, operations.OpSourceLocal, nil)
+		require.NoError(t, err)
+		reverse := res.Reverse.(*operations.FlatTreeEdit)
+		reverse.RestoreSpans()[0].Value.Tokens[0] = crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(1))}
+		reverse.SetExecutedAt(tick(3))
+		before := root.DocSize()
+
+		_, err = reverse.Execute(root, operations.OpSourceUndoRedo, nil)
+		assert.ErrorIs(t, err, crdt.ErrInvalidRestoreValue)
+		res, err = reverse.Execute(root, operations.OpSourceRemote, nil)
+		require.NoError(t, err)
+		assert.False(t, res.Observable)
+		assert.Equal(t, "<root><p>a</p><p>def</p></root>", tree.ToXML())
+		assert.Equal(t, before, root.DocSize())
+	})
+
 	t.Run("a restore identity the change cannot know is refused", func(t *testing.T) {
 		root, tree := newFlatTreeTestRoot(t, actor)
 		other, _ := time.ActorIDFromHex("bbbbbbbbbbbbbbbbbbbbbbbb")

@@ -177,16 +177,16 @@ func (e *FlatTreeEdit) executeRestore(
 		toRestore, toRetombstone = e.retombstoneSpans, e.restoreSpans
 	}
 
-	// Checked before the re-removal. A span whose tokens are not of the
-	// kinds of the tokens it names (a marker where a character was) is
+	// Checked before the re-removal. A span no honest undo sends (tokens
+	// of other kinds than those it names, or a range no piece covers) is
 	// refused alike on every replica, whatever its GC has done (see
-	// RGATreeSplit.validateRestore), and the whole edit is then a no-op
-	// rather than an error: the push path cannot check it without the
-	// document, so a change carrying one may be stored, and its replay must
-	// not stop a rebuild of the document.
+	// RGATreeSplit.validateRestore). A replayed edit is then a no-op rather
+	// than an error: the push path cannot check it without the document, so
+	// a change carrying one may be stored, and its replay must not stop a
+	// rebuild of the document. A local undo or redo reports it.
 	if len(toRestore) > 0 {
 		if err := tree.ValidateRestore(toRestore); err != nil {
-			if errors.Is(err, crdt.ErrInvalidRestoreValue) {
+			if errors.Is(err, crdt.ErrInvalidRestoreValue) && !source.NeedsReverse() {
 				return ExecutionResult{}, nil
 			}
 			return ExecutionResult{}, err
@@ -213,7 +213,7 @@ func (e *FlatTreeEdit) executeRestore(
 	if len(toRestore) > 0 {
 		// On an error after the spans were checked, what was restored is
 		// still accounted before the error is returned.
-		untombstoned, recreated, stillTombstoned, ghostDiff, err := tree.Restore(toRestore, e.executedAt, e.from)
+		untombstoned, recreated, stillTombstoned, ghostDiff, err := tree.RestoreValidated(toRestore, e.executedAt, e.from)
 		if tree.HasCancelledRemovals() {
 			root.RegisterLedgerHolder(tree)
 		}

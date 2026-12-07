@@ -84,9 +84,10 @@ type LedgerCancel struct {
 var (
 	initialNodeID = NewRGATreeSplitNodeID(time.InitialTicket, 0)
 
-	// ErrInvalidRestoreValue is returned when a restore span's value cannot
-	// revive what the span names: it holds a different number of tokens than
-	// the span, or misses a character of a ghost it covers. Nothing has
+	// ErrInvalidRestoreValue is returned when a restore span cannot revive
+	// what it names: its value holds a different number of tokens than the
+	// span or tokens of other kinds than those it names, or, where purged
+	// pieces stay as ghosts, it names a range no piece covers. Nothing has
 	// changed when a restore returns it. It is the client's error.
 	ErrInvalidRestoreValue = errors.InvalidArgument("invalid restore span value").WithCode("ErrInvalidRestoreValue")
 
@@ -1395,6 +1396,16 @@ func (s *RGATreeSplit[V]) restore(
 	if err := s.validateRestore(spans); err != nil {
 		return nil, nil, nil, ghostDiff, err
 	}
+	return s.restoreValidated(spans, fromPos, executedAt)
+}
+
+// restoreValidated is restore for spans validateRestore has passed, which
+// it does not check again.
+func (s *RGATreeSplit[V]) restoreValidated(
+	spans []restoreSpanValue[V],
+	fromPos *RGATreeSplitNodePos,
+	executedAt *time.Ticket,
+) (untombstoned, recreated []*RGATreeSplitNode[V], stillTombstoned []GCPair, ghostDiff resource.DataSize, err error) {
 	// A failure past the check breaks an invariant; what was done until then
 	// is returned with it, for the caller to account.
 	defer func() {
@@ -1437,7 +1448,7 @@ func (s *RGATreeSplit[V]) restore(
 					offset := target.id.offset - span.start
 					if wasGhost && !g.fits(span.value, offset) {
 						return untombstoned, recreated, nil, ghostDiff, fmt.Errorf(
-							"%w: span [%d, %d) misses a character of a ghost",
+							"%w: span [%d, %d) differs in kind from what it names",
 							ErrBrokenRestore, span.start, span.end)
 					}
 					// An undo reverses its own actor's change, so the removal it
@@ -1457,6 +1468,7 @@ func (s *RGATreeSplit[V]) restore(
 								// in live once.
 								ghostDiff.Sub(ghostSize)
 								untombstoned = append(untombstoned, target)
+								s.treeByIndex.Splay(target.indexNode)
 								return untombstoned, recreated, nil, ghostDiff,
 									fmt.Errorf("%w: %v", ErrBrokenRestore, err)
 							}
@@ -1542,22 +1554,34 @@ func (s *RGATreeSplit[V]) restore(
 // ghostable.fits), so it gives a character for every ghost character it
 // covers. The kinds are checked on every piece, live, removed or a ghost: a
 // piece is a ghost on one replica and a tombstone on another, and the answer
-// has to be the same on both.
+// has to be the same on both. Where purged pieces stay as ghosts no piece is
+// ever unlinked, so a span must name only what pieces cover: what none
+// covers was never there, and restore would make it up from the span.
 func (s *RGATreeSplit[V]) validateRestore(spans []restoreSpanValue[V]) error {
 	for _, span := range spans {
 		if span.start < 0 || span.end < span.start || span.value.Len() != span.end-span.start {
 			return fmt.Errorf("span [%d, %d) holds %d tokens: %w",
 				span.start, span.end, span.value.Len(), ErrInvalidRestoreValue)
 		}
+		// Text, whose values have no kinds and whose purged pieces are
+		// unlinked, has nothing more to check.
+		if _, ok := any(span.value).(ghostable); !ok && !s.ghostPurge {
+			continue
+		}
+		cursor := span.start
 		for _, piece := range s.findPiecesOverlapping(span.createdAt, span.start, span.end) {
-			g, ok := any(piece.value).(ghostable)
-			if !ok {
-				continue
+			if s.ghostPurge && piece.id.offset > cursor {
+				break
 			}
-			if !g.fits(span.value, piece.id.offset-span.start) {
+			if g, ok := any(piece.value).(ghostable); ok && !g.fits(span.value, piece.id.offset-span.start) {
 				return fmt.Errorf("span [%d, %d) differs in kind from what it names: %w",
 					span.start, span.end, ErrInvalidRestoreValue)
 			}
+			cursor = max(cursor, piece.id.offset+piece.contentLen())
+		}
+		if s.ghostPurge && cursor < span.end {
+			return fmt.Errorf("span [%d, %d) names a range no piece covers: %w",
+				span.start, span.end, ErrInvalidRestoreValue)
 		}
 	}
 	return nil

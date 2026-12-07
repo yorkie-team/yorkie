@@ -25,7 +25,6 @@ package crdt
 // snapshots.
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -426,13 +425,24 @@ func (t *FlatTree) Restore(
 	untombstoned, recreated []*RGATreeSplitNode[*FlatTokens],
 	stillTombstoned []GCPair, ghostDiff resource.DataSize, err error,
 ) {
-	untombstoned, recreated, stillTombstoned, ghostDiff, err = t.rgaTreeSplit.restore(
-		toFlatRestoreSpanValues(spans), from, executedAt)
-	if errors.Is(err, ErrInvalidRestoreValue) {
-		// refused by validateRestore, before anything changed: past it no
-		// error wraps this
+	if err := t.ValidateRestore(spans); err != nil {
 		return nil, nil, nil, resource.DataSize{}, err
 	}
+	return t.RestoreValidated(spans, executedAt, from)
+}
+
+// RestoreValidated is Restore for spans ValidateRestore has passed, which it
+// does not check again.
+func (t *FlatTree) RestoreValidated(
+	spans []*FlatRestoreSpan,
+	executedAt *time.Ticket,
+	from *RGATreeSplitNodePos,
+) (
+	untombstoned, recreated []*RGATreeSplitNode[*FlatTokens],
+	stillTombstoned []GCPair, ghostDiff resource.DataSize, err error,
+) {
+	untombstoned, recreated, stillTombstoned, ghostDiff, err = t.rgaTreeSplit.restoreValidated(
+		toFlatRestoreSpanValues(spans), from, executedAt)
 	for _, node := range recreated {
 		t.noteDeepening(node.value)
 	}

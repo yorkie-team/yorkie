@@ -33,9 +33,9 @@ import (
 	"github.com/yorkie-team/yorkie/test/helper"
 )
 
-// forgeRestoreKinds puts a marker at token at of every FlatTree restore span
-// the changes carry, where the run the span names has a character.
-func forgeRestoreKinds(changes []*change.Change, at int) int {
+// forgeRestoreSpans applies forge to every FlatTree restore span the
+// changes carry and returns how many it saw.
+func forgeRestoreSpans(changes []*change.Change, forge func(*crdt.FlatRestoreSpan)) int {
 	forged := 0
 	for _, c := range changes {
 		for _, op := range c.Operations() {
@@ -44,22 +44,48 @@ func forgeRestoreKinds(changes []*change.Change, at int) int {
 				continue
 			}
 			for _, span := range edit.RestoreSpans() {
-				if at < len(span.Value.Tokens) {
-					span.Value.Tokens[at] = crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(0))}
-					forged++
-				}
+				forge(span)
+				forged++
 			}
 		}
 	}
 	return forged
 }
 
-// TestFlatTreeRestoreOfWrongKind pins that a restore span with a marker where
-// the run it names has a character is refused alike on a replica whose run is
-// a ghost, which would have to refill from it, and on one that still holds
-// the tombstone, which never reads it: the edit is a no-op on both, never an
-// error that would stop the replay of a stored change.
-func TestFlatTreeRestoreOfWrongKind(t *testing.T) {
+// restoreForgeries are restore spans no honest undo sends, each refused on
+// every replica whatever its GC has done.
+var restoreForgeries = map[string]func(*crdt.FlatRestoreSpan){
+	// the run is a ghost on one replica and a tombstone on the other
+	"a marker where a character was": func(span *crdt.FlatRestoreSpan) {
+		span.Value.Tokens[1] = crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(0))}
+	},
+	// what no piece covers would be made up from the span
+	"a range past the end of the run": func(span *crdt.FlatRestoreSpan) {
+		span.End += 4
+		span.Value.Tokens = append(span.Value.Tokens,
+			crdt.FlatToken{Char: 'w'}, crdt.FlatToken{Char: 'x'},
+			crdt.FlatToken{Char: 'y'}, crdt.FlatToken{Char: 'z'})
+	},
+	"an insertion that has no piece": func(span *crdt.FlatRestoreSpan) {
+		span.CreatedAt = time.NewTicket(span.CreatedAt.Lamport(), span.CreatedAt.Delimiter()+100,
+			span.CreatedAt.ActorID())
+	},
+}
+
+// TestFlatTreeForgedRestore pins that a restore span no honest undo sends
+// is refused alike on a replica whose run is a ghost, which would have to
+// refill from it, and on one that still holds the tombstone, which never
+// reads it: the edit is a no-op on both, never an error that would stop the
+// replay of a stored change, and never makes up tokens no piece holds.
+func TestFlatTreeForgedRestore(t *testing.T) {
+	for name, forge := range restoreForgeries {
+		t.Run(name, func(t *testing.T) {
+			testForgedRestore(t, forge)
+		})
+	}
+}
+
+func testForgedRestore(t *testing.T, forge func(*crdt.FlatRestoreSpan)) {
 	actorA, _ := time.ActorIDFromHex("000000000000000000000001")
 	actorB, _ := time.ActorIDFromHex("000000000000000000000002")
 	actorC, _ := time.ActorIDFromHex("000000000000000000000003")
@@ -84,10 +110,10 @@ func TestFlatTreeRestoreOfWrongKind(t *testing.T) {
 	everything := helper.MaxVersionVector(actorA, actorB, actorC)
 	assert.Equal(t, 1, d2.GarbageCollect(everything))
 
-	// the undo, forged on its way out: a marker where c was
+	// the undo, forged on its way out
 	require.NoError(t, d1.Undo())
 	pack := d1.CreateChangePack()
-	require.Equal(t, 1, forgeRestoreKinds(pack.Changes, 1))
+	require.Equal(t, 1, forgeRestoreSpans(pack.Changes, forge))
 	pbPack, err := converter.ToChangePack(pack)
 	require.NoError(t, err)
 	for _, d := range []*document.Document{d2, d3} {
