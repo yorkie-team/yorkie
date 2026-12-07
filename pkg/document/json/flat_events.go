@@ -487,11 +487,12 @@ func indexTokens(ns []TreeNode, out []string) []string {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		open := "<" + n.Type
+		var open strings.Builder
+		open.WriteString("<" + n.Type)
 		for _, k := range keys {
-			open += " " + k + "=" + n.Attributes[k]
+			open.WriteString(" " + k + "=" + n.Attributes[k])
 		}
-		out = append(out, open)
+		out = append(out, open.String())
 		out = indexTokens(n.Children, out)
 		out = append(out, "</"+n.Type)
 	}
@@ -518,7 +519,7 @@ func rangeMergeOf(schema *crdt.FlatSchema, b, a []TreeNode) (from, to, lvl int, 
 			continue
 		}
 		same := true
-		for i := 0; i < k; i++ {
+		for i := range k {
 			if tb[len(tb)-k+i] != ta[p+i] {
 				same = false
 				break

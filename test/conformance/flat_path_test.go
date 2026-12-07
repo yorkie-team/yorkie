@@ -39,7 +39,7 @@ func TestSpacePaths(t *testing.T) {
 	}
 	defer func() { flatEngine, flatRules = false, nil }()
 	var files []string
-	for _, dir := range strings.Split(in, ",") {
+	for dir := range strings.SplitSeq(in, ",") {
 		m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 		files = append(files, m...)
 	}

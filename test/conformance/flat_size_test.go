@@ -53,7 +53,7 @@ func TestSpaceSize(t *testing.T) {
 		return len(b)
 	}
 	var files []string
-	for _, dir := range strings.Split(in, ",") {
+	for dir := range strings.SplitSeq(in, ",") {
 		m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 		files = append(files, m...)
 	}
@@ -81,7 +81,7 @@ func TestSpaceSize(t *testing.T) {
 		build := func() *document.Document {
 			doc := document.New("size")
 			root := json.TreeNode{Type: "root"}
-			for i := 0; i < paras; i++ {
+			for range paras {
 				root.Children = append(root.Children, json.TreeNode{Type: "p", Children: []json.TreeNode{
 					{Type: "text", Value: "The quick brown fox jumps over the lazy dog."},
 				}})
@@ -111,7 +111,7 @@ func TestSpaceSize(t *testing.T) {
 			}))
 			// type into every tenth paragraph, one character at a time
 			for i := 0; i < paras; i += 10 {
-				for k := 0; k < 5; k++ {
+				for range 5 {
 					must(doc.Update(func(r *json.Object, _ *presence.Presence) error {
 						at := i*46 + (i/10)*5 + 11
 						editorOf(r).Edit(at, at, &json.TreeNode{Type: "text", Value: "x"}, 0)

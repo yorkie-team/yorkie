@@ -18,6 +18,7 @@ package conformance
 
 import (
 	"html"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -75,12 +76,7 @@ var (
 )
 
 func (pr *pickRules) takes(parent, child string) bool {
-	for _, c := range pr.accept[parent] {
-		if c == child {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(pr.accept[parent], child)
 }
 
 // vnode is a node of a parsed view: its type, text (text nodes), children,

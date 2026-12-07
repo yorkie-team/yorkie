@@ -34,6 +34,7 @@ package json
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -273,9 +274,7 @@ func copyNodes(nodes []*TreeNode) []*TreeNode {
 		out := TreeNode{Type: n.Type, Value: n.Value}
 		if n.Attributes != nil {
 			out.Attributes = map[string]string{}
-			for k, v := range n.Attributes {
-				out.Attributes[k] = v
-			}
+			maps.Copy(out.Attributes, n.Attributes)
 		}
 		for _, c := range n.Children {
 			out.Children = append(out.Children, cp(c))

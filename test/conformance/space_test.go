@@ -121,7 +121,7 @@ func TestSpaceRun(t *testing.T) {
 		t.Fatalf("SPACE_ENGINE=%s: tree or flat", engine)
 	}
 	var files []string
-	for _, dir := range strings.Split(in, ",") {
+	for dir := range strings.SplitSeq(in, ",") {
 		matches, err := filepath.Glob(filepath.Join(dir, "*.json"))
 		if err != nil {
 			t.Fatal(err)

@@ -39,7 +39,7 @@ func TestPickStep(t *testing.T) {
 	cands := pickCandidates(xml, 0)
 	assert.NotEmpty(t, cands)
 	// the same seed takes the same edit, and every edit stays in the tree
-	for seed := uint32(0); seed < 64; seed++ {
+	for seed := range uint32(64) {
 		a, ok := pickStep(xml, Step{R: 0, Op: opPick, Seed: seed})
 		assert.True(t, ok)
 		b, _ := pickStep(xml, Step{R: 0, Op: opPick, Seed: seed})

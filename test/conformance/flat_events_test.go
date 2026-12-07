@@ -88,7 +88,7 @@ func TestSpaceEvents(t *testing.T) {
 	}
 	defer func() { flatEventHook = nil }()
 	var files []string
-	for _, dir := range strings.Split(in, ",") {
+	for dir := range strings.SplitSeq(in, ",") {
 		m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 		files = append(files, m...)
 	}

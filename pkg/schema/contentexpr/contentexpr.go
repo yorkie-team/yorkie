@@ -37,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -288,7 +289,7 @@ func GroupResolver(rules []Rule) Resolver {
 		if r.Group == "" {
 			continue
 		}
-		for _, g := range strings.Fields(r.Group) {
+		for g := range strings.FieldsSeq(r.Group) {
 			groups[g] = append(groups[g], r.NodeType)
 		}
 	}
@@ -443,12 +444,7 @@ func (e *Expr) First(resolve Resolver) []string {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // appendNew appends the items not in out yet.

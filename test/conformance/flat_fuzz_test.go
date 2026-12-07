@@ -72,7 +72,7 @@ func TestSpaceFuzz(t *testing.T) {
 		rn := &run{exchangeMode: true, snapshotOK: true}
 		rn.setup(2, Init{Node: &init})
 		var log []string
-		for round := 0; round < 3; round++ {
+		for range 3 {
 			for ri := range rn.docs {
 				for k := 0; k < 1+r.Intn(2); k++ {
 					ops++

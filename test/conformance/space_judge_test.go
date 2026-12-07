@@ -19,6 +19,7 @@ package conformance
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -104,12 +105,7 @@ func judgeSchema(sc *docSchema, xml string) SpaceSchemaL3 {
 	v := map[string]int{}
 	seen := map[string]bool{}
 	allows := func(parent, child string) bool {
-		for _, c := range sc.accept[parent] {
-			if c == child {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(sc.accept[parent], child)
 	}
 	var stack []*frame
 	child := func(typ string) {

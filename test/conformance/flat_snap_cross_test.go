@@ -52,7 +52,7 @@ func TestSpaceSnapExport(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	w := bufio.NewWriter(f)
 	defer func() { _ = w.Flush() }()
-	for _, dir := range strings.Split(in, ",") {
+	for dir := range strings.SplitSeq(in, ",") {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 		for _, file := range files {
 			s, err := LoadScript(file)

@@ -50,7 +50,7 @@ func TestSpaceSnapContinue(t *testing.T) {
 			examples[k] = append(examples[k], ex)
 		}
 	}
-	for _, dir := range strings.Split(in, ",") {
+	for dir := range strings.SplitSeq(in, ",") {
 		files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 		must(err)
 		for _, f := range files {
