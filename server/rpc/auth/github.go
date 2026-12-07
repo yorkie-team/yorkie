@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"golang.org/x/oauth2"
@@ -80,15 +81,18 @@ func (p *githubProvider) Callback(
 		return nil, errInvalidState
 	}
 
+	// The causes below go to the server log only, and tell, for example,
+	// whether GitHub refused the code or the request was canceled while
+	// waiting for GitHub.
 	oauthToken, err := p.oauth2Conf.Exchange(ctx, r.URL.Query().Get("code"))
 	if err != nil {
-		return nil, errGitHubTokenExchange
+		return nil, fmt.Errorf("%w: %w", errGitHubTokenExchange, err)
 	}
 
 	// The URL is the configured GitHub user API, not request input.
 	resp, err := p.oauth2Conf.Client(ctx, oauthToken).Get(p.userAPIURL) //nolint:gosec
 	if err != nil {
-		return nil, errGitHubUserRequest
+		return nil, fmt.Errorf("%w: %w", errGitHubUserRequest, err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -96,11 +100,17 @@ func (p *githubProvider) Callback(
 		}
 	}()
 
+	// A refused token or a rate limit answers an error body that decodes into
+	// an empty login, so the status is checked first to keep it in the log.
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%w: %s", errGitHubUserRequest, resp.Status)
+	}
+
 	var body struct {
 		Login string `json:"login"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, errGitHubUserDecode
+		return nil, fmt.Errorf("%w: %w", errGitHubUserDecode, err)
 	}
 	if body.Login == "" {
 		return nil, errGitHubUserInvalid

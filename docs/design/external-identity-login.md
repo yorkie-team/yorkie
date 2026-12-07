@@ -66,6 +66,13 @@ consumes the state, finds or creates the user, and sets the cookie.
   cookie, so the first fails with `invalid state`.
 - The callback answers 303 so the browser follows with a GET; a 307 would
   post the assertion on to the dashboard.
+- A login that fails, at the callback or because too many logins are
+  pending, also answers 303 to `GitHubCallbackRedirectURL`, with
+  `login_error` set to the kind of failure: `invalid_state`, `rejected`,
+  `invalid_username`, `username_taken`, `provider_error`, `server_error`
+  or `busy`. The dashboard shows a message for the code on its login page;
+  the details stay in the server log. Without `GitHubCallbackRedirectURL`
+  the failure is answered as a plain error with its status code.
 - The callback takes `application/x-www-form-urlencoded` up to 64 KiB.
 - External users get `auth_provider: "external:{name}"`, so no configured
   name can collide with `github` or local users.
