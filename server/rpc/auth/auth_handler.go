@@ -420,9 +420,15 @@ func (h *AuthManager) failLogin(w http.ResponseWriter, r *http.Request, code str
 		return
 	}
 
-	query := target.Query()
-	query.Set(loginErrorParam, code)
-	target.RawQuery = query.Encode()
+	// The code is appended to the configured query as it is, not parsed and
+	// re-encoded with it: url.Values would drop a pair holding an unescaped
+	// ';', which the redirect after a successful login keeps.
+	param := url.Values{loginErrorParam: {code}}.Encode()
+	if target.RawQuery == "" {
+		target.RawQuery = param
+	} else {
+		target.RawQuery += "&" + param
+	}
 
 	// 303 for the same reason as the redirect after a successful login.
 	http.Redirect(w, r, target.String(), http.StatusSeeOther)

@@ -125,7 +125,7 @@ func TestGitHubCallback(t *testing.T) {
 		handler, _ := newGitHubAuthHandler(t, "octocat")
 
 		resp := signInWithGitHub(t, handler)
-		assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		requireSignedIn(t, resp)
 
 		var session *http.Cookie
 		for _, c := range resp.Cookies() {
@@ -137,7 +137,7 @@ func TestGitHubCallback(t *testing.T) {
 		assert.NotEmpty(t, session.Value)
 
 		again := signInWithGitHub(t, handler)
-		assert.Equal(t, http.StatusSeeOther, again.StatusCode, "a returning GitHub user was refused")
+		requireSignedIn(t, again, "a returning GitHub user was refused")
 		assert.Equal(t, "http://localhost/dashboard", again.Header.Get("Location"))
 	})
 
@@ -200,17 +200,28 @@ func loginErrorOf(t *testing.T, resp *http.Response) string {
 	return location.Query().Get(loginErrorParam)
 }
 
+// requireSignedIn checks that the response signs the browser in: a 303 to the
+// dashboard with a session cookie and no login error. A failed login answers
+// 303 too, so the status alone does not tell them apart.
+func requireSignedIn(t *testing.T, resp *http.Response, msgAndArgs ...any) {
+	t.Helper()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode, msgAndArgs...)
+	require.Empty(t, loginErrorOf(t, resp), msgAndArgs...)
+	require.True(t, hasSessionCookie(resp), msgAndArgs...)
+}
+
 func TestLoginError(t *testing.T) {
 	t.Run("keeps the query of the dashboard URL", func(t *testing.T) {
 		manager := newFakeProviderManager(t, &fakeProvider{err: errors.New("unavailable")})
-		manager.loginRedirectURL = "http://localhost/dashboard?theme=dark"
+		manager.loginRedirectURL = "http://localhost/dashboard?next=/projects;tab=members&theme=dark"
 
 		resp := signInWithFake(t, manager, "")
 		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 		location, err := url.Parse(resp.Header.Get("Location"))
 		require.NoError(t, err)
 		assert.Equal(t, "/dashboard", location.Path)
-		assert.Equal(t, "dark", location.Query().Get("theme"))
+		assert.Equal(t, "next=/projects;tab=members&theme=dark&login_error="+loginErrorProvider, location.RawQuery,
+			"the configured query is kept byte for byte, as after a successful login")
 		assert.Equal(t, loginErrorProvider, location.Query().Get(loginErrorParam))
 	})
 
@@ -286,7 +297,7 @@ func TestProviderRoutes(t *testing.T) {
 
 		first := httptest.NewRecorder()
 		handler.ServeHTTP(first, withStateCookie(httptest.NewRequest(http.MethodGet, callbackURL, nil), state))
-		require.Equal(t, http.StatusSeeOther, first.Code)
+		requireSignedIn(t, first.Result())
 
 		second := httptest.NewRecorder()
 		handler.ServeHTTP(second, withStateCookie(httptest.NewRequest(http.MethodGet, callbackURL, nil), state))
@@ -375,7 +386,7 @@ func TestProviderRoutes(t *testing.T) {
 		manager := newFakeProviderManager(t, &fakeProvider{identity: fakeUser()})
 
 		resp := signInWithFake(t, manager, "")
-		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		requireSignedIn(t, resp)
 		var cleared *http.Cookie
 		for _, c := range resp.Cookies() {
 			if c.Name == stateCookieName {
@@ -438,7 +449,7 @@ func TestProviderRoutes(t *testing.T) {
 		manager := newFakeProviderManager(t, &fakeProvider{identity: fakeUser()})
 
 		resp := signInWithFake(t, manager, "")
-		assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		requireSignedIn(t, resp)
 		assert.True(t, hasSessionCookie(resp))
 
 		user, err := manager.be.DB.FindUserInfoByName(t.Context(), "fake-user")

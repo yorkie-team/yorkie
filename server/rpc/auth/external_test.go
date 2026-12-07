@@ -174,7 +174,7 @@ func TestExternalProvider(t *testing.T) {
 		manager := newExternalAuthHandler(t, externalConfig(t, broker))
 
 		resp := signInExternal(t, manager, broker, "employee-1001", nil)
-		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		requireSignedIn(t, resp)
 		assert.Equal(t, "http://localhost/dashboard", resp.Header.Get("Location"))
 		assert.True(t, hasSessionCookie(resp))
 
@@ -186,7 +186,7 @@ func TestExternalProvider(t *testing.T) {
 		again := signInExternal(t, manager, broker, "employee-1001", func(c jwt.MapClaims) {
 			c["preferred_username"] = "alice-renamed"
 		})
-		require.Equal(t, http.StatusSeeOther, again.StatusCode)
+		requireSignedIn(t, again)
 		_, err = manager.be.DB.FindUserInfoByName(t.Context(), "alice-renamed")
 		assert.Error(t, err, "renamed a returning user")
 	})
@@ -198,7 +198,7 @@ func TestExternalProvider(t *testing.T) {
 		resp := signInExternal(t, manager, broker, "employee-1002", func(c jwt.MapClaims) {
 			delete(c, "preferred_username")
 		})
-		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		requireSignedIn(t, resp)
 		_, err := manager.be.DB.FindUserInfoByName(t.Context(), "employee-1002")
 		assert.NoError(t, err)
 	})
@@ -229,10 +229,8 @@ func TestExternalProvider(t *testing.T) {
 		oldBroker, newBroker := newFakeBroker(t), newFakeBroker(t)
 		manager := newExternalAuthHandler(t, externalConfig(t, oldBroker, newBroker))
 
-		assert.Equal(t, http.StatusSeeOther,
-			signInExternal(t, manager, oldBroker, "employee-1001", nil).StatusCode)
-		assert.Equal(t, http.StatusSeeOther,
-			signInExternal(t, manager, newBroker, "employee-1001", nil).StatusCode)
+		requireSignedIn(t, signInExternal(t, manager, oldBroker, "employee-1001", nil), "old key")
+		requireSignedIn(t, signInExternal(t, manager, newBroker, "employee-1001", nil), "new key")
 	})
 
 	t.Run("rejects an assertion that does not verify", func(t *testing.T) {
@@ -307,7 +305,7 @@ func TestExternalProvider(t *testing.T) {
 		manager := newExternalAuthHandler(t, externalConfig(t, broker))
 
 		resp := signInExternal(t, manager, broker, "employee-1001", func(c jwt.MapClaims) { c["jti"] = "once" })
-		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		requireSignedIn(t, resp)
 
 		replay := signInExternal(t, manager, broker, "employee-1001", func(c jwt.MapClaims) { c["jti"] = "once" })
 		assert.Equal(t, loginErrorRejected, loginErrorOf(t, replay))
