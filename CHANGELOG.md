@@ -7,11 +7,14 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [v0.7.30] - 2026-12-08
+
 ### Changed
 
 - Sign event and auth webhook requests with a per-project webhook signing key
-  instead of the project secret key, which is also the admin API credential:
-  a receiver that only verifies `X-Signature-256` no longer holds Admin
+  instead of the project secret key, which is also the admin API credential,
+  by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2437. A
+  receiver that only verifies `X-Signature-256` no longer holds Admin
   authority over the project. New projects get their own key. A project
   created before this keeps signing with its secret key until its keys are
   next rotated: `RotateProjectKeys` then keeps the old secret key as the
@@ -20,43 +23,75 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to the same roles that see the secret key, and the new admin RPC
   `RotateWebhookSigningKey` replaces it. The header format is unchanged.
 - Send the browser of a failed dashboard login through GitHub or an external
-  provider back to the dashboard with `login_error` set to the kind of failure
-  (`invalid_state`, `rejected`, `invalid_username`, `username_taken`,
-  `provider_error`, `server_error` or `busy`), instead of leaving it on a plain
-  error page, so the dashboard can say why the login failed. Every callback
-  failure is now logged, and a failed GitHub token exchange or user request
-  logs its cause, such as a refused code, a canceled request or the status
-  GitHub answered. A login refused as `busy` is not logged, so that whoever
-  keeps the pending-login store full cannot also flood the log. Release the
-  dashboard that reads `login_error` with or before this server; an older
-  dashboard drops the code and shows the login page without a message.
+  provider back to the dashboard by @chacha912 in
+  https://github.com/yorkie-team/yorkie/pull/2441, with `login_error` set to
+  the kind of failure (`invalid_state`, `rejected`, `invalid_username`,
+  `username_taken`, `provider_error`, `server_error` or `busy`), instead of
+  leaving it on a plain error page, so the dashboard can say why the login
+  failed. Every callback failure is now logged, and a failed GitHub token
+  exchange or user request logs its cause, such as a refused code, a canceled
+  request or the status GitHub answered. A login refused as `busy` is not
+  logged, so that whoever keeps the pending-login store full cannot also flood
+  the log. The dashboard that reads `login_error` is already deployed
+  (yorkie-team/dashboard#351); an older dashboard drops the code and shows the
+  login page without a message.
+- Name the project, client, document and change in server logs by @chacha912
+  in https://github.com/yorkie-team/yorkie/pull/2436. The Yorkie, Admin and
+  Cluster interceptors attach the project and the client ID, document ID and
+  document keys a request names to its logger, and an operation that fails to
+  apply names the change's server seq, client seq and actor. An auth webhook's
+  denial reason is now also written to the RPC error line.
 
 ### Fixed
 
 - Answer a dashboard password login for a username that does not exist with
-  401 `Incorrect username or password`, like a wrong password, instead of 500.
-  The database has wrapped `ErrUserNotFound` since #1445, so the handler's `==`
+  401 `Incorrect username or password`, like a wrong password, instead of 500,
+  by @chacha912 in https://github.com/yorkie-team/yorkie/pull/2440. The
+  database has wrapped `ErrUserNotFound` since #1445, so the handler's `==`
   check missed it and the dashboard showed `Unknown error`. The 500 also told
   which usernames exist, and it and a failed token sign sent the internal error
   text to the browser; both now answer `Internal server error` and log the
   cause. The response time still differs for an unknown username, as only an
   existing user's password is hashed.
 - Remove the user's project memberships and invites when the account is
-  deleted. `DeleteAccount` used to delete the user document alone, leaving
-  `members` rows that no API path could reach: `RemoveMember` resolves the user
-  by username and failed with `ErrUserNotFound`, and `ListMembers` failed for
-  the whole project on the missing user. Invite links the account created also
-  kept granting their role, because `AcceptInvite` never consults the invite's
-  creator. `UpsertMemberInfo` now refuses a membership for a user that does not
-  exist, so an accept racing the deletion cannot re-create an orphan row.
-  Existing orphan rows from accounts deleted before this change are not cleaned
-  up; removing them needs a manual delete of the `members` rows whose `user_id`
+  deleted by @yorkie-team-agent[bot] in
+  https://github.com/yorkie-team/yorkie/pull/2395. `DeleteAccount` used to
+  delete the user document alone, leaving `members` rows that no API path
+  could reach: `RemoveMember` resolves the user by username and failed with
+  `ErrUserNotFound`, and `ListMembers` failed for the whole project on the
+  missing user. Invite links the account created also kept granting their
+  role, because `AcceptInvite` never consults the invite's creator.
+  `UpsertMemberInfo` now refuses a membership for a user that does not exist,
+  so an accept racing the deletion cannot re-create an orphan row. Existing
+  orphan rows from accounts deleted before this change are not cleaned up;
+  removing them needs a manual delete of the `members` rows whose `user_id`
   has no user.
 - Refuse `DeleteAccount` while the account still owns a project
-  (`ErrOwnedProjectExists`). A project records its owner as a bare user ID and
-  nothing transfers or deletes it, so deleting the owner left a live project
-  that no one could administer: its secret key kept granting full
-  project-scoped authority and could never be rotated.
+  (`ErrOwnedProjectExists`), in the same PR. A project records its owner as a
+  bare user ID and nothing transfers or deletes it, so deleting the owner left
+  a live project that no one could administer: its secret key kept granting
+  full project-scoped authority and could never be rotated.
+- Stop serving a project for a revoked secret or API key from the project
+  cache, in https://github.com/yorkie-team/yorkie/pull/2437. Replacing a cache
+  entry skipped its eviction, so a rotated project's old key index survived
+  and a node could accept the revoked key indefinitely.
+- Refuse a Tree identity-preserving edit whose restore spans the change never
+  observed, or whose span has a negative offset, before storing it, by
+  @hackerwins in https://github.com/yorkie-team/yorkie/pull/2431. PushPull
+  stores changes without executing them, so such a change used to be stored
+  and break every later rebuild; it now answers `InvalidArgument`. A change
+  of this kind already stored fails replay. The size gate now also counts the
+  spans a retombstone-mode edit revives.
+- Tighten five server guards by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2432. `UpdateMemberRole` refuses
+  a grant above the caller's own role, so an Admin can no longer grant Owner.
+  Cluster `DetachDocument` and `GetDocument` no longer send the project's
+  secret key between nodes. A pushed presence change of type `UNSPECIFIED` or
+  `DELETE`, which used to wipe the sender's presence, is refused. Admin
+  `CreateDocument` and `UpdateDocument` validate the YSON root before
+  applying it and answer `InvalidArgument` instead of panicking. Removing a
+  document no longer lets a racing read re-cache it without `removed_at`,
+  which blocked its purge on that node.
 
 ## [v0.7.29] - 2026-11-20
 
