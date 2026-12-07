@@ -1,5 +1,5 @@
 ---
-updated: 2026-11-20
+updated: 2026-12-08
 ---
 
 # Tasks Archive
@@ -8,9 +8,17 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 132
+Total archived tasks: 136
 
-## 2026/11 (20 tasks)
+## 2026/12 (3 tasks)
+
+| Task | Todo | Lessons |
+|---|---|---|
+| Send a failed provider login back to the dashboard (2026-12-07) | [20261207-login-error-redirect-todo.md](./2026/12/20261207-login-error-redirect-todo.md) | [20261207-login-error-redirect-lessons.md](./2026/12/20261207-login-error-redirect-lessons.md) |
+| Sign webhooks with a per-project key (#2216) (2026-12-06) | [20261206-webhook-signing-key-todo.md](./2026/12/20261206-webhook-signing-key-todo.md) | [20261206-webhook-signing-key-lessons.md](./2026/12/20261206-webhook-signing-key-lessons.md) |
+| Name the project, document and client in server logs (2026-12-06) | [20261206-log-request-context-todo.md](./2026/12/20261206-log-request-context-todo.md) | [20261206-log-request-context-lessons.md](./2026/12/20261206-log-request-context-lessons.md) |
+
+## 2026/11 (21 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
@@ -19,6 +27,7 @@ Total archived tasks: 132
 | Keep a release record zero when nothing will collect the charge (2026-11-19) | [20261119-release-record-top-up-todo.md](./2026/11/20261119-release-record-top-up-todo.md) | [20261119-release-record-top-up-lessons.md](./2026/11/20261119-release-record-top-up-lessons.md) |
 | Invalidate the document cache on purge (2026-11-19) | [20261119-purge-doc-cache-invalidation-todo.md](./2026/11/20261119-purge-doc-cache-invalidation-todo.md) | [20261119-purge-doc-cache-invalidation-lessons.md](./2026/11/20261119-purge-doc-cache-invalidation-lessons.md) |
 | File out-of-diff follow-ups once per merged PR (2026-11-19) | [20261119-follow-ups-at-merge-todo.md](./2026/11/20261119-follow-ups-at-merge-todo.md) | [20261119-follow-ups-at-merge-lessons.md](./2026/11/20261119-follow-ups-at-merge-lessons.md) |
+| DeleteAccount leaves orphan memberships behind (2026-11-19) | [20261119-delete-account-removes-memberships-todo.md](./2026/11/20261119-delete-account-removes-memberships-todo.md) | [20261119-delete-account-removes-memberships-lessons.md](./2026/11/20261119-delete-account-removes-memberships-lessons.md) |
 | Move the analytics chart's init script out of configmap.yaml (2026-11-19) | [20261119-chart-init-script-out-of-yaml-todo.md](./2026/11/20261119-chart-init-script-out-of-yaml-todo.md) | [20261119-chart-init-script-out-of-yaml-lessons.md](./2026/11/20261119-chart-init-script-out-of-yaml-lessons.md) |
 | Reject malformed HLL register payloads when YSON is parsed (2026-11-18) | [20261118-yson-hll-payload-validation-todo.md](./2026/11/20261118-yson-hll-payload-validation-todo.md) | [20261118-yson-hll-payload-validation-lessons.md](./2026/11/20261118-yson-hll-payload-validation-lessons.md) |
 | Enforce the presence JSON wire contract on the server (2026-11-18) | [20261118-presence-json-wire-validation-todo.md](./2026/11/20261118-presence-json-wire-validation-todo.md) | [20261118-presence-json-wire-validation-lessons.md](./2026/11/20261118-presence-json-wire-validation-lessons.md) |
