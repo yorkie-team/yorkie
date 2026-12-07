@@ -101,6 +101,18 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       mismatches); integration with `-race` (7 tests with
       `TestFlatTreeForgedRestore`, 183 subtests, no race) and JS
       `flat_tree_test.ts` (11)
+- [x] Round 6: a FlatTree restore span naming a range no piece covers (past
+      its run, or an insertion with no piece) is refused, which made up
+      tokens before; a refusal is a no-op on replay only, an error for a
+      local undo or redo; a failed refill repairs the node's weight; the
+      messages say what the check means; executeRestore checks once
+      (`RestoreValidated`) (bb3461ae)
+- [x] Round 6 verification: the gate and `make lint`; test space `cr6`
+      against `cr5`: a3 and sets no cell changes, no `L*` broke (no honest
+      restore names a range no piece covers); Go and JS `cr6` equal in XML
+      and views; JS events equal to `FlatTreeChanges` (1,144,786 events, 0
+      mismatches); integration with `-race` (7 tests, 185 subtests, no
+      race) and JS `flat_tree_test.ts` (11)
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
 

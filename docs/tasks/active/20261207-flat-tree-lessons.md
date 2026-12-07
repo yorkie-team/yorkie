@@ -71,3 +71,8 @@
   rebuild on the ghosted ones. Check what every replica can see the same
   (the kinds of the tokens, which a ghost keeps), and make a refusal of a
   stored change a no-op, not an error that stops the replay.
+- A path that rebuilds what was purged must not run where nothing is
+  purged. Recreating what no piece covers is how `Text` revives an unlinked
+  piece; a FlatTree never unlinks one, so the same path only made up the
+  tokens a forged span named. Where a structure keeps everything, refuse
+  what it does not hold.

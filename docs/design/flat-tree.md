@@ -106,11 +106,14 @@ one level deeper (`flat_deepen.go`).
   validated before anything changes: their identities must be causally known
   to the change, and a span's tokens must be of the kinds of the tokens
   they name, a character for a character or a ghost character and a marker
-  for a marker (`ValidateRestore`), so it gives back every character of a ghost
-  it covers. A token keeps its kind through GC, so every replica answers
-  alike; an edit refused there is a no-op on every replica rather than an
-  error, as the push path, which has no document, cannot check it and a
-  stored change must still replay. A restore applies whole or not at all. Past that
+  for a marker, and they must name only what pieces cover (`ValidateRestore`),
+  so a span gives back every character of a ghost it covers and makes up
+  nothing: a FlatTree never unlinks a piece, so what none covers was never
+  there. A token keeps its kind through GC and every piece stays, so every
+  replica answers alike; a replayed edit refused there is a no-op on every
+  replica rather than an error, as the push path, which has no document,
+  cannot check it and a stored change must still replay. A local undo or
+  redo reports the refusal. A restore applies whole or not at all. Past that
   check only a broken invariant can fail; such a failure comes back with
   what was done before it, which the caller accounts before it reports the
   error (an internal error, never the refusal of a bad span).
@@ -286,7 +289,8 @@ are those of `Tree`.
   with different text. An honest client sends what it removed.
 - Found before this work and left as they were: `findRestoreAnchor`'s
   fallback split, which anchors a recreated fragment by position, drops the
-  size that split adds; only `Text` recreates (a FlatTree never unlinks).
+  size that split adds; only `Text` recreates (a FlatTree refuses a range
+  no piece covers).
   Go's `Text` restore that fails past its check returns the error without
   accounting what it did, where the JS SDK accounts it.
 - In the JS SDK, the paths of a change that follows a structural change in
