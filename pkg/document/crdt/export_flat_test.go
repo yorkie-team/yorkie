@@ -16,10 +16,10 @@
 
 package crdt
 
-// FlatTokensCanRefillForTest exposes FlatTokens.canRefill to the tests of
-// package crdt_test.
-func FlatTokensCanRefillForTest(z, from *FlatTokens, offset int) bool {
-	return z.canRefill(from, offset)
+// FlatTokensFitsForTest exposes FlatTokens.fits to the tests of package
+// crdt_test.
+func FlatTokensFitsForTest(z, from *FlatTokens, offset int) bool {
+	return z.fits(from, offset)
 }
 
 // FlatTokensRefillForTest exposes FlatTokens.refill to the tests of package

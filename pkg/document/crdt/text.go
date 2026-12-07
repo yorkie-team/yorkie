@@ -468,14 +468,14 @@ func (t *Text) Edit(
 	return caretPos, pairs, diff, removedValues, removedSpans, nil
 }
 
-// Restore revives the characters described by spans under their original
-// identities. Returns (untombstoned, recreated, stillTombstoned); see
-// RGATreeSplit.restore.
-func (t *Text) Restore(
-	spans []*RestoreSpan,
-	executedAt *time.Ticket,
-	from *RGATreeSplitNodePos,
-) (untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, err error) {
+// ValidateRestore checks that Restore can revive every span, so an undo
+// that re-removes some characters and revives others can be refused before
+// it changes anything (see RGATreeSplit.validateRestore).
+func (t *Text) ValidateRestore(spans []*RestoreSpan, executedAt *time.Ticket) error {
+	return t.rgaTreeSplit.validateRestore(toTextRestoreSpanValues(spans, executedAt))
+}
+
+func toTextRestoreSpanValues(spans []*RestoreSpan, executedAt *time.Ticket) []restoreSpanValue[*TextValue] {
 	internal := make([]restoreSpanValue[*TextValue], 0, len(spans))
 	for _, s := range spans {
 		attrs := NewRHT()
@@ -489,6 +489,18 @@ func (t *Text) Restore(
 			value:     NewTextValue(s.Content, attrs),
 		})
 	}
+	return internal
+}
+
+// Restore revives the characters described by spans under their original
+// identities. Returns (untombstoned, recreated, stillTombstoned); see
+// RGATreeSplit.restore.
+func (t *Text) Restore(
+	spans []*RestoreSpan,
+	executedAt *time.Ticket,
+	from *RGATreeSplitNodePos,
+) (untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, err error) {
+	internal := toTextRestoreSpanValues(spans, executedAt)
 	// `from` is the op's left boundary; it anchors a fragment whose whole
 	// insertion was purged (fallback rung in findRestoreAnchor). Identity
 	// (createdAt+offset) still addresses every surviving piece first. Text

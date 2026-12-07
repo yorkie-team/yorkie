@@ -175,17 +175,27 @@ func TestFlatTokensRefill(t *testing.T) {
 	ghost := crdt.NewFlatTokens([]crdt.FlatToken{{Ghost: true}, {Ghost: true}}, nil)
 	ghost.Ghost = true
 	source := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'a'}, {Marker: crdt.NewFlatMarker("p", crdt.IntLevel(1))}}, nil)
-	assert.False(t, crdt.FlatTokensCanRefillForTest(ghost, source, 0))
+	assert.False(t, crdt.FlatTokensFitsForTest(ghost, source, 0))
 	err := crdt.FlatTokensRefillForTest(ghost, source, 0)
 	assert.ErrorIs(t, err, crdt.ErrInvalidRestoreValue)
 	assert.Equal(t, errors.ErrCodeInvalidArgument, errors.StatusOf(err))
 	assert.True(t, ghost.Ghost, "a run with a ghost left stays a ghost")
 
 	full := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'x'}, {Char: 'b'}, {Char: 'c'}}, nil)
-	assert.True(t, crdt.FlatTokensCanRefillForTest(ghost, full, 1))
+	assert.True(t, crdt.FlatTokensFitsForTest(ghost, full, 1))
 	assert.NoError(t, crdt.FlatTokensRefillForTest(ghost, full, 1))
 	assert.False(t, ghost.Ghost)
 	assert.Equal(t, "bc", ghost.String())
+
+	// the kinds are checked on any run, not only on a ghost's characters
+	marker := crdt.NewFlatMarker("p", crdt.IntLevel(1))
+	live := crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'a'}, {Marker: marker}}, nil)
+	assert.True(t, crdt.FlatTokensFitsForTest(live, source, 0))
+	assert.False(t, crdt.FlatTokensFitsForTest(live, full, 1), "a character for a marker")
+	assert.False(t, crdt.FlatTokensFitsForTest(full, source, 0), "a marker for a character")
+	live.Ghost = true
+	live.Tokens[0] = crdt.FlatToken{Ghost: true}
+	assert.True(t, crdt.FlatTokensFitsForTest(live, source, 0), "a ghost keeps its kinds")
 }
 
 func TestFlatTreePendingRange(t *testing.T) {

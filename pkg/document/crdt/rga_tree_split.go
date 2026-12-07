@@ -787,10 +787,11 @@ func (s *RGATreeSplit[V]) SetGhostPurge(on bool) {
 // restore can refill.
 type ghostable interface {
 	toGhost()
-	// canRefill tells whether refill can put back every ghost character of
-	// the value that a restore span value starting offset tokens before it
-	// covers; refill puts them back, and fails when one is missing.
-	canRefill(from RGATreeSplitValue, offset int) bool
+	// fits tells whether a restore span value starting offset tokens before
+	// the value has, at every token of the value it covers, a token of the
+	// same kind, which no GC changes; refill puts back the ghost characters
+	// from one that fits, and fails when one is missing.
+	fits(from RGATreeSplitValue, offset int) bool
 	refill(from RGATreeSplitValue, offset int) error
 	// isGhost tells whether a ghost purge stripped the value. A ghost is not
 	// garbage any more: what it keeps stays until an undo revives it.
@@ -1421,7 +1422,8 @@ func (s *RGATreeSplit[V]) restore(
 				if piece.removedAt != nil {
 					target, splitDiff, isoErr := s.isolateRange(piece, cursor, overlapEnd)
 					if isoErr != nil {
-						return untombstoned, recreated, nil, ghostDiff, isoErr
+						return untombstoned, recreated, nil, ghostDiff,
+							fmt.Errorf("%w: %v", ErrBrokenRestore, isoErr)
 					}
 					ghostDiff.Add(splitDiff)
 					wasGhost := isGhostValue(target.value)
@@ -1431,7 +1433,7 @@ func (s *RGATreeSplit[V]) restore(
 					// cancelled, as a live ghost would stay so.
 					g, _ := any(target.value).(ghostable)
 					offset := target.id.offset - span.start
-					if wasGhost && !g.canRefill(span.value, offset) {
+					if wasGhost && !g.fits(span.value, offset) {
 						return untombstoned, recreated, nil, ghostDiff, fmt.Errorf(
 							"%w: span [%d, %d) misses a character of a ghost",
 							ErrBrokenRestore, span.start, span.end)
@@ -1533,9 +1535,12 @@ func (s *RGATreeSplit[V]) restore(
 	return untombstoned, recreated, stillTombstoned, ghostDiff, nil
 }
 
-// validateRestore checks that restore can revive every span: the value of
-// a span gives a character for every ghost character it covers (see
-// ghostable.canRefill), and a value holds as many tokens as its span.
+// validateRestore checks that restore can revive every span: a value holds
+// as many tokens as its span, and of the kinds of the tokens it names (see
+// ghostable.fits), so it gives a character for every ghost character it
+// covers. The kinds are checked on every piece, live, removed or a ghost: a
+// piece is a ghost on one replica and a tombstone on another, and the answer
+// has to be the same on both.
 func (s *RGATreeSplit[V]) validateRestore(spans []restoreSpanValue[V]) error {
 	for _, span := range spans {
 		if span.start < 0 || span.end < span.start || span.value.Len() != span.end-span.start {
@@ -1544,11 +1549,11 @@ func (s *RGATreeSplit[V]) validateRestore(spans []restoreSpanValue[V]) error {
 		}
 		for _, piece := range s.findPiecesOverlapping(span.createdAt, span.start, span.end) {
 			g, ok := any(piece.value).(ghostable)
-			if !ok || !g.isGhost() {
+			if !ok {
 				continue
 			}
-			if !g.canRefill(span.value, piece.id.offset-span.start) {
-				return fmt.Errorf("span [%d, %d) misses a character of a ghost: %w",
+			if !g.fits(span.value, piece.id.offset-span.start) {
+				return fmt.Errorf("span [%d, %d) differs in kind from what it names: %w",
 					span.start, span.end, ErrInvalidRestoreValue)
 			}
 		}

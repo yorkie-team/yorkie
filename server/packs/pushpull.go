@@ -294,7 +294,10 @@ func validateClientSeqContinuity(cpBeforePush change.Checkpoint, reqPack *change
 // changes without executing them, so a change that fails only at replay
 // would be stored and then fail every later rebuild of the document:
 // snapshots, compaction and pulls that build from the store. Running the
-// same check here keeps it out.
+// same check here keeps it out. What only the document can tell, whether a
+// FlatTree span's tokens are of the kinds of the tokens it names, is not
+// checked here: such an edit replays as a no-op on every replica alike
+// (FlatTreeEdit.executeRestore), so it cannot stop a rebuild.
 func validateRestoreOps(cpBeforePush change.Checkpoint, reqPack *change.Pack) error {
 	for _, cn := range reqPack.Changes {
 		if cn.ID().ClientSeq() <= cpBeforePush.ClientSeq {

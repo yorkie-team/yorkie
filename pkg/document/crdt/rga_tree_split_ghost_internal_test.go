@@ -64,22 +64,22 @@ func (v *ghostValue) DataSize() resource.DataSize {
 
 func (v *ghostValue) toGhost() { v.s, v.ghost = "", true }
 
-// ghostFaults, when armed (in ghostFault), makes the ghostValues fail where validateRestore
-// has passed, which only a broken invariant can do: canRefill answers false
-// after canRefillOK calls, and refill fails when refillFails.
+// ghostFaults, when armed (in ghostFault), makes the ghostValues fail where
+// validateRestore has passed, which only a broken invariant can do: fits
+// answers false after fitsOK calls, and refill fails when refillFails.
 type ghostFaults struct {
 	armed       bool
-	canRefillOK int
+	fitsOK      int
 	calls       int
 	refillFails bool
 }
 
 var ghostFault ghostFaults
 
-func (v *ghostValue) canRefill(RGATreeSplitValue, int) bool {
+func (v *ghostValue) fits(RGATreeSplitValue, int) bool {
 	if ghostFault.armed {
 		ghostFault.calls++
-		return ghostFault.calls <= ghostFault.canRefillOK
+		return ghostFault.calls <= ghostFault.fitsOK
 	}
 	return true
 }
@@ -358,7 +358,8 @@ func TestGhostRestoreFailingMidway(t *testing.T) {
 
 	t.Run("a ghost refused past the check", func(t *testing.T) {
 		f, spans, from := setup(t)
-		ghostFault = ghostFaults{armed: true, canRefillOK: 1}
+		// validateRestore asks each of the two pieces, the restore the ghost
+		ghostFault = ghostFaults{armed: true, fitsOK: 2}
 		untombstoned, _, _, _, err := f.s.restore(spans, from, f.tick(ghostActorA))
 		ghostFault.armed = false
 		require.Error(t, err)
@@ -381,7 +382,7 @@ func TestGhostRestoreFailingMidway(t *testing.T) {
 			return size
 		}
 		before := live()
-		ghostFault = ghostFaults{armed: true, canRefillOK: 100, refillFails: true}
+		ghostFault = ghostFaults{armed: true, fitsOK: 100, refillFails: true}
 		untombstoned, _, _, ghostDiff, err := f.s.restore(spans, from, f.tick(ghostActorA))
 		ghostFault.armed = false
 		require.Error(t, err)

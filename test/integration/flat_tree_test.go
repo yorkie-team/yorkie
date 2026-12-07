@@ -25,12 +25,17 @@ import (
 	gotime "time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/client"
 	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
+	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
+	"github.com/yorkie-team/yorkie/server/packs"
 	"github.com/yorkie-team/yorkie/test/helper"
 )
 
@@ -288,4 +293,95 @@ func TestFlatTreeSnapshot(t *testing.T) {
 		assert.NoError(t, c2.Detach(ctx, d2))
 		assert.NoError(t, c3.Detach(ctx, d3))
 	})
+}
+
+// forgeRestoreKinds puts a marker at token at of every FlatTree restore span
+// the changes carry, where the run the span names has a character.
+func forgeRestoreKinds(changes []*change.Change, at int) int {
+	forged := 0
+	for _, c := range changes {
+		for _, op := range c.Operations() {
+			edit, ok := op.(*operations.FlatTreeEdit)
+			if !ok {
+				continue
+			}
+			for _, span := range edit.RestoreSpans() {
+				if at < len(span.Value.Tokens) {
+					span.Value.Tokens[at] = crdt.FlatToken{Marker: crdt.NewFlatMarker("p", crdt.IntLevel(0))}
+					forged++
+				}
+			}
+		}
+	}
+	return forged
+}
+
+// TestFlatTreeForgedRestore pins that a stored restore whose span names a
+// marker where a character was, which the push path cannot check without the
+// document, stops neither the server rebuilding a document that holds the run
+// as a ghost, nor the pull that builds it, nor a client attaching from a
+// snapshot that holds the tombstone: the edit is a no-op wherever it replays.
+func TestFlatTreeForgedRestore(t *testing.T) {
+	clients := activeClients(t, 3)
+	c1, c2, c3 := clients[0], clients[1], clients[2]
+	defer deactivateAndCloseClients(t, clients)
+	ctx := context.Background()
+
+	d1, d2 := attachFlat(t, c1, c2, flatParas("abcd"), nil)
+	assert.NoError(t, d1.ClearHistory())
+	updateFlat(t, d1, func(f *json.FlatTree) { f.Edit(2, 4, nil, 0) })
+	require.NoError(t, c1.Sync(ctx))
+	require.NoError(t, c2.Sync(ctx))
+
+	// changes from d2, more than a snapshot's threshold, after which the
+	// document the server builds holds the removed run as a ghost (its stored
+	// snapshots keep the tombstone); d1 does not pull them, as a snapshot
+	// would clear its history
+	be := defaultServer.Backend()
+	project, err := defaultServer.DefaultProject(ctx)
+	require.NoError(t, err)
+	for i := 0; i < int(helper.SnapshotThreshold)*2; i++ {
+		assert.NoError(t, d2.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetInteger("n", i)
+			return nil
+		}))
+	}
+	require.NoError(t, c2.Sync(ctx))
+	hasGhost := func(root *crdt.Object) bool {
+		for _, node := range root.Get("f").(*crdt.FlatTree).Nodes() {
+			if node.Value().Ghost {
+				return true
+			}
+		}
+		return false
+	}
+	docInfo, err := be.DB.FindDocInfoByKey(ctx, project.ID, d1.Key())
+	require.NoError(t, err)
+	built, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+	require.NoError(t, err)
+	require.True(t, hasGhost(built.RootObject()), "the server's document collects the run")
+
+	// the undo, forged on its way out: a marker where c was; the push stores it
+	require.NoError(t, d1.Undo())
+	require.Equal(t, 1, forgeRestoreKinds(d1.CreateChangePack().Changes, 1))
+	require.NoError(t, c1.Sync(ctx))
+
+	// the server rebuilds the document past it
+	docInfo, err = be.DB.FindDocInfoByKey(ctx, project.ID, d1.Key())
+	require.NoError(t, err)
+	built, err = packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+	require.NoError(t, err)
+	assert.Equal(t, "<doc><p>ad</p></doc>", built.RootObject().Get("f").(*crdt.FlatTree).ToXML())
+
+	// and so do a client attaching from the snapshot and one that holds the
+	// document
+	d3 := document.New(d1.Key())
+	require.NoError(t, c3.Attach(ctx, d3))
+	assert.Equal(t, "<doc><p>ad</p></doc>", flatXML(d3))
+	require.NoError(t, c2.Sync(ctx))
+	assert.Equal(t, "<doc><p>ad</p></doc>", flatXML(d2))
+
+	assert.NoError(t, c1.Detach(ctx, d1))
+	assert.NoError(t, c2.Detach(ctx, d2))
+	assert.NoError(t, c3.Detach(ctx, d3))
 }

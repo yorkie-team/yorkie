@@ -17,6 +17,8 @@
 package operations
 
 import (
+	"errors"
+
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
@@ -175,10 +177,18 @@ func (e *FlatTreeEdit) executeRestore(
 		toRestore, toRetombstone = e.retombstoneSpans, e.restoreSpans
 	}
 
-	// Refused before the re-removal, so a restore that cannot be done
-	// leaves the tree as it was.
+	// Checked before the re-removal. A span whose tokens are not of the
+	// kinds of the tokens it names (a marker where a character was) is
+	// refused alike on every replica, whatever its GC has done (see
+	// RGATreeSplit.validateRestore), and the whole edit is then a no-op
+	// rather than an error: the push path cannot check it without the
+	// document, so a change carrying one may be stored, and its replay must
+	// not stop a rebuild of the document.
 	if len(toRestore) > 0 {
 		if err := tree.ValidateRestore(toRestore); err != nil {
+			if errors.Is(err, crdt.ErrInvalidRestoreValue) {
+				return ExecutionResult{}, nil
+			}
 			return ExecutionResult{}, err
 		}
 	}

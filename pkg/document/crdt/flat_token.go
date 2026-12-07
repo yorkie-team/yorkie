@@ -449,15 +449,19 @@ func (z *FlatTokens) absorb(next RGATreeSplitValue) {
 	z.Tokens = append(z.Tokens, next.(*FlatTokens).Tokens...)
 }
 
-// canRefill tells whether a restore span value starting offset tokens
-// before this run gives a character for every ghost of the run it covers.
-func (z *FlatTokens) canRefill(from RGATreeSplitValue, offset int) bool {
+// fits tells whether a restore span value starting offset tokens before
+// this run has a token of the same kind at every token of the run it covers:
+// a character, never a ghost, for a character or a ghost character, and a
+// marker for a marker. A token keeps its kind for good, a ghost included
+// (see toGhost), so every replica answers the same whatever its GC has done;
+// one that fits gives refill a character for every ghost.
+func (z *FlatTokens) fits(from RGATreeSplitValue, offset int) bool {
 	source := from.(*FlatTokens).Tokens
 	for i, t := range z.Tokens {
-		if !t.Ghost || offset+i < 0 || offset+i >= len(source) {
+		if offset+i < 0 || offset+i >= len(source) {
 			continue
 		}
-		if s := source[offset+i]; s.Marker != nil || s.Ghost {
+		if s := source[offset+i]; s.Ghost || (s.Marker == nil) != (t.Marker == nil) {
 			return false
 		}
 	}
