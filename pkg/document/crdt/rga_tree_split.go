@@ -1420,12 +1420,14 @@ func (s *RGATreeSplit[V]) restore(
 			if piece != nil && pieceStart <= cursor {
 				overlapEnd := min(pieceEnd, span.end)
 				if piece.removedAt != nil {
+					// what a first split added stays counted should the
+					// second fail
 					target, splitDiff, isoErr := s.isolateRange(piece, cursor, overlapEnd)
+					ghostDiff.Add(splitDiff)
 					if isoErr != nil {
 						return untombstoned, recreated, nil, ghostDiff,
 							fmt.Errorf("%w: %v", ErrBrokenRestore, isoErr)
 					}
-					ghostDiff.Add(splitDiff)
 					wasGhost := isGhostValue(target.value)
 					ghostSize := target.DataSize()
 					// validateRestore has checked that the span refills every
