@@ -57,3 +57,6 @@
 - Bound what is free to send, not what is paid for. Counting every token
   against one budget per message refused a pull pack of honest pastes;
   only ghost counts cost no bytes, so only they need the shared budget.
+- Subtract in a signed type and compare there. A budget left at -1 was
+  cast to uint64 for the comparison and let any run through; clamp what
+  comes in from outside (what a pack spent) to the range it can have.

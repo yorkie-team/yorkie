@@ -78,5 +78,13 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       and JS `cr3` equal in XML and views; JS events equal to
       `FlatTreeChanges` (1,144,786 events, 0 mismatches); integration with `-race` (6 tests, 183 subtests, no race)
       and JS `flat_tree_test.ts` (11)
+- [x] Round 4: a ghost budget spent past zero (a pack that over-spent)
+      refuses instead of wrapping around as uint64; `BytesToSnapshotAfter`
+      clamps what was spent to [0, `MaxFlatTreeTokens`] (6298228c)
+- [x] Round 4 verification: the gate and `make lint`; test space `cr4`
+      against `cr3`: a3 and sets no cell changes, no `L*` broke; Go and JS
+      `cr4` equal in XML and views; JS events equal to `FlatTreeChanges`
+      (1,144,786 events, 0 mismatches); integration with `-race` (6 tests,
+      183 subtests, no race) and JS `flat_tree_test.ts` (11)
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
