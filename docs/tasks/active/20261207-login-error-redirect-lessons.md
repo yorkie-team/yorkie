@@ -13,6 +13,17 @@
   and falls back to HTTP; the server's answer is thrown away and the user
   sees Chrome's insecure-connection warning instead.
 
+## CI
+
+- The `test` lane failed once with `panic: test timed out after 10m0s` in
+  `pkg/document`, on the commit that changed only `CHANGELOG.md`; the same Go
+  code one commit earlier passed that lane. `pkg/document` takes about 50s
+  under `-race` alone on an idle 4-core machine, and the lane adds
+  `-coverpkg=./... -covermode=atomic` while `test/integration` (385s) runs
+  beside it on the same runner, so the package can cross `go test`'s default
+  10-minute per-package timeout. The lane sets no `-timeout`; raising it
+  belongs to `scripts/ci/run-lanes.mjs`, outside this change.
+
 ## Self review
 
 One pass over the branch diff (correctness, removed behavior, callers,
