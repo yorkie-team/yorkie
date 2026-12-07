@@ -210,7 +210,7 @@ func TestExternalProvider(t *testing.T) {
 		require.NoError(t, err)
 
 		resp := signInExternal(t, manager, broker, "employee-1001", nil)
-		assert.Equal(t, http.StatusConflict, resp.StatusCode)
+		assert.Equal(t, loginErrorUsernameTaken, loginErrorOf(t, resp))
 		assert.False(t, hasSessionCookie(resp))
 	})
 
@@ -221,7 +221,7 @@ func TestExternalProvider(t *testing.T) {
 		resp := signInExternal(t, manager, broker, "employee-1001", func(c jwt.MapClaims) {
 			c["preferred_username"] = "alice@example.com"
 		})
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, loginErrorInvalidUsername, loginErrorOf(t, resp))
 		assert.False(t, hasSessionCookie(resp))
 	})
 
@@ -262,7 +262,7 @@ func TestExternalProvider(t *testing.T) {
 		}
 		for name, edit := range cases {
 			resp := signInExternal(t, manager, broker, "employee-1001", edit)
-			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, name)
+			assert.Equal(t, loginErrorRejected, loginErrorOf(t, resp), name)
 			assert.False(t, hasSessionCookie(resp), name)
 		}
 	})
@@ -297,7 +297,7 @@ func TestExternalProvider(t *testing.T) {
 		for name, sign := range signers {
 			state := startExternalLogin(t, manager)
 			resp := postAssertion(manager, sign(broker.claims(state, "employee-1001")), state)
-			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, name)
+			assert.Equal(t, loginErrorRejected, loginErrorOf(t, resp), name)
 			assert.False(t, hasSessionCookie(resp), name)
 		}
 	})
@@ -310,7 +310,7 @@ func TestExternalProvider(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 
 		replay := signInExternal(t, manager, broker, "employee-1001", func(c jwt.MapClaims) { c["jti"] = "once" })
-		assert.Equal(t, http.StatusUnauthorized, replay.StatusCode)
+		assert.Equal(t, loginErrorRejected, loginErrorOf(t, replay))
 		assert.False(t, hasSessionCookie(replay))
 	})
 
@@ -320,10 +320,10 @@ func TestExternalProvider(t *testing.T) {
 
 		state := startExternalLogin(t, manager)
 		forged := postAssertion(manager, broker.sign(t, broker.claims("forged", "employee-1001")), "forged")
-		assert.Equal(t, http.StatusBadRequest, forged.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, forged))
 
 		forwarded := postAssertion(manager, broker.sign(t, broker.claims(state, "employee-1001")), "")
-		assert.Equal(t, http.StatusBadRequest, forwarded.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, forwarded))
 		assert.False(t, hasSessionCookie(forwarded))
 	})
 
@@ -338,7 +338,7 @@ func TestExternalProvider(t *testing.T) {
 		githubState := location.Query().Get("state")
 
 		resp := postAssertion(manager, broker.sign(t, broker.claims(githubState, "employee-1001")), githubState)
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, resp))
 	})
 
 	t.Run("rejects an oversized or non-form callback body", func(t *testing.T) {
@@ -352,14 +352,14 @@ func TestExternalProvider(t *testing.T) {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		manager.ServeHTTP(rec, withStateCookie(r, state))
-		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, loginErrorRejected, loginErrorOf(t, rec.Result()))
 
 		r = httptest.NewRequest(http.MethodPost, "/auth/external/corp/callback",
 			strings.NewReader("--b\r\nContent-Disposition: form-data; name=\"assertion\"\r\n\r\n"+assertion+"\r\n--b--\r\n"))
 		r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
 		rec = httptest.NewRecorder()
 		manager.ServeHTTP(rec, withStateCookie(r, state))
-		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, loginErrorRejected, loginErrorOf(t, rec.Result()))
 	})
 
 	t.Run("rejects a callback without a posted assertion", func(t *testing.T) {
@@ -372,10 +372,10 @@ func TestExternalProvider(t *testing.T) {
 		manager.ServeHTTP(get, withStateCookie(httptest.NewRequest(
 			http.MethodGet, "/auth/external/corp/callback?assertion="+url.QueryEscape(assertion), nil,
 		), state))
-		assert.Equal(t, http.StatusUnauthorized, get.Code)
+		assert.Equal(t, loginErrorRejected, loginErrorOf(t, get.Result()))
 
 		empty := postAssertion(manager, "", state)
-		assert.Equal(t, http.StatusUnauthorized, empty.StatusCode)
+		assert.Equal(t, loginErrorRejected, loginErrorOf(t, empty))
 	})
 }
 

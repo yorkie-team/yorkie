@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -148,6 +149,22 @@ const (
 	// maxPendingLogins caps the states waiting for a callback, since anyone
 	// can start a login.
 	maxPendingLogins = 10000
+
+	// loginErrorParam is the query parameter that tells the dashboard why a
+	// provider login failed.
+	loginErrorParam = "login_error"
+)
+
+// Login error codes the dashboard shows after a failed provider login. They
+// name the kind of failure only; the details stay in the server log.
+const (
+	loginErrorBusy            = "busy"
+	loginErrorInvalidState    = "invalid_state"
+	loginErrorRejected        = "rejected"
+	loginErrorInvalidUsername = "invalid_username"
+	loginErrorUsernameTaken   = "username_taken"
+	loginErrorProvider        = "provider_error"
+	loginErrorServer          = "server_error"
 )
 
 // loginState is a state issued for a login through one provider route.
@@ -299,7 +316,9 @@ func (h *AuthManager) handleProviderLogin(
 ) {
 	h.cleanupOldStates()
 	if h.stateStore.Len() >= maxPendingLogins {
-		http.Error(w, "Too many logins in progress", http.StatusServiceUnavailable)
+		// Not logged: anyone can reach this, so a line per request would let
+		// whoever keeps the store full also flood the log.
+		h.failLogin(w, r, loginErrorBusy, http.StatusServiceUnavailable, "Too many logins in progress")
 		return
 	}
 
@@ -329,53 +348,58 @@ func (h *AuthManager) handleProviderCallback(
 		stateConsumed = h.consumeState(state, route) && state == browserState
 		return stateConsumed
 	})
+	// Provider errors may carry details of the identity source, so they go
+	// to the log while the browser gets only the kind of failure.
 	if errors.Is(err, errInvalidState) {
 		logging.DefaultLogger().Warnf("%s login: %v", provider.Name(), err)
-		http.Error(w, errInvalidState.Error(), http.StatusBadRequest)
+		h.failLogin(w, r, loginErrorInvalidState, http.StatusBadRequest, errInvalidState.Error())
 		return
 	}
 	if errors.Is(err, errLoginRejected) {
 		logging.DefaultLogger().Warnf("%s login: %v", provider.Name(), err)
-		http.Error(w, "Failed to sign in", http.StatusUnauthorized)
+		h.failLogin(w, r, loginErrorRejected, http.StatusUnauthorized, "Failed to sign in")
 		return
 	}
 	if errors.Is(err, errInvalidUsername) {
 		logging.DefaultLogger().Warnf("%s login: %v", provider.Name(), err)
-		http.Error(w, "The username from the provider is not a valid username", http.StatusBadRequest)
+		h.failLogin(w, r, loginErrorInvalidUsername, http.StatusBadRequest,
+			"The username from the provider is not a valid username")
 		return
 	}
 	if err != nil {
-		// Provider errors may carry details of the identity source, so they
-		// go to the log instead of the browser.
 		logging.DefaultLogger().Warnf("%s login: %v", provider.Name(), err)
-		http.Error(w, "Failed to sign in", http.StatusInternalServerError)
+		h.failLogin(w, r, loginErrorProvider, http.StatusInternalServerError, "Failed to sign in")
 		return
 	}
 	if !stateConsumed {
 		// A provider that returns an identity without consuming a state
 		// would accept a callback this server never started.
-		http.Error(w, errInvalidState.Error(), http.StatusBadRequest)
+		logging.DefaultLogger().Warnf("%s login: the provider returned an identity without the state", provider.Name())
+		h.failLogin(w, r, loginErrorInvalidState, http.StatusBadRequest, errInvalidState.Error())
 		return
 	}
 	if identity == nil || identity.Subject == "" || identity.Username == "" {
 		logging.DefaultLogger().Warnf("%s login: no subject or username in the identity", provider.Name())
-		http.Error(w, "Failed to sign in", http.StatusInternalServerError)
+		h.failLogin(w, r, loginErrorProvider, http.StatusInternalServerError, "Failed to sign in")
 		return
 	}
 
 	user, err := users.GetOrCreateUserByProvider(ctx, h.be, provider.Name(), identity.Subject, identity.Username)
 	if errors.Is(err, database.ErrUserAuthProviderMismatch) {
-		http.Error(w, "Username is already used by another account", http.StatusConflict)
+		logging.DefaultLogger().Warnf("%s login: %v", provider.Name(), err)
+		h.failLogin(w, r, loginErrorUsernameTaken, http.StatusConflict, "Username is already used by another account")
 		return
 	}
 	if err != nil {
-		http.Error(w, "Failed to get or create user", http.StatusInternalServerError)
+		logging.DefaultLogger().Errorf("%s login: get or create user: %v", provider.Name(), err)
+		h.failLogin(w, r, loginErrorServer, http.StatusInternalServerError, "Failed to get or create user")
 		return
 	}
 
 	token, err := h.tokenManager.Generate(user.Username)
 	if err != nil {
-		http.Error(w, "Failed to create token", http.StatusInternalServerError)
+		logging.DefaultLogger().Errorf("%s login: create token: %v", provider.Name(), err)
+		h.failLogin(w, r, loginErrorServer, http.StatusInternalServerError, "Failed to create token")
 		return
 	}
 
@@ -383,6 +407,25 @@ func (h *AuthManager) handleProviderCallback(
 	// 303 so that the browser follows with a GET: a 307 would post the
 	// assertion of a broker callback on to the dashboard.
 	http.Redirect(w, r, h.loginRedirectURL, http.StatusSeeOther)
+}
+
+// failLogin sends the browser of a failed provider login back to the
+// dashboard with the given error code, so that the dashboard can say why the
+// login failed instead of leaving the browser on a plain error page. Without a
+// dashboard to go back to, it answers the given status and message.
+func (h *AuthManager) failLogin(w http.ResponseWriter, r *http.Request, code string, status int, message string) {
+	target, err := url.Parse(h.loginRedirectURL)
+	if h.loginRedirectURL == "" || err != nil {
+		http.Error(w, message, status)
+		return
+	}
+
+	query := target.Query()
+	query.Set(loginErrorParam, code)
+	target.RawQuery = query.Encode()
+
+	// 303 for the same reason as the redirect after a successful login.
+	http.Redirect(w, r, target.String(), http.StatusSeeOther)
 }
 
 func (h *AuthManager) setCookie(w http.ResponseWriter, token string) {

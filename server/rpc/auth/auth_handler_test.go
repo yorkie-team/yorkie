@@ -138,6 +138,30 @@ func TestGitHubCallback(t *testing.T) {
 
 		again := signInWithGitHub(t, handler)
 		assert.Equal(t, http.StatusSeeOther, again.StatusCode, "a returning GitHub user was refused")
+		assert.Equal(t, "http://localhost/dashboard", again.Header.Get("Location"))
+	})
+
+	t.Run("sends the browser back to the dashboard when GitHub fails", func(t *testing.T) {
+		github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(github.Close)
+
+		db, err := memory.New()
+		require.NoError(t, err)
+		_, handler, err := NewAuthHandler(&backend.Backend{DB: db}, NewTokenManager("k", time.Hour), Config{
+			GitHubClientID:            "client-id",
+			GitHubRedirectURL:         "http://localhost/auth/github/callback",
+			GitHubCallbackRedirectURL: "http://localhost/dashboard",
+			GitHubAuthURL:             github.URL + "/authorize",
+			GitHubTokenURL:            github.URL + "/token",
+			GitHubUserURL:             github.URL + "/user",
+		})
+		require.NoError(t, err)
+
+		resp := signInWithGitHub(t, handler)
+		assert.Equal(t, loginErrorProvider, loginErrorOf(t, resp))
+		assert.False(t, hasSessionCookie(resp))
 	})
 
 	t.Run("rejects a login whose name a local user holds", func(t *testing.T) {
@@ -146,7 +170,7 @@ func TestGitHubCallback(t *testing.T) {
 		require.NoError(t, err)
 
 		resp := signInWithGitHub(t, handler)
-		assert.Equal(t, http.StatusConflict, resp.StatusCode)
+		assert.Equal(t, loginErrorUsernameTaken, loginErrorOf(t, resp))
 		for _, c := range resp.Cookies() {
 			assert.NotEqual(t, types.SessionKey, c.Name, "issued a session cookie")
 		}
@@ -163,6 +187,78 @@ func hasSessionCookie(resp *http.Response) bool {
 	return false
 }
 
+// loginErrorOf returns the login error code with which the response sends the
+// browser back to the dashboard, or "" if it does not.
+func loginErrorOf(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	if resp.StatusCode != http.StatusSeeOther {
+		return ""
+	}
+
+	location, err := url.Parse(resp.Header.Get("Location"))
+	require.NoError(t, err)
+	return location.Query().Get(loginErrorParam)
+}
+
+func TestLoginError(t *testing.T) {
+	t.Run("keeps the query of the dashboard URL", func(t *testing.T) {
+		manager := newFakeProviderManager(t, &fakeProvider{err: errors.New("unavailable")})
+		manager.loginRedirectURL = "http://localhost/dashboard?theme=dark"
+
+		resp := signInWithFake(t, manager, "")
+		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		location, err := url.Parse(resp.Header.Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "/dashboard", location.Path)
+		assert.Equal(t, "dark", location.Query().Get("theme"))
+		assert.Equal(t, loginErrorProvider, location.Query().Get(loginErrorParam))
+	})
+
+	t.Run("answers the error itself without a dashboard to go back to", func(t *testing.T) {
+		manager := newFakeProviderManager(t, &fakeProvider{
+			err: errors.New("identity source at 10.0.0.1 refused the client"),
+		})
+		manager.loginRedirectURL = ""
+
+		resp := signInWithFake(t, manager, "")
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.False(t, hasSessionCookie(resp))
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), "10.0.0.1")
+	})
+}
+
+func TestGitHubProviderErrors(t *testing.T) {
+	t.Run("keeps the status of a refused user request", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "t", "token_type": "bearer"})
+		})
+		mux.HandleFunc("/user", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "API rate limit exceeded"})
+		})
+		github := httptest.NewServer(mux)
+		t.Cleanup(github.Close)
+
+		provider := newGitHubProvider(Config{
+			GitHubClientID: "client-id",
+			GitHubTokenURL: github.URL + "/token",
+			GitHubUserURL:  github.URL + "/user",
+		})
+		_, err := provider.Callback(
+			t.Context(),
+			httptest.NewRequest(http.MethodGet, "/auth/github/callback?code=code&state=s", nil),
+			func(string) bool { return true },
+		)
+		assert.ErrorIs(t, err, errGitHubUserRequest)
+		assert.ErrorContains(t, err, "403")
+	})
+}
+
 func TestProviderRoutes(t *testing.T) {
 	t.Run("rejects a callback whose state was not issued", func(t *testing.T) {
 		handler, _, tokenRequests := newCountingGitHubAuthHandler(t, "octocat")
@@ -173,7 +269,7 @@ func TestProviderRoutes(t *testing.T) {
 			"/auth/github/callback?code=code&state=forged",
 			nil,
 		))
-		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, rec.Result()))
 		assert.False(t, hasSessionCookie(rec.Result()))
 		assert.Zero(t, tokenRequests.Load(), "exchanged the code before checking the state")
 	})
@@ -194,7 +290,7 @@ func TestProviderRoutes(t *testing.T) {
 
 		second := httptest.NewRecorder()
 		handler.ServeHTTP(second, withStateCookie(httptest.NewRequest(http.MethodGet, callbackURL, nil), state))
-		assert.Equal(t, http.StatusBadRequest, second.Code)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, second.Result()))
 	})
 
 	t.Run("answers not found for an unknown provider", func(t *testing.T) {
@@ -214,7 +310,7 @@ func TestProviderRoutes(t *testing.T) {
 		})
 
 		resp := signInWithFake(t, manager, "")
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, resp))
 		assert.False(t, hasSessionCookie(resp))
 	})
 
@@ -228,7 +324,7 @@ func TestProviderRoutes(t *testing.T) {
 		require.NoError(t, err)
 
 		resp := signInWithFake(t, manager, location.Query().Get("state"))
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, resp))
 		assert.False(t, hasSessionCookie(resp))
 	})
 
@@ -237,7 +333,7 @@ func TestProviderRoutes(t *testing.T) {
 		manager.stateStore.Set("stale", loginState{route: "fake", issuedAt: time.Now().Add(-stateTTL)})
 
 		resp := fakeCallback(manager, "stale", "stale")
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, resp))
 	})
 
 	t.Run("rejects a callback from a browser that did not start the login", func(t *testing.T) {
@@ -251,7 +347,7 @@ func TestProviderRoutes(t *testing.T) {
 
 		for _, browserState := range []string{"", "another-login"} {
 			resp := fakeCallback(manager, state, browserState)
-			assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "browser state %q", browserState)
+			assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, resp), "browser state %q", browserState)
 			assert.False(t, hasSessionCookie(resp))
 		}
 	})
@@ -300,7 +396,7 @@ func TestProviderRoutes(t *testing.T) {
 
 		login := httptest.NewRecorder()
 		manager.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/fake/login", nil))
-		assert.Equal(t, http.StatusServiceUnavailable, login.Code)
+		assert.Equal(t, loginErrorBusy, loginErrorOf(t, login.Result()))
 	})
 
 	t.Run("keeps details of a state error out of the response", func(t *testing.T) {
@@ -309,7 +405,7 @@ func TestProviderRoutes(t *testing.T) {
 		})
 
 		resp := signInWithFake(t, manager, "")
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, loginErrorInvalidState, loginErrorOf(t, resp))
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), "secret-kid")
@@ -321,7 +417,7 @@ func TestProviderRoutes(t *testing.T) {
 		})
 
 		resp := signInWithFake(t, manager, "")
-		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Equal(t, loginErrorProvider, loginErrorOf(t, resp))
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), "10.0.0.1")
@@ -333,7 +429,7 @@ func TestProviderRoutes(t *testing.T) {
 			manager := newFakeProviderManager(t, &fakeProvider{identity: identity})
 
 			resp := signInWithFake(t, manager, "")
-			assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, "%+v", identity)
+			assert.Equal(t, loginErrorProvider, loginErrorOf(t, resp), "%+v", identity)
 			assert.False(t, hasSessionCookie(resp))
 		}
 	})

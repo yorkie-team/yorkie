@@ -19,6 +19,16 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   no longer cuts them off. The key is returned in `Project.webhook_signing_key`
   to the same roles that see the secret key, and the new admin RPC
   `RotateWebhookSigningKey` replaces it. The header format is unchanged.
+- Send the browser of a failed dashboard login through GitHub or an external
+  provider back to the dashboard with `login_error` set to the kind of failure
+  (`invalid_state`, `rejected`, `invalid_username`, `username_taken`,
+  `provider_error`, `server_error` or `busy`), instead of leaving it on a plain
+  error page, so the dashboard can say why the login failed. Every failure is
+  now logged, and a failed GitHub token exchange or user request logs its
+  cause, such as a refused code, a canceled request or the status GitHub
+  answered. Release the dashboard that reads `login_error` with or before this
+  server; an older dashboard drops the code and shows the login page without a
+  message.
 
 ### Fixed
 
