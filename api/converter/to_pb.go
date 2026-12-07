@@ -333,6 +333,10 @@ func ToOperations(ops []operations.Operation) ([]*api.Operation, error) {
 			pbOperation.Body, err = toTreeStyle(op)
 		case *operations.ArraySet:
 			pbOperation.Body, err = toArraySet(op)
+		case *operations.FlatTreeEdit:
+			pbOperation.Body = toFlatTreeEdit(op)
+		case *operations.FlatTreeStyle:
+			pbOperation.Body = toFlatTreeStyle(op)
 		default:
 			return nil, ErrUnsupportedOperation
 		}
@@ -644,6 +648,16 @@ func toJSONElementSimple(elem crdt.Element) (*api.JSONElementSimple, error) {
 			CreatedAt: ToTimeTicket(elem.CreatedAt()),
 			Value:     bytes,
 		}, nil
+	case *crdt.FlatTree:
+		bytes, err := flatTreeToBytes(elem)
+		if err != nil {
+			return nil, err
+		}
+		return &api.JSONElementSimple{
+			Type:      api.ValueType_VALUE_TYPE_FLAT_TREE,
+			CreatedAt: ToTimeTicket(elem.CreatedAt()),
+			Value:     bytes,
+		}, nil
 	}
 
 	return nil, fmt.Errorf("%v, %w", reflect.TypeOf(elem), ErrUnsupportedElement)
@@ -819,10 +833,12 @@ func ToRules(rules []types.Rule) []*api.Rule {
 		var treeNodes []*api.TreeNodeRule
 		for _, tn := range rule.TreeNodes {
 			treeNodes = append(treeNodes, &api.TreeNodeRule{
-				NodeType: tn.NodeType,
-				Content:  tn.Content,
-				Marks:    tn.Marks,
-				Group:    tn.Group,
+				NodeType:  tn.NodeType,
+				Content:   tn.Content,
+				Marks:     tn.Marks,
+				Group:     tn.Group,
+				TableRole: tn.TableRole,
+				Scoped:    tn.Scoped,
 			})
 		}
 		pbRules = append(pbRules, &api.Rule{

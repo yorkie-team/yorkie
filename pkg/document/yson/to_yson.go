@@ -19,6 +19,7 @@ package yson
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 )
@@ -38,6 +39,8 @@ func FromCRDT(elem crdt.Element) (any, error) {
 		return toText(elem), nil
 	case *crdt.Tree:
 		return toTree(elem), nil
+	case *crdt.FlatTree:
+		return toFlatTree(elem), nil
 	default:
 		return nil, fmt.Errorf("%v: %w", reflect.TypeOf(elem), ErrUnsupported)
 	}
@@ -127,4 +130,29 @@ func toTree(crdtTree *crdt.Tree) Tree {
 	return Tree{
 		Root: root,
 	}
+}
+
+// toFlatTree represents a FlatTree as its view, with the rules of its view
+// schema.
+func toFlatTree(flat *crdt.FlatTree) FlatTree {
+	var build func(n *crdt.FlatNode) TreeNode
+	build = func(n *crdt.FlatNode) TreeNode {
+		if n.IsText() {
+			return TreeNode{Type: n.Type, Value: n.Value()}
+		}
+		var attrs map[string]string
+		if a := n.Attrs(); len(a) > 0 {
+			attrs = a
+		}
+		node := TreeNode{Type: n.Type, Attributes: attrs}
+		for _, c := range n.Children {
+			node.Children = append(node.Children, build(c))
+		}
+		return node
+	}
+	var rules []FlatTreeRule
+	if r := flat.Rules(); len(r) > 0 {
+		rules = slices.Clone(r)
+	}
+	return FlatTree{Root: build(flat.View().Root), Rules: rules}
 }

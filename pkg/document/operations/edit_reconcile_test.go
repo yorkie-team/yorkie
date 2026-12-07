@@ -285,3 +285,25 @@ func TestEditIdentityOpRefusesUnseenClock(t *testing.T) {
 	_, err = undo(5).Execute(root, OpSourceRemote, vector)
 	assert.NoError(t, err)
 }
+
+// TestEditRestoreRefusedBeforeRemoval pins that an identity op whose restore
+// spans are refused changes nothing: the spans are checked before the ones
+// it re-removes are removed.
+func TestEditRestoreRefusedBeforeRemoval(t *testing.T) {
+	actor := time.InitialActorID
+	root, text := newReconcileTestRoot(t, &actor)
+	head := crdt.NewRGATreeSplitNodePos(crdt.InitialTextNode().ID(), 0)
+	inserted := time.NewTicket(1, 0, actor)
+	undo := NewRestoreEdit(text.CreatedAt(), head, head, time.NewTicket(2, 0, actor),
+		[]*crdt.RestoreSpan{{CreatedAt: inserted, Start: 0, End: 2, Content: "x"}},
+		crdt.RestoreModeRestore,
+		[]*crdt.RestoreSpan{{CreatedAt: inserted, Start: 4, End: 6, Content: "45"}})
+	vector := time.NewVersionVector()
+	vector.Set(actor, 2)
+	before := root.DocSize()
+
+	_, err := undo.Execute(root, OpSourceRemote, vector)
+	assert.ErrorIs(t, err, crdt.ErrInvalidRestoreValue)
+	assert.Equal(t, "0123456789", text.String())
+	assert.Equal(t, before, root.DocSize())
+}

@@ -111,7 +111,10 @@ func validateValue(value any, rule types.Rule) ValidationResult {
 			}
 		}
 	case "yorkie.Tree":
-		if _, ok := value.(*crdt.Tree); !ok {
+		// A FlatTree (Tree v3) is a yorkie.Tree too.
+		_, isTree := value.(*crdt.Tree)
+		_, isFlat := value.(*crdt.FlatTree)
+		if !isTree && !isFlat {
 			return ValidationResult{
 				Valid: false,
 				Errors: []ValidationError{{

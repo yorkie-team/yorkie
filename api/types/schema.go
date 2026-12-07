@@ -26,6 +26,11 @@ type TreeNodeRule struct {
 	Content  string `json:"content" bson:"content"`
 	Marks    string `json:"marks" bson:"marks"`
 	Group    string `json:"group" bson:"group"`
+
+	// TableRole ("table", "row" or "cell") and Scoped are read by the view
+	// schema of a FlatTree. The project schema validator ignores them.
+	TableRole string `json:"table_role,omitempty" bson:"table_role,omitempty"`
+	Scoped    bool   `json:"scoped,omitempty" bson:"scoped,omitempty"`
 }
 
 // Rule is a rule that defines the structure of a document.

@@ -108,6 +108,13 @@ type Step struct {
 	XML   []string `json:"xml,omitempty"`
 	Label string   `json:"label,omitempty"`
 
+	// near: the marker rune and what to do next to it
+	Find string `json:"find,omitempty"`
+	Do   string `json:"do,omitempty"`
+
+	// pick: the seed that takes one of the edits the view offers
+	Seed uint32 `json:"seed,omitempty"`
+
 	// gen
 	K   string  `json:"k,omitempty"`
 	F   float64 `json:"f,omitempty"`
@@ -146,7 +153,24 @@ const (
 	opSnapshot    = "snapshot"
 	opExpect      = "expect"
 	opGen         = "gen"
+	// opNear edits next to a marker rune found in the replica's view when
+	// the step runs, so a script can keep editing where an earlier op typed
+	// after concurrent changes moved it (the test space's follow-up tails).
+	opNear = "near"
+	// opPick makes one edit an editor user could make on the replica's view
+	// when the step runs, taken by its seed (the structured fuzz set).
+	opPick = "pick"
+	// opMergeCells and opSetCellSpan merge table cells, from the cell that
+	// starts at index from to the one that starts at index to. No engine
+	// runs them yet: a script that holds one is reported unsupported.
+	opMergeCells  = "mergeCells"
+	opSetCellSpan = "setCellSpan"
 )
+
+// nearDos are the actions a near step may take: type its text right after
+// the marker, split there (enter: level 1, enter2: level 2), or style the
+// element holding the marker.
+var nearDos = map[string]bool{nearType: true, nearEnter: true, nearEnter2: true, nearStyle: true}
 
 // textType is the type of a text node.
 const textType = "text"
@@ -167,18 +191,27 @@ var opFields = map[string]map[string]bool{
 	opSnapshot:    {},
 	opExpect:      {"xml": true, "label": false},
 	opGen:         {"k": true, "f": true, "g": true, "h": true, "v": true},
+	opNear:        {"find": true, "do": true, "text": false, "attrs": false},
+	opPick:        {"seed": true},
+	opMergeCells:  {"from": true, "to": true},
+	opSetCellSpan: {"from": true, "to": true},
 }
 
 // v2Ops are the ops, and v2Fields the fields, that format v1 does not have.
 var (
-	v2Ops    = map[string]bool{opUpdate: true, opExchange: true, opExpect: true}
+	v2Ops = map[string]bool{
+		opUpdate: true, opExchange: true, opExpect: true, opNear: true, opPick: true,
+		opMergeCells: true, opSetCellSpan: true,
+	}
 	v2Fields = map[string]bool{"contents": true}
 )
 
 // replicaless ops take no `r`; nestable ops are the ones an `update` holds.
 var (
 	replicaless = map[string]bool{opExchange: true, opExpect: true}
-	nestable    = map[string]bool{opEdit: true, opStyle: true, opRemoveStyle: true}
+	nestable    = map[string]bool{
+		opEdit: true, opStyle: true, opRemoveStyle: true, opMergeCells: true, opSetCellSpan: true,
+	}
 )
 
 // deliveryOps are the ops valid in one delivery mode only.
@@ -196,7 +229,7 @@ var genKinds = map[string]bool{
 // field their op needs or carrying one it does not take, so a typo fails
 // loudly instead of silently replaying something else.
 func LoadScript(path string) (*Script, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- test fixture path
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- test fixture path
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -394,6 +427,8 @@ func checkValues(s *Script, st *Step, raw map[string]json.RawMessage) error {
 		}
 	case opExpect:
 		return checkXML(raw["xml"], s.Replicas)
+	case opNear:
+		return checkNear(st)
 	case opGen:
 		if !genKinds[st.K] && !spanGenKinds[st.K] {
 			return fmt.Errorf("unknown gen kind %q", st.K)
@@ -403,6 +438,24 @@ func checkValues(s *Script, st *Step, raw map[string]json.RawMessage) error {
 				return fmt.Errorf("%s %v is not in [0, 1)", k, v)
 			}
 		}
+	}
+	return nil
+}
+
+// checkNear validates a near step: a known action, one marker rune, text
+// for type only and attrs for style only.
+func checkNear(st *Step) error {
+	if !nearDos[st.Do] {
+		return fmt.Errorf("unknown near action %q", st.Do)
+	}
+	if len([]rune(st.Find)) != 1 {
+		return fmt.Errorf("find must be one rune")
+	}
+	if (st.Do == nearType) != (st.Text != "") {
+		return fmt.Errorf("near %q: text is required for type only", st.Do)
+	}
+	if (st.Do == nearStyle) != (len(st.Attrs) > 0) {
+		return fmt.Errorf("near %q: attrs is required for style only", st.Do)
 	}
 	return nil
 }

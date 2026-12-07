@@ -33,6 +33,14 @@ var ErrUnmarshallFailed = errors.Internal("unmarshal failed")
 
 // BytesToSnapshot creates a Snapshot from the given byte array.
 func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
+	return BytesToSnapshotAfter(snapshot, 0)
+}
+
+// BytesToSnapshotAfter creates a Snapshot from the given byte array, within
+// the FlatTree budget of a message that has decoded ghosts ghost characters
+// already: those of the changes of the pack that carried the snapshot (see
+// change.Pack's FlatGhosts).
+func BytesToSnapshotAfter(snapshot []byte, ghosts int) (*crdt.Object, *presence.Map, error) {
 	if len(snapshot) == 0 {
 		return crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket), presence.NewMap(), nil
 	}
@@ -42,7 +50,11 @@ func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
 		return nil, nil, fmt.Errorf("unmarshal snapshot: %w", err)
 	}
 
-	obj, err := fromJSONElement(pbSnapshot.GetRoot())
+	// The whole snapshot shares one FlatTree budget with what its pack's
+	// changes left.
+	budget := newFlatBudget()
+	budget.left -= min(max(ghosts, 0), MaxFlatTreeTokens)
+	obj, err := fromJSONElement(pbSnapshot.GetRoot(), budget)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,6 +69,12 @@ func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
 
 // BytesToObject creates an Object from the given byte array.
 func BytesToObject(snapshot []byte) (*crdt.Object, error) {
+	return bytesToObject(snapshot, newFlatBudget())
+}
+
+// bytesToObject creates an Object from the given byte array, decoding its
+// FlatTrees within the given budget.
+func bytesToObject(snapshot []byte, budget *flatBudget) (*crdt.Object, error) {
 	if len(snapshot) == 0 {
 		return nil, errors.InvalidArgument("snapshot should not be empty")
 	}
@@ -66,7 +84,7 @@ func BytesToObject(snapshot []byte) (*crdt.Object, error) {
 		return nil, fmt.Errorf("unmarshal element: %w", err)
 	}
 
-	obj, err := fromJSONObject(pbElem.GetJsonObject())
+	obj, err := fromJSONObject(pbElem.GetJsonObject(), budget)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +94,12 @@ func BytesToObject(snapshot []byte) (*crdt.Object, error) {
 
 // BytesToArray creates a Array from the given byte array.
 func BytesToArray(snapshot []byte) (*crdt.Array, error) {
+	return bytesToArray(snapshot, newFlatBudget())
+}
+
+// bytesToArray creates an Array from the given byte array, decoding its
+// FlatTrees within the given budget.
+func bytesToArray(snapshot []byte, budget *flatBudget) (*crdt.Array, error) {
 	if len(snapshot) == 0 {
 		return nil, errors.InvalidArgument("snapshot should not be empty")
 	}
@@ -85,7 +109,7 @@ func BytesToArray(snapshot []byte) (*crdt.Array, error) {
 		return nil, fmt.Errorf("unmarshal array: %w", err)
 	}
 
-	array, err := fromJSONArray(pbArray.GetJsonArray())
+	array, err := fromJSONArray(pbArray.GetJsonArray(), budget)
 	if err != nil {
 		return nil, err
 	}
@@ -112,15 +136,15 @@ func BytesToTree(snapshot []byte) (*crdt.Tree, error) {
 	return tree, nil
 }
 
-func fromJSONElement(pbElem *api.JSONElement) (crdt.Element, error) {
+func fromJSONElement(pbElem *api.JSONElement, budget *flatBudget) (crdt.Element, error) {
 	if pbElem == nil {
 		return nil, fmt.Errorf("json element is nil")
 	}
 	switch decoded := pbElem.Body.(type) {
 	case *api.JSONElement_JsonObject:
-		return fromJSONObject(decoded.JsonObject)
+		return fromJSONObject(decoded.JsonObject, budget)
 	case *api.JSONElement_JsonArray:
-		return fromJSONArray(decoded.JsonArray)
+		return fromJSONArray(decoded.JsonArray, budget)
 	case *api.JSONElement_Primitive_:
 		return fromJSONPrimitive(decoded.Primitive)
 	case *api.JSONElement_Text_:
@@ -129,18 +153,20 @@ func fromJSONElement(pbElem *api.JSONElement) (crdt.Element, error) {
 		return fromJSONCounter(decoded.Counter)
 	case *api.JSONElement_Tree_:
 		return fromJSONTree(decoded.Tree)
+	case *api.JSONElement_FlatTree_:
+		return fromJSONFlatTree(decoded.FlatTree, budget)
 	default:
 		return nil, fmt.Errorf("%s: %w", decoded, ErrUnsupportedElement)
 	}
 }
 
-func fromJSONObject(pbObj *api.JSONElement_JSONObject) (*crdt.Object, error) {
+func fromJSONObject(pbObj *api.JSONElement_JSONObject, budget *flatBudget) (*crdt.Object, error) {
 	if pbObj == nil {
 		return nil, fmt.Errorf("json object is nil")
 	}
 	members := crdt.NewElementRHT()
 	for _, pbNode := range pbObj.Nodes {
-		elem, err := fromJSONElement(pbNode.Element)
+		elem, err := fromJSONElement(pbNode.Element, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +215,7 @@ func fromJSONObject(pbObj *api.JSONElement_JSONObject) (*crdt.Object, error) {
 	return obj, nil
 }
 
-func fromJSONArray(pbArr *api.JSONElement_JSONArray) (*crdt.Array, error) {
+func fromJSONArray(pbArr *api.JSONElement_JSONArray, budget *flatBudget) (*crdt.Array, error) {
 	if pbArr == nil {
 		return nil, fmt.Errorf("json array is nil")
 	}
@@ -212,7 +238,7 @@ func fromJSONArray(pbArr *api.JSONElement_JSONArray) (*crdt.Array, error) {
 			continue
 		}
 
-		elem, err := fromJSONElement(pbNode.Element)
+		elem, err := fromJSONElement(pbNode.Element, budget)
 		if err != nil {
 			return nil, err
 		}

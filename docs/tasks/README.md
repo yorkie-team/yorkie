@@ -1,5 +1,5 @@
 ---
-updated: 2026-11-20
+updated: 2026-12-07
 ---
 
 # Tasks Index
@@ -20,6 +20,7 @@ Track task-specific plan/review and lessons files using the active/archive layou
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Harden FlatTree (Tree v3) after local review (2026-12-07) | [20261207-flat-tree-todo.md](./active/20261207-flat-tree-todo.md) | [20261207-flat-tree-lessons.md](./active/20261207-flat-tree-lessons.md) |
 | Property-based convergence tests for Json.Counter (2026-11-18) | [20261118-counter-property-convergence-todo.md](./active/20261118-counter-property-convergence-todo.md) | [20261118-counter-property-convergence-lessons.md](./active/20261118-counter-property-convergence-lessons.md) |
 | Stop trusting the wire Project in ClusterService GetDocument (2026-11-18) | [20261118-cluster-getdocument-project-trust-todo.md](./active/20261118-cluster-getdocument-project-trust-todo.md) | [20261118-cluster-getdocument-project-trust-lessons.md](./active/20261118-cluster-getdocument-project-trust-lessons.md) |
 | Make the agent workflows read the repository's values from configuration (2026-11-14) | [20261114-agent-harness-workflows-todo.md](./active/20261114-agent-harness-workflows-todo.md) | [20261114-agent-harness-workflows-lessons.md](./active/20261114-agent-harness-workflows-lessons.md) |

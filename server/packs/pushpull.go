@@ -289,11 +289,15 @@ func validateClientSeqContinuity(cpBeforePush change.Checkpoint, reqPack *change
 	return nil
 }
 
-// validateRestoreOps refuses a pushed change whose Tree identity-preserving
-// edit TreeEdit.Execute would refuse. The push path stores changes without
-// executing them, so a change that fails only at replay would be stored and
-// then fail every later rebuild of the document: snapshots, compaction and
-// pulls that build from the store. Running the same check here keeps it out.
+// validateRestoreOps refuses a pushed change whose identity-preserving
+// TreeEdit or FlatTreeEdit its Execute would refuse. The push path stores
+// changes without executing them, so a change that fails only at replay
+// would be stored and then fail every later rebuild of the document:
+// snapshots, compaction and pulls that build from the store. Running the
+// same check here keeps it out. What only the document can tell, whether a
+// FlatTree span's tokens are of the kinds of the tokens it names, is not
+// checked here: such an edit replays as a no-op on every replica alike
+// (FlatTreeEdit.executeRestore), so it cannot stop a rebuild.
 func validateRestoreOps(cpBeforePush change.Checkpoint, reqPack *change.Pack) error {
 	for _, cn := range reqPack.Changes {
 		if cn.ID().ClientSeq() <= cpBeforePush.ClientSeq {
@@ -301,11 +305,16 @@ func validateRestoreOps(cpBeforePush change.Checkpoint, reqPack *change.Pack) er
 		}
 
 		for _, op := range cn.Operations() {
-			treeEdit, ok := op.(*operations.TreeEdit)
-			if !ok {
+			var err error
+			switch o := op.(type) {
+			case *operations.TreeEdit:
+				err = o.ValidateRestore(cn.ID().VersionVector())
+			case *operations.FlatTreeEdit:
+				err = o.ValidateRestore(cn.ID().VersionVector())
+			default:
 				continue
 			}
-			if err := treeEdit.ValidateRestore(cn.ID().VersionVector()); err != nil {
+			if err != nil {
 				return connect.NewError(
 					connect.CodeInvalidArgument,
 					errors.InvalidArgument(

@@ -87,7 +87,8 @@ func ticketsOf(t *testing.T, m protoreflect.Message) []*api.TimeTicket {
 		switch msg.Type {
 		case api.ValueType_VALUE_TYPE_JSON_OBJECT,
 			api.ValueType_VALUE_TYPE_JSON_ARRAY,
-			api.ValueType_VALUE_TYPE_TREE:
+			api.ValueType_VALUE_TYPE_TREE,
+			api.ValueType_VALUE_TYPE_FLAT_TREE:
 			nested := &api.JSONElement{}
 			require.NoError(t, proto.Unmarshal(msg.Value, nested))
 			tickets = append(tickets, ticketsOf(t, nested.ProtoReflect())...)
@@ -494,5 +495,64 @@ func TestSetActorWithReissue(t *testing.T) {
 		online := doc.InternalDocumentForTest().Presences()
 		assert.Contains(t, online, actorA.String())
 		assert.NotContains(t, online, time.InitialActorID.String())
+	})
+}
+
+func TestSetActorWithReissueFlatTree(t *testing.T) {
+	actorA, err := time.ActorIDFromHex("000000000000000000000001")
+	require.NoError(t, err)
+	actorB, err := time.ActorIDFromHex("000000000000000000000002")
+	require.NoError(t, err)
+
+	t.Run("a FlatTree made before attach keeps converging", func(t *testing.T) {
+		// A FlatTree travels as the bytes of a JSONElement inside its Set,
+		// so the re-issue has to open them as it does a Tree's: left alone,
+		// the tree, its node ids and its attribute tickets keep the initial
+		// actor while the edits on it name the new one.
+		key := helper.TestKey(t)
+		doc := document.New(key)
+		require.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetNewFlatTree("t", json.TreeNode{Type: "doc", Children: []json.TreeNode{{
+				Type:       "p",
+				Attributes: map[string]string{"a": "1"},
+				Children:   []json.TreeNode{{Type: "text", Value: "ab"}},
+			}}})
+			return nil
+		}))
+		require.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			tree := r.GetFlatTree("t")
+			tree.Edit(2, 2, &json.TreeNode{Type: "text", Value: "X"}, 0)
+			tree.Style(0, 1, map[string]string{"a": "2"})
+			return nil
+		}))
+		before := doc.Marshal()
+
+		reissueActor(t, doc, actorA)
+		assert.Equal(t, before, doc.Marshal())
+		assert.Zero(t, actorsOf(t, doc)[time.InitialActorID], "%v", actorsOf(t, doc))
+		assert.True(t, bytes.Equal(rootBytes(t, doc.InternalDocumentForTest()), rootBytes(t, serverBuild(t, doc))))
+
+		require.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			tree := r.GetFlatTree("t")
+			tree.Edit(1, 1, &json.TreeNode{Type: "text", Value: "Q"}, 0)
+			tree.Style(0, 1, map[string]string{"b": "3"})
+			return nil
+		}))
+		assert.Zero(t, actorsOf(t, doc)[time.InitialActorID])
+		assert.Equal(t, `<doc><p a="2" b="3">QaXb</p></doc>`, doc.Root().GetFlatTree("t").ToXML())
+
+		other := document.New(key)
+		require.NoError(t, other.SetActorWithOptions(actorB))
+		pbPack, err := converter.ToChangePack(doc.CreateChangePack())
+		require.NoError(t, err)
+		pack, err := converter.FromChangePack(pbPack)
+		require.NoError(t, err)
+		_, _, err = other.InternalDocumentForTest().ApplyChanges(pack.Changes...)
+		require.NoError(t, err)
+		assert.Equal(t, doc.Marshal(), other.InternalDocumentForTest().Marshal())
+		assert.True(t, bytes.Equal(
+			rootBytes(t, doc.InternalDocumentForTest()),
+			rootBytes(t, other.InternalDocumentForTest()),
+		))
 	})
 }

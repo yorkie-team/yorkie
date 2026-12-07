@@ -28,6 +28,7 @@ New design documents should be based on [TEMPLATE.md](TEMPLATE.md).
 - [Pre-Attach Ticket Re-issue](pre-attach-ticket-reissue.md): Re-issue the tickets a document minted before its first attach to the client's actor, so pre-attach elements get a unique `createdAt`
 - [Tree](tree.md): Tree data structure for tree-based rich text editor
 - [Identity of Inserted Tree Content](tree-content-identity.md): One ticket per inserted node, and what still lets two nodes share an ID
+- [FlatTree (Tree v3)](flat-tree.md): A tree document kept as one token line, the tree read as a view; deepening, identity, ghost purge, range styles and their undo, and the known limitations
 - [Concurrent Merge and Split](concurrent-merge-split.md): Fix convergence bugs in concurrent tree merge/split operations
 - [Counter Dedup](counter-dedup.md): Counter dedup mode using HyperLogLog for high-volume idempotent counting
 - [Array Move Convergence](array-move-convergence.md): Fix convergence bugs in concurrent array move operations

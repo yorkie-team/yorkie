@@ -181,6 +181,34 @@ message Operation {
     TimeTicket executed_at = 4;
     RestoreMode restore_mode = 5;
   }
+  // FlatTreeEdit deletes the tokens in [from, to) of a FlatTree and inserts
+  // content at from. scope is the nearest scoped marker (a table, a row, a
+  // cell) the insertion is made in, so a concurrent removal of that element
+  // removes the insertion too. An undo or redo carries restore and
+  // retombstone spans addressed by token identity instead of content.
+  message FlatTreeEdit {
+    TimeTicket parent_created_at = 1;
+    TextNodePos from = 2;
+    TextNodePos to = 3;
+    FlatTreeTokens content = 4;
+    TextNodeID scope = 5;
+    TimeTicket executed_at = 6;
+    repeated FlatTreeRestoreSpan restore_spans = 7;
+    RestoreMode restore_mode = 8;
+    repeated FlatTreeRestoreSpan retombstone_spans = 9;
+  }
+  // FlatTreeStyle writes attributes on one marker, last writer wins. last,
+  // when present, makes it a range write: the markers between marker_id and
+  // last of its type whose elements (FlatTreeMarker.split_of) have its
+  // element's stored level get it too, and so does such a marker a
+  // concurrent change inserts there later (FlatTreeMarker.pending_ranges).
+  message FlatTreeStyle {
+    TimeTicket parent_created_at = 1;
+    TextNodeID marker_id = 2;
+    repeated FlatTreeAttrWrite writes = 3;
+    TextNodeID last = 4;
+    TimeTicket executed_at = 5;
+  }
 
   oneof body {
     Set set = 1;
@@ -193,6 +221,8 @@ message Operation {
     TreeEdit tree_edit = 9;
     TreeStyle tree_style = 10;
     ArraySet array_set = 11;
+    FlatTreeEdit flat_tree_edit = 12;
+    FlatTreeStyle flat_tree_style = 13;
   }
 }
 
@@ -264,6 +294,19 @@ message JSONElement {
     TimeTicket removed_at = 4;
     TimeTicket revived_at = 5;
   }
+  // FlatTree is the token line of a FlatTree: the open markers and the
+  // characters of the document in order, as one RGATreeSplit.
+  message FlatTree {
+    repeated FlatTreeNode nodes = 1;
+    TimeTicket created_at = 2;
+    TimeTicket moved_at = 3;
+    TimeTicket removed_at = 4;
+    TimeTicket revived_at = 5;
+    string root_type = 6;
+    // rules is the view schema the tree carries (none: no schema), in the
+    // format of a project schema's yorkie.Tree rules.
+    repeated TreeNodeRule rules = 7;
+  }
 
   oneof body {
     JSONObject json_object = 1;
@@ -272,6 +315,7 @@ message JSONElement {
     Text text = 5;
     Counter counter = 6;
     Tree tree = 7;
+    FlatTree flat_tree = 8;
   }
 }
 
@@ -356,6 +400,103 @@ message TreeNodeID {
 message TreePos {
   TreeNodeID parent_id = 1;
   TreeNodeID left_sibling_id = 2;
+}
+
+// FlatTreeNode is one RGATreeSplit node of a FlatTree. removal_events is its
+// removal ledger beyond removed_at, as in TextNode.
+message FlatTreeNode {
+  TextNodeID id = 1;
+  FlatTreeTokens value = 2;
+  TimeTicket removed_at = 3;
+  TextNodeID ins_prev_id = 4;
+  repeated TimeTicket removal_events = 5;
+}
+
+// FlatTreeTokens is a run of tokens of one insertion; consecutive
+// characters travel as one string. scope is the scoped marker the run was
+// inserted in (in a snapshot; an operation carries it on FlatTreeEdit).
+// ghost: garbage collection stripped the run and kept its place.
+message FlatTreeTokens {
+  repeated FlatTreeToken tokens = 1;
+  TextNodeID scope = 2;
+  bool ghost = 3;
+}
+
+// FlatTreeToken is one token: a run of characters, an open marker, or the
+// length of a run of characters a ghost no longer holds.
+message FlatTreeToken {
+  oneof body {
+    string chars = 1;
+    FlatTreeMarker marker = 2;
+    uint32 ghost = 3;
+  }
+}
+
+// FlatTreeMarker is the open marker of an element. level is its stored
+// level: the level it has in the tree minus the deepening of the
+// deepening markers it lies in (see deepen_end), so it can be 0 or less.
+// materialized, when present, marks a marker made for a node the view
+// showed as virtual, and anchors it so that concurrent markers for the same
+// virtual node are one. deepen_end, only on such a marker, makes every
+// token after it up to and including deepen_end one level deeper, live or
+// removed: the content the virtual node held, including what a
+// concurrent change puts there later. split_of, on a marker a split
+// copied, is the first marker of the element it is a piece of, where its
+// own stored level does not tell. A range style write reaches the markers
+// of its type whose elements have its element's stored level or were made
+// for the same virtual node. pending_ranges are range
+// style writes that a marker inserted later may still need to get. col_key
+// is a table cell's column identity.
+message FlatTreeMarker {
+  string type = 1;
+  sint32 level = 2;
+  FlatTreeAnchor materialized = 4;
+  repeated FlatTreePendingRange pending_ranges = 5;
+  repeated FlatTreeAttr attrs = 6;
+  string col_key = 7;
+  TextNodeID deepen_end = 8;
+  TextNodeID split_of = 9;
+}
+
+// FlatTreeAnchor is where a virtual node started: its first token, or for
+// an empty node the token before it (after), or the start of the document.
+message FlatTreeAnchor {
+  TextNodeID id = 1;
+  bool after = 2;
+}
+
+// FlatTreePendingRange is a range style write a marker keeps until every
+// replica knows it (ticket): the markers up to last that are pieces of the
+// marker's element or of its type and written level get its writes.
+message FlatTreePendingRange {
+  TimeTicket ticket = 1;
+  TextNodeID last = 2;
+  repeated FlatTreeAttrWrite writes = 3;
+}
+
+// FlatTreeAttr is one attribute register of a marker; is_removed means the
+// value is null.
+message FlatTreeAttr {
+  string key = 1;
+  string value = 2;
+  TimeTicket updated_at = 3;
+  bool is_removed = 4;
+}
+
+message FlatTreeAttrWrite {
+  string key = 1;
+  string value = 2;
+  bool is_removed = 3;
+}
+
+// FlatTreeRestoreSpan is a run of tokens of one insertion, addressed by
+// split-invariant offsets [start, end), for identity-preserving undo and
+// redo, as RestoreSpan is for Text.
+message FlatTreeRestoreSpan {
+  TimeTicket created_at = 1;
+  int32 start = 2;
+  int32 end = 3;
+  FlatTreeTokens value = 4;
 }
 
 /////////////////////////////////////////
@@ -593,6 +734,7 @@ enum ValueType {
   VALUE_TYPE_TREE = 13;
   VALUE_TYPE_INTEGER_DEDUP_CNT = 14;
   reserved 15;
+  VALUE_TYPE_FLAT_TREE = 16;
 }
 
 enum DocEventType {
@@ -652,6 +794,10 @@ message TreeNodeRule {
   string content = 2;
   string marks = 3;
   string group = 4;
+  // table_role ("table", "row" or "cell") and scoped are read by the view
+  // schema of a FlatTree; the project schema validator ignores them.
+  string table_role = 5;
+  bool scoped = 6;
 }
 
 message Rule {

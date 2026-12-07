@@ -212,6 +212,32 @@ func (p *Array) AddNewTree(initialRoot ...TreeNode) *Tree {
 	return v.(*Tree)
 }
 
+// AddNewFlatTree adds a new FlatTree at the last, with no view schema.
+func (p *Array) AddNewFlatTree(initialRoot ...TreeNode) *FlatTree {
+	var root TreeNode
+	if len(initialRoot) > 0 {
+		root = initialRoot[0]
+	}
+	return p.AddNewFlatTreeWithOptions(root, FlatTreeOptions{})
+}
+
+// AddNewFlatTreeWithOptions adds a new FlatTree holding root at the last,
+// with the given options. It panics when the rules do not make a view
+// schema (see crdt.NewFlatSchema).
+func (p *Array) AddNewFlatTreeWithOptions(root TreeNode, opts FlatTreeOptions) *FlatTree {
+	if _, err := crdt.NewFlatSchema(opts.Rules); err != nil {
+		panic(err)
+	}
+	v := p.addInternal(func(ticket *time.Ticket) crdt.Element {
+		tree, err := buildFlatTree(&root, ticket, opts.Rules)
+		if err != nil {
+			panic(err)
+		}
+		return NewFlatTree(p.context, tree)
+	})
+	return v.(*FlatTree)
+}
+
 // AddNewObject adds a new object at the last.
 func (p *Array) AddNewObject() *Object {
 	v := p.addInternal(func(ticket *time.Ticket) crdt.Element {
@@ -240,6 +266,8 @@ func (p *Array) AddYSON(value any) *Array {
 		t.EditFromYSON(y)
 	case yson.Tree:
 		p.AddNewTree(y.Root)
+	case yson.FlatTree:
+		p.AddNewFlatTreeWithOptions(y.Root, FlatTreeOptions{Rules: y.Rules})
 	default:
 		switch v := y.(type) {
 		case nil:
@@ -431,6 +459,23 @@ func (p *Array) GetTree(idx int) *Tree {
 		tree := NewTree()
 		return tree.Initialize(p.context, elem)
 	case *Tree:
+		return elem
+	default:
+		panic("unsupported type")
+	}
+}
+
+// GetFlatTree returns FlatTree of the given index.
+func (p *Array) GetFlatTree(idx int) *FlatTree {
+	element := p.Get(idx)
+	if element == nil {
+		return nil
+	}
+
+	switch elem := element.(type) {
+	case *crdt.FlatTree:
+		return NewFlatTree(p.context, elem)
+	case *FlatTree:
 		return elem
 	default:
 		panic("unsupported type")

@@ -215,6 +215,14 @@ func (e *Edit) Execute(root *crdt.Root, source OpSource, versionVector time.Vers
 			// nothing.
 			observable := false
 
+			// Refused before the re-removal, so a restore that cannot be done
+			// leaves the text as it was.
+			if len(toRestore) > 0 {
+				if err := obj.ValidateRestore(toRestore, e.executedAt); err != nil {
+					return ExecutionResult{}, err
+				}
+			}
+
 			// 1. Re-remove the content the reversed edit inserted (by identity).
 			if len(toRetombstone) > 0 {
 				tombstoned, err := e.reRemove(root, obj, retombstoneSpans, versionVector, reverseOp)

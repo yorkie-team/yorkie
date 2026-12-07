@@ -21,8 +21,6 @@ import (
 	"math"
 	"strings"
 	"unicode/utf16"
-
-	"github.com/yorkie-team/yorkie/pkg/document/json"
 )
 
 // Family is a fixture family: which generator family, how many replicas
@@ -241,11 +239,11 @@ type para struct {
 func (rn *run) paras(r int) []para {
 	var out []para
 	base := 0
-	for _, p := range tree(rn.docs[r]).Root().Children() {
+	for _, p := range rootKids(rn.docs[r]) {
 		var sb strings.Builder
-		for _, c := range p.Children() {
-			if c.IsText() {
-				sb.WriteString(c.Value)
+		for _, c := range p.kids {
+			if c.text {
+				sb.WriteString(c.value)
 			}
 		}
 		size := len(utf16.Encode([]rune(sb.String())))
@@ -319,7 +317,7 @@ func (rn *run) gen(st Step) string {
 		}
 		attrs := map[string]string{key: st.Val}
 		to := p.base + p.size + 2
-		rn.update(st.R, func(t *json.Tree) { t.Style(p.base, to, attrs) })
+		rn.update(st.R, func(t treeEditor) { t.Style(p.base, to, attrs) })
 		return describeStyle(p.base, to, attrs)
 	}
 	if spanGenKinds[st.K] {

@@ -31,6 +31,7 @@ import (
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/client"
 	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
@@ -87,6 +88,46 @@ func TestDocumentCompaction(t *testing.T) {
 		cloneRootText := docC.Root().GetText("text").Marshal()
 		rootText := docC.InternalDocumentForTest().RootObject().Get("text").Marshal()
 		assert.Equal(t, len(cloneRootText), len(rootText))
+	})
+
+	t.Run("flat tree compaction keeps its rules test", func(t *testing.T) {
+		ctx := context.Background()
+
+		// 1. Create a document holding a FlatTree with a view schema, given
+		// as YSON text as an initial root
+		d1 := document.New(helper.TestKey(t))
+		assert.NoError(t, c1.Attach(ctx, d1, client.WithInitialRoot(yson.ParseObject(
+			`{"t":FlatTree({"root":{"type":"doc","children":[]},"rules":[`+
+				`{"node_type":"doc","content":"p+","marks":"","group":""},`+
+				`{"node_type":"p","content":"text*","marks":"","group":"","scoped":true}]})}`,
+		))))
+		assert.NoError(t, d1.Update(func(r *json.Object, p *presence.Presence) error {
+			// the doc is filled with its default paragraph
+			r.GetFlatTree("t").Edit(1, 1, &json.TreeNode{Type: "text", Value: "hello"}, 0)
+			return nil
+		}))
+		assert.NoError(t, c1.Sync(ctx))
+		expected := d1.Root().GetFlatTree("t").ToXML()
+		assert.Equal(t, "<doc><p>hello</p></doc>", expected)
+		assert.NoError(t, c1.Detach(ctx, d1))
+
+		// 2. Compact the document: it is rebuilt from its YSON
+		assert.NoError(t, defaultServer.CompactDocument(ctx, d1.Key(), false))
+
+		// 3. A client attaching after the compaction gets a FlatTree with
+		// the same rules and view
+		d2 := document.New(helper.TestKey(t))
+		assert.NoError(t, c2.Attach(ctx, d2))
+		ft, ok := d2.RootObject().Get("t").(*crdt.FlatTree)
+		assert.True(t, ok, "compaction keeps a FlatTree a FlatTree")
+		if ok {
+			assert.Equal(t, []crdt.FlatTreeRule{
+				{NodeType: "doc", Content: "p+"},
+				{NodeType: "p", Content: "text*", Scoped: true},
+			}, ft.Rules())
+			assert.Equal(t, expected, ft.ToXML())
+		}
+		assert.NoError(t, c2.Detach(ctx, d2))
 	})
 
 	t.Run("force compaction on attached document test", func(t *testing.T) {

@@ -57,6 +57,22 @@ func TestValidateRestoreOps(t *testing.T) {
 	assertInvalid(t, validateRestoreOps(change.InitialCheckpoint, packWith(1, -1, 10)))
 	assertInvalid(t, validateRestoreOps(change.InitialCheckpoint, packWith(1, 0, 11)))
 
+	// A FlatTree identity op is held to the same bound.
+	flatWith := func(start int, executedAt int64) *change.Pack {
+		at := time.NewTicket(5, 0, actor)
+		pos := crdt.NewRGATreeSplitNodePos(crdt.NewRGATreeSplitNodeID(at, 0), 0)
+		span := &crdt.FlatRestoreSpan{CreatedAt: at, Start: start, End: start + 1,
+			Value: crdt.NewFlatTokens([]crdt.FlatToken{{Char: 'a'}}, nil)}
+		op := operations.NewFlatTreeEdit(at, pos, pos, nil, time.NewTicket(executedAt, 0, actor),
+			[]*crdt.FlatRestoreSpan{span}, crdt.RestoreModeRestore, nil)
+		id := change.NewID(1, 0, 10, actor, vv)
+		changes := []*change.Change{change.New(id, "", []operations.Operation{op}, nil)}
+		return change.NewPack(key.Key("doc"), change.InitialCheckpoint, changes, nil, nil)
+	}
+	assert.NoError(t, validateRestoreOps(change.InitialCheckpoint, flatWith(0, 10)))
+	assertInvalid(t, validateRestoreOps(change.InitialCheckpoint, flatWith(-1, 10)))
+	assertInvalid(t, validateRestoreOps(change.InitialCheckpoint, flatWith(0, 11)))
+
 	// A change the server already acknowledged is not re-validated, as in
 	// validateClientSeqContinuity and validateChangeActors.
 	acked := change.InitialCheckpoint.NextClientSeq()

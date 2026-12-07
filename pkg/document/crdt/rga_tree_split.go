@@ -26,6 +26,7 @@ import (
 
 	"github.com/yorkie-team/yorkie/pkg/document/resource"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
+	"github.com/yorkie-team/yorkie/pkg/errors"
 	"github.com/yorkie-team/yorkie/pkg/llrb"
 	"github.com/yorkie-team/yorkie/pkg/splay"
 )
@@ -82,6 +83,19 @@ type LedgerCancel struct {
 
 var (
 	initialNodeID = NewRGATreeSplitNodeID(time.InitialTicket, 0)
+
+	// ErrInvalidRestoreValue is returned when a restore span cannot revive
+	// what it names: its value holds a different number of tokens than the
+	// span or tokens of other kinds than those it names, or, where purged
+	// pieces stay as ghosts, it names a range no piece covers. Nothing has
+	// changed when a restore returns it. It is the client's error.
+	ErrInvalidRestoreValue = errors.InvalidArgument("invalid restore span value").WithCode("ErrInvalidRestoreValue")
+
+	// ErrBrokenRestore is returned when a restore fails after its spans were
+	// checked, which only a broken invariant can make. What was done before
+	// it is returned with it, for the caller to account; it never wraps
+	// ErrInvalidRestoreValue, whose caller drops the results.
+	ErrBrokenRestore = errors.Internal("restore failed after its spans were checked").WithCode("ErrBrokenRestore")
 )
 
 // RGATreeSplitValue is a value of RGATreeSplitNode.
@@ -93,6 +107,14 @@ var (
 type gcAttrSource interface {
 	GCParent
 	removedAttrs() []*RHTNode
+}
+
+// additiveSizer is implemented by a split value whose data size is the sum
+// of its parts' sizes, so a split moves data and makes none: splitNode then
+// books the new node's own metadata without measuring the parts, which for a
+// long value would cost as much as the value is long.
+type additiveSizer interface {
+	additiveSize()
 }
 
 type RGATreeSplitValue interface {
@@ -383,6 +405,29 @@ func (s *RGATreeSplitNode[V]) setRemovalEvents(events []*time.Ticket) error {
 		return fmt.Errorf("removal events do not reproduce removed_at")
 	}
 	return nil
+}
+
+// canJoinLedger tells whether this ghost's ledger and other's can be one:
+// each was removed by a single deletion of the same actor, with no cancel.
+// A purged removal is known to every replica, so no change can tell one such
+// deletion from another; what an undo needs is whose it is
+// (uncancelledRemovalBy).
+func (s *RGATreeSplitNode[V]) canJoinLedger(other *RGATreeSplitNode[V]) bool {
+	mine, theirs := s.removals(), other.removals()
+	return len(s.cancels) == 0 && len(other.cancels) == 0 &&
+		len(mine) == 1 && len(theirs) == 1 &&
+		mine[0].ActorID().Compare(theirs[0].ActorID()) == 0
+}
+
+// joinLedger makes this ledger the one of both (see canJoinLedger): the
+// later of the two deletions.
+func (s *RGATreeSplitNode[V]) joinLedger(other *RGATreeSplitNode[V]) {
+	mine, theirs := s.removals()[0], other.removals()[0]
+	s.ledgered, s.dels, s.cancels = false, nil, nil
+	s.removedAt = mine
+	if theirs.After(mine) {
+		s.removedAt = theirs
+	}
 }
 
 func (s *RGATreeSplitNode[V]) copyLedger(other *RGATreeSplitNode[V]) {
@@ -724,6 +769,44 @@ type RGATreeSplit[V RGATreeSplitValue] struct {
 	// PruneLedgers can drop anything from. Nil until first needed: a tree
 	// decoded from a snapshot or deep-copied fills it with one scan.
 	cancelled map[*RGATreeSplitNode[V]]struct{}
+
+	// ghostPurge makes Purge keep the node in place as a ghost -- identity,
+	// place, ledger and mutable parts stay, the immutable content goes -- so
+	// an undo after GC revives it where an unpurged replica has its tombstone
+	// and positions anchored on it still resolve. Off by default: Text purges
+	// by unlinking, and its values are not ghostable.
+	ghostPurge bool
+}
+
+// SetGhostPurge turns ghost purging on or off (see ghostPurge). It takes
+// effect only for values that implement ghostable.
+func (s *RGATreeSplit[V]) SetGhostPurge(on bool) {
+	s.ghostPurge = on
+}
+
+// ghostable is a value a ghost purge can strip of its immutable content and a
+// restore can refill.
+type ghostable interface {
+	toGhost()
+	// fits tells whether a restore span value starting offset tokens before
+	// the value has, at every token of the value it covers, a token of the
+	// same kind, which no GC changes; refill puts back the ghost characters
+	// from one that fits, and fails when one is missing.
+	fits(from RGATreeSplitValue, offset int) bool
+	refill(from RGATreeSplitValue, offset int) error
+	// isGhost tells whether a ghost purge stripped the value. A ghost is not
+	// garbage any more: what it keeps stays until an undo revives it.
+	isGhost() bool
+	// canAbsorb tells whether next, the ghost right after this one, can join
+	// it; absorb appends it.
+	canAbsorb(next RGATreeSplitValue) bool
+	absorb(next RGATreeSplitValue)
+}
+
+// isGhostValue tells whether v is a ghost (see ghostable).
+func isGhostValue(v any) bool {
+	g, ok := v.(ghostable)
+	return ok && g.isGhost()
 }
 
 // trackCancelled records that node's ledger has a cancel.
@@ -875,6 +958,31 @@ func (s *RGATreeSplit[V]) normalizePos(pos *RGATreeSplitNodePos) (*RGATreeSplitN
 	return NewRGATreeSplitNodePos(s.initialHead.id, index+pos.relativeOffset), nil
 }
 
+// posToIndex is the index in the live content of the token of the given
+// id: of the token itself, or with left of the place right after the token
+// before it in its insertion (the end of the piece before a split piece's
+// first token). A removed token is where the next live one is.
+func (s *RGATreeSplit[V]) posToIndex(id *RGATreeSplitNodeID, left bool) (int, error) {
+	var node *RGATreeSplitNode[V]
+	if left {
+		n, err := s.findFloorNodePreferToLeft(id)
+		if err != nil {
+			return 0, err
+		}
+		node = n
+	} else if node = s.findFloorNode(id); node == nil {
+		return 0, fmt.Errorf("the node of the given id should be found: %s", id.ToTestString())
+	}
+	index := s.treeByIndex.IndexOf(node.indexNode)
+	if index < 0 {
+		return 0, fmt.Errorf("the node of the given id should be indexed: %s", id.ToTestString())
+	}
+	if node.removedAt != nil {
+		return index, nil
+	}
+	return index + id.offset - node.id.offset, nil
+}
+
 // refinePos remaps the given position onto the current split chain.
 //
 //   - Traverses the physical next chain (not insNext).
@@ -934,7 +1042,13 @@ func (s *RGATreeSplit[V]) splitNode(
 		return node.next, diff, nil
 	}
 
-	prevSize := node.DataSize()
+	// A value whose size is the sum of its parts' is not measured: the
+	// split adds only the new node's own metadata.
+	_, additive := any(node.value).(additiveSizer)
+	var prevSize resource.DataSize
+	if !additive {
+		prevSize = node.DataSize()
+	}
 
 	splitNode := node.split(offset)
 	if len(splitNode.cancels) > 0 && s.cancelled != nil {
@@ -953,8 +1067,15 @@ func (s *RGATreeSplit[V]) splitNode(
 	// Take the sum of the two split nodes(left and right) minus the size of
 	// the original node. This calculates the net metadata overhead added by
 	// the split operation.
-	diff.Add(node.DataSize(), splitNode.DataSize())
-	diff.Sub(prevSize)
+	if additive {
+		diff.Meta += time.TicketSize
+		if splitNode.removedAt != nil {
+			diff.Meta += time.TicketSize
+		}
+	} else {
+		diff.Add(node.DataSize(), splitNode.DataSize())
+		diff.Sub(prevSize)
+	}
 
 	// A split deep-copies the value's attributes, so every tombstone among
 	// them is duplicated under the new node. The copy was never in
@@ -978,7 +1099,9 @@ func (s *RGATreeSplit[V]) splitNode(
 	// live, so the net-new size the split created goes straight to
 	// docSize.GC when the pair is registered; return a zero diff to the
 	// caller (which accounts diffs to docSize.Live).
-	if splitNode.removedAt != nil {
+	// A ghost is not garbage: what a split of it adds stays with the ghost,
+	// in live (see purgeToGhost).
+	if splitNode.removedAt != nil && !isGhostValue(splitNode.value) {
 		gcSize := diff
 		s.pendingGCPairs = append(s.pendingGCPairs, GCPair{
 			Parent:     s,
@@ -1256,7 +1379,33 @@ func (s *RGATreeSplit[V]) restore(
 	spans []restoreSpanValue[V],
 	fromPos *RGATreeSplitNodePos,
 	executedAt *time.Ticket,
-) (untombstoned, recreated []*RGATreeSplitNode[V], stillTombstoned []GCPair, err error) {
+) (untombstoned, recreated []*RGATreeSplitNode[V], stillTombstoned []GCPair, ghostDiff resource.DataSize, err error) {
+	// Checked before anything changes, so a span that cannot be restored
+	// leaves the tree as it was.
+	if err := s.validateRestore(spans); err != nil {
+		return nil, nil, nil, ghostDiff, err
+	}
+	return s.restoreValidated(spans, fromPos, executedAt)
+}
+
+// restoreValidated is restore for spans validateRestore has passed, which
+// it does not check again.
+func (s *RGATreeSplit[V]) restoreValidated(
+	spans []restoreSpanValue[V],
+	fromPos *RGATreeSplitNodePos,
+	executedAt *time.Ticket,
+) (untombstoned, recreated []*RGATreeSplitNode[V], stillTombstoned []GCPair, ghostDiff resource.DataSize, err error) {
+	// A failure past the check breaks an invariant; what was done until then
+	// is returned with it, for the caller to account.
+	defer func() {
+		if err != nil {
+			stillTombstoned = s.drainPendingGCPairs()
+		}
+	}()
+	// ghostDiff is what reviving ghosts changes live by besides their new
+	// size: a ghost is already counted in live (see purgeToGhost), and a split
+	// of one adds to live.
+	//
 	// chainAnchor is the node last placed at the current cursor (un-tombstoned
 	// or recreated), in document order. When a recreated fragment has no
 	// surviving same-insertion anchor, chaining after this keeps a purged
@@ -1282,9 +1431,25 @@ func (s *RGATreeSplit[V]) restore(
 			if piece != nil && pieceStart <= cursor {
 				overlapEnd := min(pieceEnd, span.end)
 				if piece.removedAt != nil {
-					target, _, isoErr := s.isolateRange(piece, cursor, overlapEnd)
+					// what a first split added stays counted should the
+					// second fail
+					target, splitDiff, isoErr := s.isolateRange(piece, cursor, overlapEnd)
+					ghostDiff.Add(splitDiff)
 					if isoErr != nil {
-						return nil, nil, nil, isoErr
+						return untombstoned, recreated, nil, ghostDiff,
+							fmt.Errorf("%w: %v", ErrBrokenRestore, isoErr)
+					}
+					wasGhost := isGhostValue(target.value)
+					ghostSize := target.DataSize()
+					// validateRestore has checked that the span refills every
+					// ghost it covers; checked again before the removal is
+					// cancelled, as a live ghost would stay so.
+					g, _ := any(target.value).(ghostable)
+					offset := target.id.offset - span.start
+					if wasGhost && !g.fits(span.value, offset) {
+						return untombstoned, recreated, nil, ghostDiff, fmt.Errorf(
+							"%w: a ghost no longer fits span [%d, %d), which validateRestore passed",
+							ErrBrokenRestore, span.start, span.end)
 					}
 					// An undo reverses its own actor's change, so the removal it
 					// cancels is the one uncancelled removal by that actor:
@@ -1296,7 +1461,22 @@ func (s *RGATreeSplit[V]) restore(
 						s.trackCancelled(target)
 					}
 					if live {
+						if wasGhost {
+							if err := g.refill(span.value, offset); err != nil {
+								// Reported with the result, so its GC pair is
+								// released; still a ghost, it stays counted
+								// in live once.
+								ghostDiff.Sub(ghostSize)
+								untombstoned = append(untombstoned, target)
+								s.treeByIndex.Splay(target.indexNode)
+								return untombstoned, recreated, nil, ghostDiff,
+									fmt.Errorf("%w: %v", ErrBrokenRestore, err)
+							}
+						}
 						s.treeByIndex.Splay(target.indexNode)
+						if wasGhost {
+							ghostDiff.Sub(ghostSize)
+						}
 						untombstoned = append(untombstoned, target)
 					}
 					chainAnchor = target
@@ -1366,7 +1546,45 @@ func (s *RGATreeSplit[V]) restore(
 	// balanced against the original tombstone's accounting (a bare
 	// un-register on a never-registered split piece would leak GC size).
 	stillTombstoned = s.drainPendingGCPairs()
-	return untombstoned, recreated, stillTombstoned, nil
+	return untombstoned, recreated, stillTombstoned, ghostDiff, nil
+}
+
+// validateRestore checks that restore can revive every span: a value holds
+// as many tokens as its span, and of the kinds of the tokens it names (see
+// ghostable.fits), so it gives a character for every ghost character it
+// covers. The kinds are checked on every piece, live, removed or a ghost: a
+// piece is a ghost on one replica and a tombstone on another, and the answer
+// has to be the same on both. Where purged pieces stay as ghosts no piece is
+// ever unlinked, so a span must name only what pieces cover: what none
+// covers was never there, and restore would make it up from the span.
+func (s *RGATreeSplit[V]) validateRestore(spans []restoreSpanValue[V]) error {
+	for _, span := range spans {
+		if span.start < 0 || span.end < span.start || span.value.Len() != span.end-span.start {
+			return fmt.Errorf("span [%d, %d) holds %d tokens: %w",
+				span.start, span.end, span.value.Len(), ErrInvalidRestoreValue)
+		}
+		// Text, whose values have no kinds and whose purged pieces are
+		// unlinked, has nothing more to check.
+		if _, ok := any(span.value).(ghostable); !ok && !s.ghostPurge {
+			continue
+		}
+		cursor := span.start
+		for _, piece := range s.findPiecesOverlapping(span.createdAt, span.start, span.end) {
+			if s.ghostPurge && piece.id.offset > cursor {
+				break
+			}
+			if g, ok := any(piece.value).(ghostable); ok && !g.fits(span.value, piece.id.offset-span.start) {
+				return fmt.Errorf("span [%d, %d) differs in kind from what it names: %w",
+					span.start, span.end, ErrInvalidRestoreValue)
+			}
+			cursor = max(cursor, piece.id.offset+piece.contentLen())
+		}
+		if s.ghostPurge && cursor < span.end {
+			return fmt.Errorf("span [%d, %d) names a range no piece covers: %w",
+				span.start, span.end, ErrInvalidRestoreValue)
+		}
+	}
+	return nil
 }
 
 // retombstone re-removes the characters in spans under their original
@@ -1631,7 +1849,73 @@ func (s *RGATreeSplit[V]) PurgeBarrierAt(child GCChild) *time.Ticket {
 }
 
 func (s *RGATreeSplit[V]) Purge(child GCChild) error {
+	_, err := s.PurgeSized(child)
+	return err
+}
+
+// PurgeSized purges like Purge and reports what a ghost purge leaves behind
+// (see GCSizedParent).
+func (s *RGATreeSplit[V]) PurgeSized(child GCChild) (PurgeResult, error) {
 	node := child.(*RGATreeSplitNode[V])
+	// A value that cannot be a ghost is unlinked as without ghost purging.
+	if _, ok := any(node.value).(ghostable); ok && s.ghostPurge {
+		return PurgeResult{Live: s.purgeToGhost(node)}, nil
+	}
+	s.unlink(node)
+	return PurgeResult{}, nil
+}
+
+// purgeToGhost strips node to a ghost: it keeps its place and its ledger,
+// only the content goes. A ghost next to another ghost of the same
+// insertion, removed by the same actor, joins it. Returns the size the
+// ghosts left behind add to the document (live, since GC never takes them).
+func (s *RGATreeSplit[V]) purgeToGhost(node *RGATreeSplitNode[V]) resource.DataSize {
+	var kept resource.DataSize
+	any(node.value).(ghostable).toGhost()
+	kept.Add(node.DataSize())
+
+	ghost := node
+	if prev := node.prev; prev != nil && s.canJoinGhosts(prev, node) {
+		kept.Sub(prev.DataSize())
+		kept.Sub(node.DataSize())
+		s.joinGhosts(prev, node)
+		kept.Add(prev.DataSize())
+		ghost = prev
+	}
+	if next := ghost.next; next != nil && s.canJoinGhosts(ghost, next) {
+		kept.Sub(ghost.DataSize())
+		kept.Sub(next.DataSize())
+		s.joinGhosts(ghost, next)
+		kept.Add(ghost.DataSize())
+	}
+	return kept
+}
+
+// canJoinGhosts tells whether ghost right, right after ghost left, can join
+// it: two pieces of one insertion, adjacent in it, each removed by one
+// deletion of the same actor (see canJoinLedger). Nothing can tell the joined
+// ghost from the two: a lookup by ID finds the left one covering both, and a
+// restore isolates the part it names.
+func (s *RGATreeSplit[V]) canJoinGhosts(left, right *RGATreeSplitNode[V]) bool {
+	g, ok := any(left.value).(ghostable)
+	if !ok || !g.isGhost() || !g.canAbsorb(right.value) {
+		return false
+	}
+	return left.next == right && right.insPrev == left &&
+		left.id.createdAt.Compare(right.id.createdAt) == 0 &&
+		left.id.offset+left.contentLen() == right.id.offset &&
+		left.canJoinLedger(right)
+}
+
+// joinGhosts appends ghost right to ghost left and unlinks it.
+func (s *RGATreeSplit[V]) joinGhosts(left, right *RGATreeSplitNode[V]) {
+	any(left.value).(ghostable).absorb(right.value)
+	left.joinLedger(right)
+	s.unlink(right)
+}
+
+// unlink takes node out of the list, the trees and both chains.
+func (s *RGATreeSplit[V]) unlink(node *RGATreeSplitNode[V]) {
 	if s.cancelled != nil {
 		delete(s.cancelled, node)
 	}
@@ -1652,6 +1936,4 @@ func (s *RGATreeSplit[V]) Purge(child GCChild) error {
 		node.insNext.insPrev = node.insPrev
 	}
 	node.insPrev, node.insNext = nil, nil
-
-	return nil
 }
