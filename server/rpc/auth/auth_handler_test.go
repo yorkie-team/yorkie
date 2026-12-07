@@ -17,6 +17,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,7 @@ import (
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/cmap"
 	"github.com/yorkie-team/yorkie/server/backend"
+	"github.com/yorkie-team/yorkie/server/backend/database"
 	"github.com/yorkie-team/yorkie/server/backend/database/memory"
 )
 
@@ -420,4 +422,42 @@ func fakeCallback(manager *AuthManager, state, browserState string) *http.Respon
 	callback := httptest.NewRecorder()
 	manager.ServeHTTP(callback, r)
 	return callback.Result()
+}
+
+func TestPasswordLogin(t *testing.T) {
+	handler, be := newGitHubAuthHandler(t, "octocat")
+	hashed, err := database.HashedPassword("correct-password")
+	require.NoError(t, err)
+	_, err = be.DB.CreateUserInfo(t.Context(), "alice", hashed)
+	require.NoError(t, err)
+
+	login := func(username, password string) *http.Response {
+		body, err := json.Marshal(map[string]string{"username": username, "password": password})
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body)))
+		return rec.Result()
+	}
+	bodyOf := func(resp *http.Response) string {
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+
+	t.Run("signs a user with the right password in", func(t *testing.T) {
+		resp := login("alice", "correct-password")
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.True(t, hasSessionCookie(resp))
+	})
+
+	t.Run("answers an unknown user like a wrong password", func(t *testing.T) {
+		unknown := login("no-such-user", "correct-password")
+		wrong := login("alice", "wrong-password")
+
+		assert.Equal(t, http.StatusUnauthorized, unknown.StatusCode)
+		assert.Equal(t, http.StatusUnauthorized, wrong.StatusCode)
+		assert.Equal(t, bodyOf(wrong), bodyOf(unknown))
+		assert.False(t, hasSessionCookie(unknown))
+		assert.False(t, hasSessionCookie(wrong))
+	})
 }

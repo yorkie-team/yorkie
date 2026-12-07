@@ -22,6 +22,14 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Answer a dashboard password login for a username that does not exist with
+  401 `Incorrect username or password`, like a wrong password, instead of 500.
+  The database has wrapped `ErrUserNotFound` since #1445, so the handler's `==`
+  check missed it and the dashboard showed `Unknown error`. The 500 also told
+  which usernames exist, and it and a failed token sign sent the internal error
+  text to the browser; both now answer `Internal server error` and log the
+  cause. The response time still differs for an unknown username, as only an
+  existing user's password is hashed.
 - Remove the user's project memberships and invites when the account is
   deleted. `DeleteAccount` used to delete the user document alone, leaving
   `members` rows that no API path could reach: `RemoveMember` resolves the user

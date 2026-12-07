@@ -267,19 +267,24 @@ func (h *AuthManager) handleLogin(ctx context.Context, w http.ResponseWriter, r 
 		return
 	}
 
+	// The database wraps its errors, so they are matched with errors.Is. An
+	// unknown user and a wrong password get the same body. The response time
+	// still differs, as only an existing user's password is hashed.
 	user, err := users.IsCorrectPassword(ctx, h.be, body.Username, body.Password)
-	if err == database.ErrUserNotFound || err == database.ErrMismatchedPassword {
-		http.Error(w, err.Error(), http.StatusUnauthorized)
+	if errors.Is(err, database.ErrUserNotFound) || errors.Is(err, database.ErrMismatchedPassword) {
+		http.Error(w, "Incorrect username or password", http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		logging.DefaultLogger().Errorf("password login: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
 	token, err := h.tokenManager.Generate(user.Username)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		logging.DefaultLogger().Errorf("password login: create token: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
