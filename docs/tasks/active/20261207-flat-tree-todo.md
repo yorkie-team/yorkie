@@ -65,5 +65,18 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       JS `cr2` equal in XML and views; JS events equal to `FlatTreeChanges`
       (1,144,786 events); integration with `-race` (6 tests, 183 subtests)
       and JS `flat_tree_test.ts` (11) against this branch's server
+- [x] Round 3: a restore failing past its check (only a broken invariant)
+      returns `ErrBrokenRestore` with what it did, never the refusal whose
+      results `FlatTree.Restore` drops; a ghost whose refill failed is
+      counted in live once (c1be2c52)
+- [x] Round 3: the message budget counts ghost characters only, so a pull
+      pack of large pastes still decodes; a token run keeps its own limit;
+      a change pack shares the budget with its snapshot (`Pack.FlatGhosts`)
+      (5e5a787d)
+- [x] Round 3 verification: the gate and `make lint`; test space `cr3`
+      against `cr2`: no cell changes (judgments, XML, views, internal), Go
+      and JS `cr3` equal in XML and views; JS events equal to
+      `FlatTreeChanges` (1,144,786 events, 0 mismatches); integration with `-race` (6 tests, 183 subtests, no race)
+      and JS `flat_tree_test.ts` (11)
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges

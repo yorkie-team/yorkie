@@ -50,3 +50,10 @@
   marker before this one") is safer than one taken from the start: a walk
   that stopped when the start had nothing to give left every later piece
   undone.
+- A sentinel that means "nothing changed" must only come from the place
+  where nothing has changed. Wrapping it on failures inside the loop made
+  the caller drop what the loop had already done. Keep refusals in the
+  check, and give failures past it an error of their own.
+- Bound what is free to send, not what is paid for. Counting every token
+  against one budget per message refused a pull pack of honest pastes;
+  only ghost counts cost no bytes, so only they need the shared budget.
