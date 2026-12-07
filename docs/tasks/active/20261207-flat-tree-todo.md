@@ -113,6 +113,11 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       and views; JS events equal to `FlatTreeChanges` (1,144,786 events, 0
       mismatches); integration with `-race` (7 tests, 185 subtests, no
       race) and JS `flat_tree_test.ts` (11)
+- [x] Round 7: no blocking finding, the review loop ends; nits fixed: the
+      ghostDiff and chainAnchor comment sits in restoreValidated, and
+      ErrBrokenRestore's message no longer reads like the client's refusal.
+      Verified: the gate and `make lint`; sets `cr7` against `cr6` no cell
+      changes, Go and JS `cr7` equal in XML and views
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
 

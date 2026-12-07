@@ -1380,17 +1380,6 @@ func (s *RGATreeSplit[V]) restore(
 	fromPos *RGATreeSplitNodePos,
 	executedAt *time.Ticket,
 ) (untombstoned, recreated []*RGATreeSplitNode[V], stillTombstoned []GCPair, ghostDiff resource.DataSize, err error) {
-	// ghostDiff is what reviving ghosts changes live by besides their new
-	// size: a ghost is already counted in live (see purgeToGhost), and a split
-	// of one adds to live.
-	//
-	// chainAnchor is the node last placed at the current cursor (un-tombstoned
-	// or recreated), in document order. When a recreated fragment has no
-	// surviving same-insertion anchor, chaining after this keeps a purged
-	// multi-fragment run in left-to-right order instead of each fragment
-	// prepending at the same fixed fallback (initialHead), which would rebuild
-	// the run reversed. Spans arrive in document order, so this is always the
-	// recreated fragment's left neighbour.
 	// Checked before anything changes, so a span that cannot be restored
 	// leaves the tree as it was.
 	if err := s.validateRestore(spans); err != nil {
@@ -1413,6 +1402,17 @@ func (s *RGATreeSplit[V]) restoreValidated(
 			stillTombstoned = s.drainPendingGCPairs()
 		}
 	}()
+	// ghostDiff is what reviving ghosts changes live by besides their new
+	// size: a ghost is already counted in live (see purgeToGhost), and a split
+	// of one adds to live.
+	//
+	// chainAnchor is the node last placed at the current cursor (un-tombstoned
+	// or recreated), in document order. When a recreated fragment has no
+	// surviving same-insertion anchor, chaining after this keeps a purged
+	// multi-fragment run in left-to-right order instead of each fragment
+	// prepending at the same fixed fallback (initialHead), which would rebuild
+	// the run reversed. Spans arrive in document order, so this is always the
+	// recreated fragment's left neighbour.
 	var chainAnchor *RGATreeSplitNode[V]
 	for _, span := range spans {
 		pieces := s.findPiecesOverlapping(span.createdAt, span.start, span.end)
@@ -1448,7 +1448,7 @@ func (s *RGATreeSplit[V]) restoreValidated(
 					offset := target.id.offset - span.start
 					if wasGhost && !g.fits(span.value, offset) {
 						return untombstoned, recreated, nil, ghostDiff, fmt.Errorf(
-							"%w: span [%d, %d) differs in kind from what it names",
+							"%w: a ghost no longer fits span [%d, %d), which validateRestore passed",
 							ErrBrokenRestore, span.start, span.end)
 					}
 					// An undo reverses its own actor's change, so the removal it
