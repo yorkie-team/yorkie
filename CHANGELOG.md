@@ -23,12 +23,13 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   provider back to the dashboard with `login_error` set to the kind of failure
   (`invalid_state`, `rejected`, `invalid_username`, `username_taken`,
   `provider_error`, `server_error` or `busy`), instead of leaving it on a plain
-  error page, so the dashboard can say why the login failed. Every failure is
-  now logged, and a failed GitHub token exchange or user request logs its
-  cause, such as a refused code, a canceled request or the status GitHub
-  answered. Release the dashboard that reads `login_error` with or before this
-  server; an older dashboard drops the code and shows the login page without a
-  message.
+  error page, so the dashboard can say why the login failed. Every callback
+  failure is now logged, and a failed GitHub token exchange or user request
+  logs its cause, such as a refused code, a canceled request or the status
+  GitHub answered. A login refused as `busy` is not logged, so that whoever
+  keeps the pending-login store full cannot also flood the log. Release the
+  dashboard that reads `login_error` with or before this server; an older
+  dashboard drops the code and shows the login page without a message.
 
 ### Fixed
 
