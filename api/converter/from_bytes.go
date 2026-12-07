@@ -53,7 +53,7 @@ func BytesToSnapshotAfter(snapshot []byte, ghosts int) (*crdt.Object, *presence.
 	// The whole snapshot shares one FlatTree budget with what its pack's
 	// changes left.
 	budget := newFlatBudget()
-	budget.left -= max(ghosts, 0)
+	budget.left -= min(max(ghosts, 0), MaxFlatTreeTokens)
 	obj, err := fromJSONElement(pbSnapshot.GetRoot(), budget)
 	if err != nil {
 		return nil, nil, err

@@ -53,3 +53,14 @@ func TestFlatBudgetCountsGhostsOnly(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidFlatTreeTokens)
 	assert.ErrorContains(t, err, "more than 5 tokens")
 }
+
+// TestFlatBudgetOverspent checks that a budget spent past zero refuses every
+// ghost character, rather than wrapping around to a huge allowance.
+func TestFlatBudgetOverspent(t *testing.T) {
+	ghosts := &api.FlatTreeTokens{Tokens: []*api.FlatTreeToken{
+		{Body: &api.FlatTreeToken_Ghost{Ghost: 2}},
+	}}
+	_, err := fromFlatTreeTokens(ghosts, flatTokensRule{ghosts: true, limit: MaxFlatTreeTokens,
+		budget: &flatBudget{left: -1}})
+	assert.ErrorIs(t, err, ErrInvalidFlatTreeTokens)
+}

@@ -503,6 +503,25 @@ func TestFlatTreeTokenValidation(t *testing.T) {
 		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
 	})
 
+	t.Run("a snapshot's budget is what its pack left, within bounds", func(t *testing.T) {
+		root, err := proto.Marshal(&api.Snapshot{Root: &api.JSONElement{Body: &api.JSONElement_JsonObject{
+			JsonObject: &api.JSONElement_JSONObject{CreatedAt: pbTick(time.InitialTicket), Nodes: []*api.RHTNode{{
+				Key: "a",
+				Element: &api.JSONElement{Body: &api.JSONElement_FlatTree_{FlatTree: &api.JSONElement_FlatTree{
+					CreatedAt: pbTick(created), Nodes: []*api.FlatTreeNode{node(0, true, ghosts(2))},
+				}}},
+			}}},
+		}}})
+		require.NoError(t, err)
+		_, _, err = converter.BytesToSnapshotAfter(root, converter.MaxFlatTreeTokens-2)
+		require.NoError(t, err)
+		// more spent than the budget holds leaves nothing, not a wrap
+		_, _, err = converter.BytesToSnapshotAfter(root, converter.MaxFlatTreeTokens+5)
+		assert.ErrorIs(t, err, converter.ErrInvalidFlatTreeTokens)
+		_, _, err = converter.BytesToSnapshotAfter(root, -5)
+		require.NoError(t, err)
+	})
+
 	t.Run("the limit counts the trees of a whole snapshot", func(t *testing.T) {
 		half := uint32(converter.MaxFlatTreeTokens/2 + 1)
 		pbTree := func() *api.JSONElement {

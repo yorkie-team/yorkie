@@ -64,7 +64,7 @@ func (v *ghostValue) DataSize() resource.DataSize {
 
 func (v *ghostValue) toGhost() { v.s, v.ghost = "", true }
 
-// ghostFault, when armed, makes the ghostValues fail where validateRestore
+// ghostFaults, when armed (in ghostFault), makes the ghostValues fail where validateRestore
 // has passed, which only a broken invariant can do: canRefill answers false
 // after canRefillOK calls, and refill fails when refillFails.
 type ghostFaults struct {

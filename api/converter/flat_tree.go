@@ -179,7 +179,8 @@ func countFlatTreeTokens(pbTokens *api.FlatTreeTokens, rule flatTokensRule) (cou
 			if !rule.ghosts {
 				return 0, 0, fmt.Errorf("ghost characters where no ghost may be: %w", ErrInvalidFlatTreeTokens)
 			}
-			if uint64(body.Ghost) > uint64(rule.budget.left-ghosts) {
+			// compared as ints: a budget spent past zero leaves nothing
+			if left := rule.budget.left - ghosts; left < 0 || int64(body.Ghost) > int64(left) {
 				return 0, 0, fmt.Errorf("more than %d ghost characters: %w", rule.budget.left, ErrInvalidFlatTreeTokens)
 			}
 			count += int(body.Ghost)
