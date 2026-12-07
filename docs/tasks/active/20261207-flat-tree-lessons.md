@@ -60,3 +60,14 @@
 - Subtract in a signed type and compare there. A budget left at -1 was
   cast to uint64 for the comparison and let any run through; clamp what
   comes in from outside (what a pack spent) to the range it can have.
+- Process: the repository's self-review is at most three rounds, the rest
+  going to the pull request as known limitations. This branch went to five
+  rounds of local review because the user asked explicitly to iterate until
+  no blocking finding was left; non-blocking ones are collected in the
+  todo's "Known limitations for the PR body".
+- A check whose answer depends on what a replica's GC has done splits the
+  replicas on the same change. Refusing a span only where its run is a
+  ghost let a replica that kept the tombstone apply it, and failed every
+  rebuild on the ghosted ones. Check what every replica can see the same
+  (the kinds of the tokens, which a ghost keeps), and make a refusal of a
+  stored change a no-op, not an error that stops the replay.

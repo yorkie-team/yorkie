@@ -104,8 +104,13 @@ one level deeper (`flat_deepen.go`).
 - An undo or redo of an edit names what it revives and removes again by
   identity (`FlatRestoreSpan`: insertion ticket and offsets). Spans are
   validated before anything changes: their identities must be causally known
-  to the change, and a span over a ghost must give back every character it
-  covers (`ValidateRestore`), so a restore applies whole or not at all. Past that
+  to the change, and a span's tokens must be of the kinds of the tokens
+  they name, a character for a character or a ghost character and a marker
+  for a marker (`ValidateRestore`), so it gives back every character of a ghost
+  it covers. A token keeps its kind through GC, so every replica answers
+  alike; an edit refused there is a no-op on every replica rather than an
+  error, as the push path, which has no document, cannot check it and a
+  stored change must still replay. A restore applies whole or not at all. Past that
   check only a broken invariant can fail; such a failure comes back with
   what was done before it, which the caller accounts before it reports the
   error (an internal error, never the refusal of a bad span).
@@ -274,6 +279,16 @@ are those of `Tree`.
   though each change that built it passed: a ghost stays until an undo
   revives it, so they add up as purged text does.
 - One tree still holds at most 2^24 tokens, characters included, as before.
+- Only the kinds of a restore span's tokens are checked, as a ghost has
+  nothing else to check them against: a ghost refills from the span's
+  characters while a replica that still holds the tombstone keeps its own,
+  so a forged span with other characters of the same kinds leaves the two
+  with different text. An honest client sends what it removed.
+- Found before this work and left as they were: `findRestoreAnchor`'s
+  fallback split, which anchors a recreated fragment by position, drops the
+  size that split adds; only `Text` recreates (a FlatTree never unlinks).
+  Go's `Text` restore that fails past its check returns the error without
+  accounting what it did, where the JS SDK accounts it.
 - In the JS SDK, the paths of a change that follows a structural change in
   the same event are read from a tree with adjacent text joined; where the
   view keeps two text nodes side by side in mixed content, the count of
