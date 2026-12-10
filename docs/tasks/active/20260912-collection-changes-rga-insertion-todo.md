@@ -457,8 +457,10 @@ release.
       producer paths left for `Array`: `ArraySet` on a moved element, and undo
       and redo anchors (phase 5)
 - [ ] **History.** Moved to phase 5 as the history producer follow-up
-- [ ] JS: the same two parts (anchors in `json/array.ts`, the loser slot in
-      `RGATreeList`) with matching tests
+- [x] JS: the same two parts (anchors in `json/array.ts`, the loser slot in
+      `RGATreeList`) with matching tests — yorkie-team/yorkie-js-sdk#1580.
+      JS also makes `deleteByID` of a seen-removed element produce nothing,
+      a JS-only by-ID producer that Go does not have
 - [ ] Gate: the phase 2 fuzz at 0 paired failures for `Array` without undo, and
       the existing barrier and cost fixtures unchanged. Met only without set
       ops (K2 open). 2000 seeds, 20 rounds, 3 and 5 clients, `onlyGCFails`
