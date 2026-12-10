@@ -497,6 +497,28 @@ release.
       carry over: undo after a peer removed the anchor and the replica collected
       it; undo inside an array a peer removed (delete, set, move); undo under a
       seen-removed ancestor
+- [x] ~~Attempt 5 (2026-12-11): two more designs, gated on "no run worse than
+      this PR"~~ — neither passes. Both carry the repros above as passing tests
+      and cut errors with collection on, but each makes some runs worse.
+      Measured with a single- and two-replica undo/redo differential (4000
+      seeds x 8 configs) against this branch:
+      - **Lazy resolution** (`wip/history-lazy`, local): resolve anchors at
+        execution after `main`'s renames, nearest live slot for a dead anchor,
+        a purge-time record for a collected one. Single-replica errors with
+        collection 2981 -> 0, two replicas 2573 -> 69. But undo restores a
+        different state than the model in 96 / 93 single-replica runs **with
+        no collection at all**, and with sets two-replica silent divergence
+        rises 49 -> 101.
+      - **Local retention** (`wip/history-retain`, local): a replica does not
+        collect slots its own stacks name, and replay re-anchors dead ones.
+        Errors 2981 -> 1067 and 2573 -> 776, 0 divergence without sets. But
+        the pins keep dead first slots of moved elements that peers collect,
+        so `ArraySet` (K2) divergence grows (49 -> 126) and four no-undo fuzz
+        cells get worse (flat c3 454 -> 542).
+      Five attempts now show the history producer and K2 cannot be fixed inside
+      the current operations without a regression somewhere. Both belong with
+      the wire-format work (origin-carrying ops, framing B), as attempt 3
+      concluded for the anchor half before attempt 4 narrowed it
 - [ ] Prototype the history rebase for `Text` reverse-edit positions and
       measure with undo in the mix
 - [ ] Design the `Tree` reverse-op rebase across split and merge (K7)
