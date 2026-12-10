@@ -282,3 +282,19 @@ func TestProducerRuleHistory(t *testing.T) {
 		prDeliver(t, srv, a, b, c)
 	})
 }
+
+// TestProducerRuleAppendOrder pins the order change accepted as K1. An append
+// made after a seen tail removal anchors on the last live slot, so it lands
+// before a concurrent, older insert at that slot. Without the rule it anchors
+// on the tombstone and lands after it: ["a","b","y","e"].
+func TestProducerRuleAppendOrder(t *testing.T) {
+	srv, a, b, c := prTrio(t, prABC)
+	prUpdate(t, b, func(arr *json.Array) { arr.Delete(2) })
+	prSync(t, srv, true, b)
+	prUpdate(t, c, func(arr *json.Array) { arr.InsertStringAfter(1, "y") })
+	prSync(t, srv, true, a)
+
+	prUpdate(t, a, func(arr *json.Array) { arr.AddString("e") })
+	prDeliver(t, srv, a, b, c)
+	require.Equal(t, `["a","b","e","y"]`, prArr(c))
+}

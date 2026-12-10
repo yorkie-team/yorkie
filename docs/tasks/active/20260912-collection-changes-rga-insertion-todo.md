@@ -431,8 +431,11 @@ release.
       drop an op whose target, anchor or parent is gone
 - [ ] JS: the same four parts (`json/array.ts`, the `ArraySet` path,
       `remove_operation.ts`, `move_operation.ts`) with matching tests
-- [ ] Gate: the phase 2 fuzz at 0 paired failures for `Array`, and the
-      existing barrier and cost fixtures unchanged
+- [x] Gate: the phase 2 fuzz at 0 paired failures for `Array`, and the
+      existing barrier and cost fixtures unchanged. Go side met: 0 against
+      `main`'s 890-1357 per 2000 seeds (20 rounds, 3 and 5 clients, flat and
+      nested, late attach and in-flight, undo 0 and 25%). `TestAdvArrayPaired`
+      with `ADV_SEEDS=2000`; the JS half still needs its own run
 
 ### Phase 4 — decisions, then policy
 
