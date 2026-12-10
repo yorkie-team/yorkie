@@ -537,6 +537,18 @@ func (p *Array) isRemovedTarget(createdAt *time.Ticket) bool {
 	return elem != nil && elem.RemovedAt() != nil
 }
 
+// diedInThisChange reports whether the slot of the given position identity
+// died in the change being built. No peer can have collected such a slot: the
+// op that killed it and any op that names it reach every replica together.
+func (p *Array) diedInThisChange(posCreatedAt *time.Ticket) bool {
+	removedAt := p.Array.SlotRemovedAt(posCreatedAt)
+	if removedAt == nil {
+		return false
+	}
+	last := p.context.LastTimeTicket()
+	return removedAt.Lamport() == last.Lamport() && removedAt.ActorID().Compare(last.ActorID()) == 0
+}
+
 func (p *Array) insertAfterInternal(
 	prevCreatedAt *time.Ticket,
 	creator func(ticket *time.Ticket) crdt.Element,
@@ -655,7 +667,13 @@ func (p *Array) setByIndexInternal(
 	// replace at its current slot instead: an Add after that slot, then a
 	// Remove of the element. Its reverse is the reverse of those two, so undo
 	// restores the old value at the same place.
-	if pos, err := p.Array.PosCreatedAt(createdAt); err == nil && pos.Compare(createdAt) != 0 {
+	//
+	// A first slot that died in this very change stays an ArraySet: no peer
+	// can have collected it. As Add+Remove, undo re-added the old value under
+	// a fresh identity that the reverse of the move made earlier in the same
+	// change does not follow, and left the old value at the moved place.
+	if pos, err := p.Array.PosCreatedAt(createdAt); err == nil && pos.Compare(createdAt) != 0 &&
+		!p.diedInThisChange(createdAt) {
 		elem := p.insertAfterInternal(pos, creator)
 		p.deleteByCreatedAtInternal(createdAt)
 		return elem

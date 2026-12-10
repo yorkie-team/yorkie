@@ -518,6 +518,15 @@ func (a *RGATreeList) PosCreatedAt(elemCreatedAt *time.Ticket) (*time.Ticket, er
 	return entry.positionNode.createdAt, nil
 }
 
+// SlotRemovedAt returns when the slot of the given position identity died, or
+// nil when the slot is live or this list does not hold it.
+func (a *RGATreeList) SlotRemovedAt(posCreatedAt *time.Ticket) *time.Ticket {
+	if node, ok := a.nodeMapByCreatedAt[posCreatedAt.Key()]; ok {
+		return node.removedAt
+	}
+	return nil
+}
+
 // GetByID returns the node holding the element of the given creation time,
 // or nil when this list does not hold it. It mirrors RGATreeList.getByID
 // (rga_tree_list.ts:495-501): elementMapByCreatedAt first, so a moved element
