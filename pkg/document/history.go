@@ -127,38 +127,32 @@ func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt *time.Ticket) 
 		// TODO(hackerwins): Optimize by indexing operations.
 		for _, entries := range stack {
 			for _, entry := range entries {
-				reconcileOpCreatedAt(entry.Op, prevCreatedAt, currCreatedAt)
+				switch op := entry.Op.(type) {
+				case *operations.ArraySet:
+					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
+						op.SetCreatedAt(currCreatedAt)
+					}
+				case *operations.Remove:
+					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
+						op.SetCreatedAt(currCreatedAt)
+					}
+				case *operations.Move:
+					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
+						op.SetCreatedAt(currCreatedAt)
+					}
+					if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
+						op.SetPrevCreatedAt(currCreatedAt)
+					}
+				case *operations.Add:
+					if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
+						op.SetPrevCreatedAt(currCreatedAt)
+					}
+				}
 			}
 		}
 	}
 	replace(h.undoStack)
 	replace(h.redoStack)
-}
-
-// reconcileOpCreatedAt points the given operation at currCreatedAt wherever
-// it names prevCreatedAt as its target or its anchor.
-func reconcileOpCreatedAt(op operations.Operation, prevCreatedAt, currCreatedAt *time.Ticket) {
-	switch op := op.(type) {
-	case *operations.ArraySet:
-		if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
-			op.SetCreatedAt(currCreatedAt)
-		}
-	case *operations.Remove:
-		if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
-			op.SetCreatedAt(currCreatedAt)
-		}
-	case *operations.Move:
-		if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
-			op.SetCreatedAt(currCreatedAt)
-		}
-		if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
-			op.SetPrevCreatedAt(currCreatedAt)
-		}
-	case *operations.Add:
-		if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
-			op.SetPrevCreatedAt(currCreatedAt)
-		}
-	}
 }
 
 // ReconcileTextEdit rewrites the from/to positions of any stacked Edit

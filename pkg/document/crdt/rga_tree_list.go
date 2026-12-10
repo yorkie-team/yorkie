@@ -336,30 +336,6 @@ func (a *RGATreeList) LastLiveCreatedAt() *time.Ticket {
 	return node.Value().createdAt
 }
 
-// ResolveLiveAnchor maps a position identity to the nearest slot at or before
-// it that holds a live element, or to the dummy head. ok is false when this
-// list does not hold the slot any more (it was collected), and the caller has
-// nothing to resolve from.
-func (a *RGATreeList) ResolveLiveAnchor(posCreatedAt *time.Ticket) (*time.Ticket, bool) {
-	return a.ResolveAnchor(posCreatedAt, nil)
-}
-
-// ResolveAnchor is ResolveLiveAnchor that also stops at a dead slot for which
-// stop reports true. A nil stop stops at live slots only.
-func (a *RGATreeList) ResolveAnchor(
-	posCreatedAt *time.Ticket,
-	stop func(posCreatedAt *time.Ticket) bool,
-) (*time.Ticket, bool) {
-	node, ok := a.nodeMapByCreatedAt[posCreatedAt.Key()]
-	if !ok {
-		return nil, false
-	}
-	for node != a.dummyHead && node.IsRemoved() && (stop == nil || !stop(node.createdAt)) {
-		node = node.prev
-	}
-	return node.createdAt, true
-}
-
 // InsertAfter inserts the given element after the given previous element.
 func (a *RGATreeList) InsertAfter(prevCreatedAt *time.Ticket, elem Element, executedAt *time.Ticket) error {
 	if executedAt == nil {

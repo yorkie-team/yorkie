@@ -258,33 +258,6 @@ func (a *Array) LastLiveCreatedAt() *time.Ticket {
 	return a.elements.LastLiveCreatedAt()
 }
 
-// ResolveLiveAnchor maps a position identity to the nearest live slot at or
-// before it. See RGATreeList.ResolveLiveAnchor.
-func (a *Array) ResolveLiveAnchor(posCreatedAt *time.Ticket) (*time.Ticket, bool) {
-	return a.elements.ResolveLiveAnchor(posCreatedAt)
-}
-
-// ResolveAnchor is ResolveLiveAnchor that also stops at a dead slot for which
-// stop reports true. See RGATreeList.ResolveAnchor.
-func (a *Array) ResolveAnchor(
-	posCreatedAt *time.Ticket,
-	stop func(posCreatedAt *time.Ticket) bool,
-) (*time.Ticket, bool) {
-	return a.elements.ResolveAnchor(posCreatedAt, stop)
-}
-
-// LiveElement returns the element of the given creation time when this array
-// holds it and it is not removed. The lookup is scoped to this array, so it
-// never reports an element that lives in another container under the same
-// identity.
-func (a *Array) LiveElement(createdAt *time.Ticket) Element {
-	elem := a.GetByID(createdAt)
-	if elem == nil || elem.RemovedAt() != nil || elem.CreatedAt().Compare(createdAt) != 0 {
-		return nil
-	}
-	return elem
-}
-
 // InsertAfter inserts the given element after the given previous element.
 func (a *Array) InsertAfter(prevCreatedAt *time.Ticket, element Element, executedAt *time.Ticket) error {
 	return a.elements.InsertAfter(prevCreatedAt, element, executedAt)
