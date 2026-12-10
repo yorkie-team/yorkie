@@ -142,30 +142,19 @@ func TestProducerRuleSetOnMovedElement(t *testing.T) {
 		require.IsType(t, &operations.ArraySet{}, ops[0])
 	})
 
-	t.Run("set on a moved element replaces at the current slot", func(t *testing.T) {
-		srv, a, b, c := prTrio(t, prABC)
-		// "a" moves after "c": its first slot is now dead.
+	// A set on a moved element stays an ArraySet, as on main, although it
+	// names the element's first slot, which is dead. Whether it should become
+	// a replace at the current slot is the open decision K2; until then a peer
+	// that collected that slot cannot apply it (TestAdvSetOnMovedElementGap,
+	// rgafuzz).
+	t.Run("set on a moved element stays ArraySet", func(t *testing.T) {
+		_, a, _, _ := prTrio(t, prABC)
 		prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 0) })
-		prSync(t, srv, true, a, b, c, b, c)
-		require.Equal(t, 0, c.doc.GarbageLen(), "c must have collected the first slot")
-		require.Positive(t, a.doc.GarbageLen(), "a must hold the first slot uncollected")
-
 		prUpdate(t, a, func(arr *json.Array) { arr.SetInteger(2, 7) })
 		ops := prPendingOps(a)
 		require.Len(t, ops, 2)
-		require.IsType(t, &operations.Add{}, ops[0])
-		require.IsType(t, &operations.Remove{}, ops[1])
-		prDeliver(t, srv, a, b, c)
-		require.Equal(t, `["b","c",7]`, prArr(c))
-
-		// Undo restores the replaced value at the same place, redo sets it
-		// again, and both converge.
-		require.NoError(t, a.doc.Undo())
-		prDeliver(t, srv, a, b, c)
-		require.Equal(t, `["b","c","a"]`, prArr(c))
-		require.NoError(t, a.doc.Redo())
-		prDeliver(t, srv, a, b, c)
-		require.Equal(t, `["b","c",7]`, prArr(c))
+		require.IsType(t, &operations.Move{}, ops[0])
+		require.IsType(t, &operations.ArraySet{}, ops[1])
 	})
 }
 
@@ -225,19 +214,16 @@ func TestProducerRuleByIDTargets(t *testing.T) {
 	}
 }
 
-// TestProducerRuleUndoReaddOrder pins main's undo of a multi-element removal:
-// its re-adds keep their order. Undo and redo anchors are not rebased under
-// collection yet; that is the history producer follow-up in
-// docs/tasks/active/20260912-collection-changes-rga-insertion-todo.md.
-// TestProducerRuleSetOnMovedElementUndo pins the undo of a set on an element
-// moved earlier in the same change, which main's ArraySet handles.
+// TestProducerRuleSetOnMovedElementUndo pins main's undo of a set on an
+// element moved earlier in the same change: ArraySet's reverse keeps the old
+// value on the element's own slot, so undo restores both. A replace emitted as
+// Add+Remove re-added "b" under a fresh identity that the move's reverse did
+// not follow, and gave ["a","c","b"].
 func TestProducerRuleSetOnMovedElementUndo(t *testing.T) {
 	t.Run("undo of a move and a set in one change restores both", func(t *testing.T) {
-		// As Add+Remove, the undo re-added "b" under a fresh identity before
-		// it ran the move's reverse, which still named the old one and was
-		// dropped: ["a","c","b"]. The set stays an ArraySet here. Replicas
-		// sync without collecting: with collection this undo hits main's
-		// child-not-found gap for a purged undo target, a tracked follow-up.
+		// Replicas sync without collecting: with collection this undo hits
+		// main's child-not-found gap for a purged undo target, the history
+		// producer follow-up.
 		srv, a, b, c := prTrio(t, prABC)
 		prUpdate(t, a, func(arr *json.Array) {
 			arr.MoveLast(arr.Get(1).CreatedAt())
@@ -255,6 +241,10 @@ func TestProducerRuleSetOnMovedElementUndo(t *testing.T) {
 	})
 }
 
+// TestProducerRuleUndoReaddOrder pins main's undo of a multi-element removal:
+// its re-adds keep their order. Undo and redo anchors are not rebased under
+// collection yet; that is the history producer follow-up in
+// docs/tasks/active/20260912-collection-changes-rga-insertion-todo.md.
 func TestProducerRuleUndoReaddOrder(t *testing.T) {
 	srv, a, b, c := prTrio(t, prABC)
 	// One change removes "b" and "c"; its undo re-adds "c" after the copy of

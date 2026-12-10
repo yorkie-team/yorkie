@@ -33,6 +33,7 @@
 //	ADV_LATE=1          clients from the third on attach at a random round
 //	ADV_INFLIGHT=1      some syncs edit between the request and its reply
 //	ADV_DISABLEGC=0     the last N clients attach without a row (decision K3)
+//	ADV_NOSET=0         1 drops the set ops, the producers left open by K2
 //	ADV_STACK=1         add the stack to a panic in a local op
 //
 // TestAdvArrayPairedTrace replays one seed (ADV_SEED, with the same knobs) and
@@ -71,6 +72,7 @@ type advMix struct {
 	inflight  bool
 	undoPct   int
 	noRow     int
+	noSet     bool
 	clients   int
 	rounds    int
 	traceHook func(srv *advServer)
@@ -81,8 +83,8 @@ func (m advMix) String() string {
 	if m.nested {
 		name = "nested"
 	}
-	return fmt.Sprintf("mix=%s late=%v inflight=%v undo=%d%% disableGC=%d clients=%d rounds=%d",
-		name, m.late, m.inflight, m.undoPct, m.noRow, m.clients, m.rounds)
+	return fmt.Sprintf("mix=%s late=%v inflight=%v undo=%d%% disableGC=%d noSet=%v clients=%d rounds=%d",
+		name, m.late, m.inflight, m.undoPct, m.noRow, m.noSet, m.clients, m.rounds)
 }
 
 func advMixFromEnv(nested bool) advMix {
@@ -92,6 +94,7 @@ func advMixFromEnv(nested bool) advMix {
 		inflight: advEnv("ADV_INFLIGHT", 1) == 1,
 		undoPct:  advEnv("ADV_UNDO", 10),
 		noRow:    advEnv("ADV_DISABLEGC", 0),
+		noSet:    advEnv("ADV_NOSET", 0) == 1,
 		clients:  advEnv("ADV_CLIENTS", 3),
 		rounds:   advEnv("ADV_ROUNDS", 10),
 	}
@@ -99,7 +102,8 @@ func advMixFromEnv(nested bool) advMix {
 
 // advFlatOp covers every Array position API: insert at any index, append at
 // any length, delete, move by index, MoveFront, MoveLast, MoveBefore, set.
-func advFlatOp(r *json.Object, rnd *rand.Rand, tag string) {
+// With noSet the set draw does nothing, so the other draws stay paired.
+func advFlatOp(r *json.Object, rnd *rand.Rand, tag string, noSet bool) {
 	arr := r.GetArray("arr")
 	n := arr.Len()
 	switch rnd.Intn(8) {
@@ -135,7 +139,7 @@ func advFlatOp(r *json.Object, rnd *rand.Rand, tag string) {
 			}
 		}
 	case 7:
-		if n > 0 {
+		if n > 0 && !noSet {
 			arr.SetString(rnd.Intn(n), tag)
 		}
 	}
@@ -143,7 +147,7 @@ func advFlatOp(r *json.Object, rnd *rand.Rand, tag string) {
 
 // advNestedOp edits an array of arrays: the outer array gains, loses and
 // reorders inner arrays while the inner arrays are edited.
-func advNestedOp(r *json.Object, rnd *rand.Rand, tag string) {
+func advNestedOp(r *json.Object, rnd *rand.Rand, tag string, noSet bool) {
 	outer := r.GetArray("arr")
 	n := outer.Len()
 	k := rnd.Intn(8)
@@ -175,7 +179,7 @@ func advNestedOp(r *json.Object, rnd *rand.Rand, tag string) {
 			inner.Delete(rnd.Intn(m))
 		}
 	case 6:
-		if m > 0 {
+		if m > 0 && !noSet {
 			inner.SetString(rnd.Intn(m), tag)
 		}
 	case 7:
@@ -208,9 +212,9 @@ func advMixOp(c *advClient, rnd *rand.Rand, m advMix) (err error) {
 	tag := fmt.Sprintf("%s%d", c.id.String()[22:], rnd.Intn(100))
 	return c.doc.Update(func(r *json.Object, _ *presence.Presence) error {
 		if m.nested {
-			advNestedOp(r, rnd, tag)
+			advNestedOp(r, rnd, tag, m.noSet)
 		} else {
-			advFlatOp(r, rnd, tag)
+			advFlatOp(r, rnd, tag, m.noSet)
 		}
 		return nil
 	})
@@ -455,5 +459,42 @@ func TestAdvDisableGCProducer(t *testing.T) {
 		}
 		require.Equal(t, `{"arr":["a","b","z"]}`, a.doc.Marshal())
 		return seenConverged(a, b, d)
+	})
+}
+
+// TestAdvSetOnMovedElementGap: a set on a moved element is an ArraySet, which
+// names the element's first slot. Its producer has seen that slot dead, and a
+// peer that collected it places the value elsewhere and diverges. Without
+// collection the value lands at that first slot, not where the element is. Expected to fail until decision
+// K2 (replace at the current slot, or keep ArraySet and fence its slot).
+func TestAdvSetOnMovedElementGap(t *testing.T) {
+	seenPaired(t, func(t *testing.T, gc bool) error {
+		srv := newAdvServer()
+		cs := newAdvClients(t, 3)
+		a, b, c := cs[0], cs[1], cs[2]
+
+		if err := seenUpdate(a, func(r *json.Object) { r.SetNewArray("arr").AddString("a", "b", "c") }); err != nil {
+			return err
+		}
+		if err := srv.syncAll(2, gc, a, b, c); err != nil {
+			return err
+		}
+		// "a" moves after "c": its first slot is now dead. b and c collect
+		// it while a holds it uncollected.
+		if err := seenUpdate(a, func(r *json.Object) { r.GetArray("arr").MoveAfterByIndex(2, 0) }); err != nil {
+			return err
+		}
+		if err := srv.syncAll(1, gc, a, b, c, b, c); err != nil {
+			return err
+		}
+		if err := seenUpdate(a, func(r *json.Object) { r.GetArray("arr").SetInteger(2, 7) }); err != nil {
+			return err
+		}
+		if err := srv.syncAll(2, gc, a, b, c); err != nil {
+			return err
+		}
+		// As on main, the value lands after the first slot: [7,"b","c"].
+		require.Equal(t, `{"arr":[7,"b","c"]}`, a.doc.Marshal())
+		return seenConverged(a, b, c)
 	})
 }
