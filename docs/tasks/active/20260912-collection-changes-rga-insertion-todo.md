@@ -7,10 +7,18 @@ garbage collection. Pre-existing on `main`; not introduced by the containment
 release (`f2533292`). Present in **all three** RGA-shaped structures — `Array`,
 `Text` and `Tree`.
 
-Three attempts were made. Attempt 2 **ships in this PR as a partial fix** — it
-closes the stopping-point half in all three structures and leaves the anchor
+Four attempts were made. Attempt 2 **shipped as a partial fix** (`ba82ed91`) —
+it closes the stopping-point half in all three structures and leaves the anchor
 half open. Attempts 1 and 3 were refuted by measurement, and this filing records
 what they established so a fourth attempt does not repeat them.
+
+**Update 2026-12-10.** The anchor half is reachable in production (#2443).
+[Attempt 4](#attempt-4--producer-rule) stops constraining collection and
+changes the invariant instead: once every replica has seen a removal, no
+replica names that node again. It is a proposal: a prototype closes the anchor
+half for `Array` in fuzz without a wire change or extra retention, and it lands
+once the implementation task and the "Still open" table below are done. `Text`
+and `Tree` undo remain open.
 
 ## Problem
 
@@ -239,6 +247,128 @@ Four diffs, none proposed for merge. `wip/rga-successor-barrier` carries attempt
 and the best documented, and a fourth attempt should start from the ceilings
 table above rather than from any of the diffs.
 
+## Attempt 4 — producer rule
+
+### Production occurrence (#2443)
+
+A production document failed every admin `GetDocuments` (`includeRoot`) call
+for weeks. A late-attached client appended after a tail tombstone. Its own
+version vector already covered the removal, but it had not collected the
+tombstone yet: the attach request carried an empty vector, so the attach reply's
+`minVV` covered nothing. The server's cached build had collected the tombstone,
+so `insertAfter` failed with `child not found` on every build from that cache
+until the entry was evicted. The stored log replays cleanly from scratch.
+
+This answers the open task below: the anchor half is reachable through the real
+push/pull path.
+
+### Seen is not collected
+
+`minVV` covering a removal certifies that every replica has **seen** it. Since
+the first GC design, Yorkie has treated that as if every replica had
+**collected** it, i.e. as if nobody could reference the node any more. The tail
+case breaks that: a replica that has seen a removal but not collected it still
+anchors on the tombstone.
+
+"Seen implies collected" cannot be made true. Some replica collects first, so
+"collect only after everyone collected" is circular. Delaying the collection
+vector by k rounds (an acknowledged-vector variant) only narrows the window: a
+deterministic two-client tail test still fails at k = 1..4.
+
+What can be made true is **"seen implies never referenced again"**: once a
+replica sees a node dead, it never names that node in an operation it produces,
+including operations replayed from the history stack. Under that rule the
+existing `minVV` condition is sound. It is the condition RGA purging in the
+literature (Roh et al.) and Fluid's minimum sequence number rely on.
+
+It holds when all of these hold:
+
+| | Condition | On `main` |
+|---|---|---|
+| I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Broken for a `MoveAfter` LWW loser slot, which records its own ticket as `removedAt` |
+| I2 | A replica never names a node it has seen dead, history included | Broken by tail append, `MoveLast`, `ArraySet` on a moved element, by-ID APIs and the history stack |
+| I3 | An op created before its producer saw the removal reaches the log before that producer's row covers the removal | Broken on pull: `pullPack` reads changes in `preparePack` before `UpdateMinVersionVector` computes `minVV` |
+| I4 | Every replica that can produce ops is in `minVV` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
+| I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
+
+### Mechanism
+
+Four parts. Removing any one of them reintroduces failures.
+
+1. Append and `MoveLast` anchor on the last live slot, not the last node.
+2. A set on a moved element emits `Add` after its current slot plus `Remove`,
+   instead of `ArraySet`, which resolves through the element's first slot.
+3. A `MoveAfter` LWW loser slot records `removedAt = entry.posMovedAt`, the
+   winning move, instead of its own ticket.
+4. Before a local collection, undo and redo anchors move to the nearest live
+   slot. At execution they are resolved again, and an op whose target or
+   anchor is dead is dropped.
+
+It is framing D without its barrier, plus parts 2 and 4. D's cost refutation
+came from the barrier, so retention stays at `main`'s level: the drag-reorder
+and `MaxSizeLimit` cost fixtures pass unchanged.
+
+The maintainer accepted the order change this rule causes (2026-12-10). An
+append that a removal left next to a concurrent insert now lands before that
+insert: `["a","e","y"]` where `main` gives `["a","y","e"]`. Replicas still
+converge. The GC-off control is therefore a convergence oracle, not a content
+oracle, and framing B's wire change is no longer needed for correctness.
+
+### Measurements
+
+Paired attribution on the `advServer` model. Op mix: insert, delete, move, set.
+
+| Cell | `main` | Producer rule |
+|---|---|---|
+| 3 clients, no undo, 20 rounds, 2000 seeds | 396 (319 diverged, 77 not found) | 0 |
+| 5 clients, no undo, 20 rounds, 2000 seeds | 549 (515 diverged, 34 not found) | 0 |
+| Wider mix, 3 clients, no undo, 4000 seeds | 2263 | 0 |
+| Wider mix, 5 clients, no undo, 4000 seeds | 2572 | 0 |
+| Wider mix, 3 clients, undo 25%, 4000 seeds | 1624 | 0 |
+| Wider mix, 5 clients, undo 25%, 4000 seeds | 1723 | 0 |
+
+The wider mix appends at any length, uses `MoveFront`, `MoveLast` and
+`MoveBefore`, attaches clients late, and edits between a request and its reply.
+About 12-17% of undo seeds fail with collection off as well (the sibling undo
+filing). Paired attribution excludes them, so undo coverage is the remaining
+seeds.
+
+Ablation at 3 clients, undo 20%, 2000 seeds: without part 2, 100 diverged;
+without part 3, 16 not found; without part 1, 10 not found; without part 4, 30
+per 1000.
+
+`Text` and `Tree` do not reproduce without undo on v0.7.30. With undo 20% they
+fail on `main` (Text 31/22/21/16, Tree 94/85/81/69 per 2000 seeds at 2-5
+clients), and the prototype does not touch them.
+
+### Still open
+
+| Gap | Evidence | Fix |
+|---|---|---|
+| I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Read `minVV` first; add a concurrent-request server test |
+| By-ID anchor APIs (`MoveLast(ticket)`; JS `insertAfter`, `moveAfter`) | Deterministic test | Re-resolve a dead anchor ID to its nearest live neighbour at call time. `deleteByID` keeps its target: a dead target stays a no-op or an error |
+| Nested arrays with undo | 85 / 73 per 4000 seeds (`main` 1262 / 1340) | History rebase must look up within the array, and drop ops whose parent was collected |
+| `DisableGC` producers (I4) | Deterministic test | Decision K3 |
+| Old SDKs keep naming tombstones | By construction | Decision K4 |
+| Stored logs and snapshots that already hold such anchors | #2443 | Server builds stop collecting the cached document and rebuild from seq 0 on an apply error |
+| Clients returning after housekeeping removed their row | Not tested | Decision K5 |
+| `Text` reverse-edit positions, `Tree` reverse-op positions | Measured above | Text likely the same history rebase (unverified); Tree needs a rule (K7). #2347 takes another route for both |
+
+### Decisions
+
+- [x] **K1** Accept the order change above — accepted 2026-12-10
+- [ ] **K2** `ArraySet` on a moved element means "replace at the current
+      position" (part 2). Its undo is currently dropped
+- [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
+      or count them in `minVV`
+- [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
+      is attached, keeping tail tombstones, or a minimum SDK version
+- [ ] **K5** Pending ops of a client whose row housekeeping deleted: reject or
+      regenerate them
+- [ ] **K6** `insertAfter`'s fallback to `elementMapByCreatedAt` turns some
+      failures into silent divergence: keep it or make it an error
+- [ ] **K7** `Tree` reverse-op position rebase across split and merge
+
 ## Tasks
 
 - [x] ~~Decide whether attempt 2 ships on its own~~ — **yes, it ships here.**
@@ -252,12 +382,13 @@ table above rather than from any of the diffs.
       eliminated outright, and a cost that no workload has been found to
       distinguish from `main` — including the drag-reorder that disqualified
       framing D. "Not a complete fix" is not "not worth shipping"
-- [ ] **Carry the anchor half into the wire-format work.** That is attempt 3's
-      conclusion and the reason this is not a standalone fix
-- [ ] Close the anchor mechanism, or establish that it is unreachable through
-      the real push/pull path. Attempt 2's author argued unreachability from
-      reading `pushpull.go` and `document.go` and was explicit that it was an
-      argument and not a measurement; the fuzz above reaches it
+- [x] ~~**Carry the anchor half into the wire-format work.**~~ — superseded by
+      attempt 4. Correctness needs no wire change; framing B would only
+      preserve the intent that K1 gave up
+- [x] ~~Establish whether the anchor mechanism is reachable through the real
+      push/pull path~~ — yes, in production (#2443)
+- [ ] Close the anchor mechanism with the producer rule (attempt 4): `Array`
+      parts 1-4 in Go and JS in one release, then the "Still open" table
 - [x] ~~Decide about `findNextBeforeExecutedAt` itself~~ — built in attempt 3
       (framing B). Two new proto fields, a flag day, legacy snapshots
       permanently sticky, and it did not generalise to Text or Tree. It remains
@@ -302,3 +433,6 @@ only direction that removes the dependency rather than constraining collection),
 
 - `docs/tasks/active/20260912-undo-discards-concurrent-peer-edit-todo.md` — the
   other divergence found in the same investigation, on the content side
+- #2443 — the production occurrence of the anchor half
+- #2347 — right origins and skeleton GC for `Text` and `Tree`, which keeps a
+  collected node resolvable instead of forbidding references to it
