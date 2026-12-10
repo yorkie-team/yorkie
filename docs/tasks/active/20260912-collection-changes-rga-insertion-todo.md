@@ -300,9 +300,10 @@ Four parts. Removing any one of them reintroduces failures.
    instead of `ArraySet`, which resolves through the element's first slot.
 3. A `MoveAfter` LWW loser slot records `removedAt = entry.posMovedAt`, the
    winning move, instead of its own ticket.
-4. Before a local collection, undo and redo anchors move to the nearest live
-   slot. At execution they are resolved again, and an op whose target or
-   anchor is dead is dropped.
+4. A local collection moves an undo or redo anchor only off a slot it purges,
+   to the nearest slot that is live or re-added earlier in the same entry. At
+   execution each op is resolved after the ones before it in the entry have
+   run, and an op whose target or anchor is dead is dropped.
 
 It is framing D without its barrier, plus parts 2 and 4. D's cost refutation
 came from the barrier, so retention stays at `main`'s level: the drag-reorder
@@ -426,9 +427,15 @@ release.
       and `MoveLast` with a target seen removed are no-ops, and a dead `next`
       resolves to its nearest live predecessor
 - [x] **Set on a moved element** emits `Add` + `Remove` (K2)
-- [x] **History.** Rebase undo and redo anchors before local collection,
-      resolve them again at execution, look up within the target array, and
-      drop an op whose target, anchor or parent is gone
+- [x] **History.** Rebase undo and redo anchors off the slots a local
+      collection purges, resolve each op at execution after the ones before
+      it in the entry have run, look up within the target array, and drop an
+      op whose target, anchor or parent is gone. A one-replica oracle (53,703
+      scripts of two 2-op updates, undo and redo after each) misses 0 first
+      updates against `main`'s 38 undo and 39 redo. Open: an anchor whose
+      slot and the slot an earlier op of the entry re-adds are purged in
+      different collections falls back to the nearest live slot and can land
+      ahead of that op (`TestHistoryReplayResolvesInOrder`, gc=true)
 - [ ] JS: the same four parts (`json/array.ts`, the `ArraySet` path,
       `remove_operation.ts`, `move_operation.ts`) with matching tests
 - [x] Gate: the phase 2 fuzz at 0 paired failures for `Array`, and the

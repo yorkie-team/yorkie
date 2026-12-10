@@ -264,6 +264,15 @@ func (a *Array) ResolveLiveAnchor(posCreatedAt *time.Ticket) (*time.Ticket, bool
 	return a.elements.ResolveLiveAnchor(posCreatedAt)
 }
 
+// ResolveAnchor is ResolveLiveAnchor that also stops at a dead slot for which
+// stop reports true. See RGATreeList.ResolveAnchor.
+func (a *Array) ResolveAnchor(
+	posCreatedAt *time.Ticket,
+	stop func(posCreatedAt *time.Ticket) bool,
+) (*time.Ticket, bool) {
+	return a.elements.ResolveAnchor(posCreatedAt, stop)
+}
+
 // LiveElement returns the element of the given creation time when this array
 // holds it and it is not removed. The lookup is scoped to this array, so it
 // never reports an element that lives in another container under the same

@@ -95,10 +95,13 @@ For `Array` the Go SDK keeps I1 and I2 as follows:
   because `ArraySet` resolves through the element's first slot, which is dead.
 - A move whose target this replica has seen removed produces nothing. A dead
   `next` given to `MoveBefore` resolves to its nearest live predecessor.
-- Before a local collection, undo and redo anchors move to the nearest live
-  slot. At replay they are resolved again within the target array, and an op
-  whose target, anchor or parent array is gone or under a removed ancestor is
-  dropped (`pkg/document/history_rebase.go`).
+- A local collection moves an undo or redo anchor only when it purges the
+  anchor's slot, to the nearest slot before it that is live or that an
+  earlier `Add` of the same entry re-adds. At replay each op is resolved
+  within the target array after the ops before it in the entry have run, so
+  an entry keeps its own order, and an op whose target, anchor or parent
+  array is gone or under a removed ancestor is dropped
+  (`pkg/document/history_rebase.go`).
 
 The server does not depend on I1, I2 and I4 for its own document, because it
 does not collect the document it builds and caches

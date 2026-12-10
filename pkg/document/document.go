@@ -481,7 +481,12 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	// document directly rather than through the exported ActorID.
 	actorID := d.doc.ActorID().String()
 	ctx := change.NewContext(d.doc.changeID, "", d.cloneRoot)
-	resolver := newHistoryResolver(d.doc.root)
+
+	// Each operation is resolved against the clone after the ones before it
+	// in the entry have run there, and runs there as soon as it is staged:
+	// a later operation is often anchored on what an earlier one placed or
+	// vacated. The root then takes the whole change, as it does in Update.
+	resolver := newHistoryResolver(d.cloneRoot)
 	for _, entry := range entries {
 		if entry.Op == nil {
 			// Presence entries carry the values undoing (or redoing) the
@@ -515,12 +520,17 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 			if err := d.stageHistoryOp(ctx, resolver, histOp); err != nil {
 				return err
 			}
+			// Read after the push: until the context holds an operation,
+			// ToChange gives a presence-only ID, which has no vector.
+			if err := resolver.execute(histOp, ctx.ToChange().ID().VersionVector()); err != nil {
+				return err
+			}
 		}
 	}
 
 	c := ctx.ToChange()
-	if _, err := c.Execute(d.cloneRoot, d.clonePresences, operations.OpSourceUndoRedo); err != nil {
-		return err
+	if pc := c.PresenceChange(); pc != nil {
+		pc.Execute(c.ID().ActorID(), d.clonePresences)
 	}
 	result, err := c.Execute(d.doc.root, d.doc.presences, operations.OpSourceUndoRedo)
 	if err != nil {
@@ -612,9 +622,18 @@ func (d *Document) stageHistoryOp(
 		}
 	} else if setOp, ok := histOp.(*operations.ArraySet); ok {
 		prev := setOp.CreatedAt()
+		restored := setOp.Value().CreatedAt()
 		setOp.Value().SetCreatedAt(ticket)
 		d.history.ReconcileCreatedAt(prev, ticket)
 		resolver.reissued(prev, ticket)
+
+		// The value it restores is reissued too, as an Add's is: a later
+		// operation of the same replay may name it, such as the Remove in
+		// the redo of a set followed by a removal of the value it set.
+		if restored != nil && restored.Compare(prev) != 0 {
+			d.history.ReconcileCreatedAt(restored, ticket)
+			resolver.reissued(restored, ticket)
+		}
 	} else if treeOp, ok := histOp.(*operations.TreeEdit); ok {
 		// A reverse that re-inserts a copy of removed nodes carries their
 		// original ids; inserting them again would leave two nodes under
@@ -1281,9 +1300,10 @@ func (d *Document) GarbageCollect(vector time.VersionVector) int {
 // ApplyChangePack holds the lock for the whole pack and sync.RWMutex is not
 // reentrant, so calling the exported method from there would deadlock.
 func (d *Document) garbageCollect(vector time.VersionVector) int {
-	// Move undo and redo anchors off the slots this collection may purge.
-	// See history_rebase.go.
-	d.rebaseHistoryAnchors()
+	// Move undo and redo anchors off the slots this collection purges. See
+	// history_rebase.go.
+	rebase := d.rebaseHistoryAnchors()
+	defer rebase()
 
 	// A stale clone holds a prefix of a change its root never took, so
 	// collecting on it is both pointless -- ensureClone throws it away on the
