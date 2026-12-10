@@ -75,16 +75,16 @@ removal but not collected it yet still holds the tombstone, and an operation
 it produces may name it after a peer has purged it (yorkie#2443). The premise
 GC relies on is therefore the producer rule: once a replica has seen a node
 dead, it never names that node in an operation it produces, including
-operations replayed from the undo and redo stacks. Under that rule the
-`minVersionVector` condition above is sound. It holds when all of these hold:
+operations replayed from the undo and redo stacks. Collecting with
+`minVersionVector` is sound when all of these hold:
 
-| | Condition |
-|---|---|
-| I1 | A replica that applied removal `r` sees the node dead or no longer holds it |
-| I2 | A replica never names a node it has seen dead, history included |
-| I3 | An op created before its producer saw the removal reaches the log before that producer's row covers the removal |
-| I4 | Every replica that can produce ops is in `minVersionVector` |
-| I5 | A replica applies pulled changes before it collects |
+| | Condition | Status |
+|---|---|---|
+| I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Holds for `Array` in the Go SDK (below) |
+| I2 | A replica never names a node it has seen dead, history included | Holds for `Array` in the Go SDK (below). `Text` and `Tree` undo and SDKs that predate the rule still break it |
+| I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server ([below](#the-vector-never-covers-a-change-the-reply-omits)) |
+| I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
+| I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
 
 For `Array` the Go SDK keeps I1 and I2 as follows:
 
@@ -100,10 +100,11 @@ For `Array` the Go SDK keeps I1 and I2 as follows:
   whose target, anchor or parent array is gone or under a removed ancestor is
   dropped (`pkg/document/history_rebase.go`).
 
-I3 (the server reads `minVersionVector` before the changes it returns) and I4
-(`DisableGC` attachments and clients whose row housekeeping deleted) are
-server and policy work tracked separately, as are `Text` and `Tree` history
-positions and SDKs that predate the rule.
+The server does not depend on I1, I2 and I4 for its own document, because it
+does not collect the document it builds and caches
+([below](#the-server-document-is-not-collected)). Clients still do: I4
+(`DisableGC` attachments, returning clients), `Text` and `Tree` history
+positions and SDKs that predate the rule are tracked separately.
 
 ## GC Responsibility by Response Type
 
@@ -121,7 +122,7 @@ A producer writes its row only after its changes are stored, so a change made
 before its producer saw a removal is stored by the time that producer's row
 covers the removal. The reply must therefore carry every change stored before
 its vector was read, or the client collects a node that a later change still
-anchors on (yorkie#2443, I3 below):
+anchors on (yorkie#2443, I3 above):
 
 - **Changes response**: after reading `minVersionVector`, the server reads the
   document's server seq again and appends the changes other clients pushed
@@ -145,23 +146,6 @@ snapshots have not been collected since v0.6.13. If stored changes still fail
 on the cached document or on a stored snapshot (for example one collected by
 an older server), the server evicts the cache entry and rebuilds once from
 serverSeq 0; database errors and cancelled requests do not trigger this.
-
-### When collecting with `minVersionVector` is sound
-
-`minVersionVector` covering a removal certifies that every replica has *seen*
-it, not that every replica has *collected* it. Collection is sound when "seen
-implies never referenced again" holds, i.e. all of these hold:
-
-| | Condition | Status |
-|---|---|---|
-| I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Broken for a `MoveAfter` LWW loser slot (SDK) |
-| I2 | A replica never names a node it has seen dead, history included | Broken by tail append, `MoveLast`, `ArraySet` on a moved element, by-ID APIs and undo/redo (SDK) |
-| I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server (above) |
-| I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
-| I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
-
-The server no longer depends on I1, I2 and I4 for its own document, since it
-does not collect it. Clients still do.
 
 ## An example of garbage collection:
 

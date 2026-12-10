@@ -343,6 +343,9 @@ clients), and the prototype does not touch them.
 
 ### Still open
 
+The I3, Go by-ID, nested-undo and stored-log rows are closed by phases 1-3
+below (`fix/gc-anchor-producer-rule`). The rest stay open.
+
 | Gap | Evidence | Fix |
 |---|---|---|
 | I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Read `minVV` first; add a concurrent-request server test |
@@ -357,8 +360,10 @@ clients), and the prototype does not touch them.
 ### Decisions
 
 - [x] **K1** Accept the order change above — accepted 2026-12-10
-- [ ] **K2** `ArraySet` on a moved element means "replace at the current
-      position" (part 2). Its undo is currently dropped
+- [x] **K2** `ArraySet` on a moved element means "replace at the current
+      position" (part 2) — adopted 2026-12-10. It emits `Add` after the
+      element's current slot plus `Remove`; undo removes the new element and
+      re-adds the old one
 - [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
       or count them in `minVV`
 - [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
@@ -368,6 +373,85 @@ clients), and the prototype does not touch them.
 - [ ] **K6** `insertAfter`'s fallback to `elementMapByCreatedAt` turns some
       failures into silent divergence: keep it or make it an error
 - [ ] **K7** `Tree` reverse-op position rebase across split and merge
+
+## Plan
+
+Each step is one PR unless noted. Phases 1 and 2 can run in parallel. Phase 3
+needs phase 2's harness, and the Go and JS parts of phase 3 ship in one
+release.
+
+### Phase 1 — server, independent of SDKs
+
+- [x] **Builds survive stored anchors.** `BuildInternalDocForServerSeq` stops
+      collecting the document it caches. On an apply error from a cached or
+      snapshot base, it evicts the entry and rebuilds from seq 0, and
+      `storeSnapshot` gets the same fallback. Only apply errors evict; a
+      database error or a cancelled context does not. Covers stored logs
+      such as #2443 and old SDK producers on the server side. Measure cache
+      memory before and after. Done: the #2443 doc caches about 22 KB
+      uncollected against 4.9 KB collected (226 tombstones); snapshot
+      responses and `BuildDocForCheckpoint` copies are still collected
+- [x] **I3: read `minVV` before the changes.** In `pullPack`, compute the
+      vector before `preparePack` reads changes, and fix the vector
+      `pullSnapshot` collects with before it picks the build seq. Land the
+      `advServer` race test and a concurrent-request server test with it.
+      Done another way: moving `UpdateMinVersionVector` above `preparePack`
+      broke the GC integration tests, so `pullPack` keeps its order and,
+      after reading the vector, appends the changes stored after the reply's
+      checkpoint. `pullSnapshot` reads its vector, then catches up to the
+      latest seq before collecting. Tests: `gc_pull_order_test.go`,
+      `server/packs/pull_vector_test.go`
+
+### Phase 2 — harness first
+
+- [x] Promote the prototype's paired-attribution fuzz into `rgafuzz`: append
+      at any length, `MoveFront`/`MoveLast`/`MoveBefore`, late attach, edits
+      between a request and its reply, nested arrays, undo. Add the
+      deterministic tests for I3, `DisableGC` producers and stale by-ID
+      anchors. It is expected to fail on `main`; `go vet -tags rgafuzz` keeps
+      it compiling. Done: `TestAdvArrayPaired` in `gc_producer_fuzz_test.go`;
+      the deterministic tests in `gc_seen_dead_test.go` are untagged because
+      phase 3 turns them green. `TestAdvDisableGCProducer` stays tagged (K3)
+- [ ] Measure idle `GarbageCollect` time and history-rebase cost, the
+      remaining cost item of the acceptance bar
+
+### Phase 3 — producer rule for `Array` (Go and JS, one release)
+
+- [x] **LWW loser slot.** `removedAt = entry.posMovedAt`, with a snapshot
+      round-trip test
+- [x] **Anchors.** Append and `MoveLast` use the last live slot. By-ID anchor
+      APIs re-resolve a dead anchor to its nearest live neighbour;
+      `deleteByID` keeps its target. Go has no op-producing by-ID
+      `InsertAfter`, `MoveAfter` or `DeleteByID`: `MoveBefore`, `MoveFront`
+      and `MoveLast` with a target seen removed are no-ops, and a dead `next`
+      resolves to its nearest live predecessor
+- [x] **Set on a moved element** emits `Add` + `Remove` (K2)
+- [x] **History.** Rebase undo and redo anchors before local collection,
+      resolve them again at execution, look up within the target array, and
+      drop an op whose target, anchor or parent is gone
+- [ ] JS: the same four parts (`json/array.ts`, the `ArraySet` path,
+      `remove_operation.ts`, `move_operation.ts`) with matching tests
+- [ ] Gate: the phase 2 fuzz at 0 paired failures for `Array`, and the
+      existing barrier and cost fixtures unchanged
+
+### Phase 4 — decisions, then policy
+
+- [ ] K3 `DisableGC` producers, K4 old SDKs, K5 returning clients, K6
+      `insertAfter` fallback. Each decision becomes a server or SDK change.
+      K4 decides whether phase 3 needs a server fence while old SDKs remain
+      attached
+
+### Phase 5 — `Text` and `Tree` undo
+
+- [ ] Prototype the history rebase for `Text` reverse-edit positions and
+      measure with undo in the mix
+- [ ] Design the `Tree` reverse-op rebase across split and merge (K7)
+
+### Close
+
+- [ ] Close #2443 when phases 1 and 3 are released
+- [x] Update `docs/design/garbage-collection.md` so its premise reads "seen
+      implies never referenced again", and list I1-I5 there
 
 ## Tasks
 
@@ -387,8 +471,8 @@ clients), and the prototype does not touch them.
       preserve the intent that K1 gave up
 - [x] ~~Establish whether the anchor mechanism is reachable through the real
       push/pull path~~ — yes, in production (#2443)
-- [ ] Close the anchor mechanism with the producer rule (attempt 4): `Array`
-      parts 1-4 in Go and JS in one release, then the "Still open" table
+- [ ] Close the anchor mechanism with the producer rule (attempt 4), following
+      the plan below
 - [x] ~~Decide about `findNextBeforeExecutedAt` itself~~ — built in attempt 3
       (framing B). Two new proto fields, a flag day, legacy snapshots
       permanently sticky, and it did not generalise to Text or Tree. It remains
