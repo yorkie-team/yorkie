@@ -16,7 +16,7 @@
 
 // These tests pin the producer rule of docs/design/garbage-collection.md:
 // once a replica has seen a node dead, it never names that node in an
-// operation it produces, history included. Each one builds the window in
+// operation it produces. Each one builds the window in
 // which a peer has already collected a node while the producer has seen its
 // removal but not collected it yet (yorkie#2443), and then has the producer
 // emit the operation that used to name the node.

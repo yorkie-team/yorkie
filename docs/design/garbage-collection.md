@@ -81,7 +81,7 @@ operations replayed from the undo and redo stacks. Collecting with
 | | Condition | Status |
 |---|---|---|
 | I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Holds for `Array` in the Go SDK (below) |
-| I2 | A replica never names a node it has seen dead, history included | Holds for `Array` in the Go SDK (below). `Text` and `Tree` undo and SDKs that predate the rule still break it |
+| I2 | A replica never names a node it has seen dead, history included | Holds for the operations a local `Array` edit produces in the Go SDK (below). Undo and redo, and SDKs that predate the rule, still break it |
 | I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server ([below](#the-vector-never-covers-a-change-the-reply-omits)) |
 | I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
 | I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
@@ -95,19 +95,18 @@ For `Array` the Go SDK keeps I1 and I2 as follows:
   because `ArraySet` resolves through the element's first slot, which is dead.
 - A move whose target this replica has seen removed produces nothing. A dead
   `next` given to `MoveBefore` resolves to its nearest live predecessor.
-- A local collection moves an undo or redo anchor only when it purges the
-  anchor's slot, to the nearest slot before it that is live or that an
-  earlier `Add` of the same entry re-adds. At replay each op is resolved
-  within the target array after the ops before it in the entry have run, so
-  an entry keeps its own order, and an op whose target, anchor or parent
-  array is gone or under a removed ancestor is dropped
-  (`pkg/document/history_rebase.go`).
+
+Undo and redo do not follow the rule yet. A stacked operation keeps the
+anchor and target it captured, so replaying it after a local collection
+purged that slot fails locally ("child not found"), as on `main`. Rebasing
+those anchors is the history producer follow-up, open next to `Text` and
+`Tree` undo.
 
 The server does not depend on I1, I2 and I4 for its own document, because it
 does not collect the document it builds and caches
 ([below](#the-server-document-is-not-collected)). Clients still do: I4
-(`DisableGC` attachments, returning clients), `Text` and `Tree` history
-positions and SDKs that predate the rule are tracked separately.
+(`DisableGC` attachments, returning clients), undo and redo anchors in every
+type and SDKs that predate the rule are tracked separately.
 
 ## GC Responsibility by Response Type
 
