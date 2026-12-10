@@ -611,6 +611,24 @@ func pullPack(
 		// carries the vector, after its changes. See
 		// docs/design/garbage-collection.md.
 		if resPack.SnapshotLen() == 0 && opts.Mode != types.SyncModePushOnly {
+			// The vector was read after the changes above. A producer's row
+			// is written only after its changes are stored, so every change
+			// made before its producer saw a removal this vector covers is
+			// stored by now, but it may have landed after this request's
+			// push. Pull up to the seq stored now so the vector never covers
+			// a change the reply omits. A detaching or removing client
+			// drops the document, so only an attached one needs this.
+			if opts.Status == document.StatusAttached {
+				cpBeforeLater := resPack.Checkpoint
+				if err := pullLaterChanges(ctx, be, clientInfo, docInfo, reqPack, cpAfterPush, resPack); err != nil {
+					return nil, err
+				}
+				if resPack.Checkpoint != cpBeforeLater {
+					if err := clientInfo.UpdateDocStatus(docInfo.ID, opts.Status, resPack.Checkpoint); err != nil {
+						return nil, err
+					}
+				}
+			}
 			resPack.VersionVector = minVersionVector
 		}
 	}
@@ -671,7 +689,9 @@ func preparePack(
 			docInfo,
 			reqPack,
 			cpAfterPush,
+			reqPack.Checkpoint.ServerSeq+1,
 			initialServerSeq,
+			docInfo.ServerSeq,
 		)
 		if err != nil {
 			return nil, err
@@ -715,17 +735,46 @@ func pullSnapshot(
 		}
 	}
 
-	cpAfterPull := cpAfterPush.NextServerSeq(docInfo.ServerSeq)
-
+	serverSeq := docInfo.ServerSeq
 	if !be.Config.SnapshotDisableGC {
+		// Read the vector before fixing the server seq of the snapshot, then
+		// bring the snapshot up to the seq stored now. A change pushed by
+		// another client after this request's push may anchor on a node the
+		// vector covers; it must be in the snapshot before the copy is
+		// collected, or the client could never apply it.
 		vector, err := be.DB.GetMinVersionVector(ctx, docInfo.RefKey(), doc.VersionVector())
 		if err != nil {
 			return nil, err
 		}
+		if serverSeq, err = latestServerSeq(ctx, be, docInfo); err != nil {
+			return nil, err
+		}
+		if serverSeq > docInfo.ServerSeq {
+			changes, err := be.DB.FindChangesBetweenServerSeqs(
+				ctx,
+				docInfo.RefKey(),
+				docInfo.ServerSeq+1,
+				serverSeq,
+			)
+			if err != nil {
+				return nil, err
+			}
+			if err := doc.ApplyChangePack(change.NewPack(
+				docInfo.Key,
+				doc.Checkpoint().NextServerSeq(serverSeq),
+				changes,
+				nil,
+				nil,
+			), true); err != nil {
+				return nil, err
+			}
+		}
+
 		if _, err := doc.GarbageCollect(vector); err != nil {
 			return nil, err
 		}
 	}
+	cpAfterPull := cpAfterPush.NextServerSeq(serverSeq)
 
 	// Belt-and-suspenders for presenceless documents: clear the in-memory
 	// presence map so any downstream branch sees no cached entries, and
@@ -763,13 +812,15 @@ func pullChangeInfos(
 	docInfo *database.DocInfo,
 	reqPack *change.Pack,
 	cpAfterPush change.Checkpoint,
-	initialServerSeq int64,
+	fromServerSeq int64,
+	toServerSeq int64,
+	cpServerSeq int64,
 ) (change.Checkpoint, []*database.ChangeInfo, error) {
 	pulledChanges, err := be.DB.FindChangeInfosBetweenServerSeqs(
 		ctx,
 		docInfo.RefKey(),
-		reqPack.Checkpoint.ServerSeq+1,
-		initialServerSeq,
+		fromServerSeq,
+		toServerSeq,
 	)
 	if err != nil {
 		return change.InitialCheckpoint, nil, err
@@ -807,7 +858,7 @@ func pullChangeInfos(
 		filteredChanges = append(filteredChanges, pulledChange)
 	}
 
-	cpAfterPull := cpAfterPush.NextServerSeq(docInfo.ServerSeq)
+	cpAfterPull := cpAfterPush.NextServerSeq(cpServerSeq)
 
 	if len(pulledChanges) > 0 {
 		logging.From(ctx).Debugf(
@@ -823,4 +874,62 @@ func pullChangeInfos(
 	}
 
 	return cpAfterPull, filteredChanges, nil
+}
+
+// latestServerSeq returns the server seq of the document as stored now. It
+// returns docInfo's own seq when the document has moved to another epoch,
+// since seqs of different epochs cannot be compared.
+func latestServerSeq(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+) (int64, error) {
+	latest, err := be.DB.FindDocInfoByRefKey(ctx, docInfo.RefKey())
+	if err != nil {
+		return 0, err
+	}
+	if latest.Epoch != docInfo.Epoch {
+		return docInfo.ServerSeq, nil
+	}
+
+	return max(docInfo.ServerSeq, latest.ServerSeq), nil
+}
+
+// pullLaterChanges appends to resPack the changes stored after its checkpoint,
+// i.e. those other clients pushed after this request's push.
+func pullLaterChanges(
+	ctx context.Context,
+	be *backend.Backend,
+	clientInfo *database.ClientInfo,
+	docInfo *database.DocInfo,
+	reqPack *change.Pack,
+	cpAfterPush change.Checkpoint,
+	resPack *ServerPack,
+) error {
+	serverSeq, err := latestServerSeq(ctx, be, docInfo)
+	if err != nil {
+		return err
+	}
+	if serverSeq <= resPack.Checkpoint.ServerSeq {
+		return nil
+	}
+
+	cpAfterPull, changes, err := pullChangeInfos(
+		ctx,
+		be,
+		clientInfo,
+		docInfo,
+		reqPack,
+		cpAfterPush,
+		resPack.Checkpoint.ServerSeq+1,
+		serverSeq,
+		serverSeq,
+	)
+	if err != nil {
+		return err
+	}
+	resPack.ChangeInfos = append(resPack.ChangeInfos, changes...)
+	resPack.Checkpoint = cpAfterPull
+
+	return nil
 }
