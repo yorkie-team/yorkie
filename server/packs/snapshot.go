@@ -39,10 +39,6 @@ import (
 var (
 	// ErrUnexpectedRevisionType is returned when the revision type is unexpected.
 	ErrUnexpectedRevisionType = fmt.Errorf("unexpected revision type")
-
-	// ErrIncompleteChanges is returned when a document cannot be rebuilt from
-	// serverSeq 0 because some of its changes are no longer stored.
-	ErrIncompleteChanges = fmt.Errorf("incomplete changes")
 )
 
 // SnapshotKey creates a new sync.Key of Snapshot for the given document.
@@ -140,28 +136,29 @@ func (e *baseApplyError) Unwrap() error {
 	return e.err
 }
 
-// buildFromScratch builds the document at serverSeq by applying every stored
-// change from serverSeq 1 on an empty document. It refuses to build when the
-// stored changes do not start at 1 or have gaps, since the result would be
-// silently wrong.
+// buildFromScratch builds the document at serverSeq by applying the stored
+// changes from serverSeq 1 on an empty document, with the range query a build
+// from the empty snapshot at serverSeq 0 uses. The stored changes can have
+// server_seq gaps, so their count is not serverSeq: a presence-only change
+// takes a server seq but is not stored (MongoDB keeps it only in a per-node
+// cache), and it does not change the root.
 func buildFromScratch(
 	ctx context.Context,
 	be *backend.Backend,
 	docInfo *database.DocInfo,
 	serverSeq int64,
 ) (*document.InternalDocument, error) {
-	changes, err := be.DB.FindChangesBetweenServerSeqs(ctx, docInfo.RefKey(), 1, serverSeq)
+	doc := document.NewInternalDocument(docInfo.Key)
+	changes, err := be.DB.FindChangesBetweenServerSeqs(
+		ctx,
+		docInfo.RefKey(),
+		doc.Checkpoint().ServerSeq+1,
+		serverSeq,
+	)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(changes)) != serverSeq {
-		return nil, fmt.Errorf(
-			"rebuild %s from serverSeq 0: %d of %d changes stored: %w",
-			docInfo.Key, len(changes), serverSeq, ErrIncompleteChanges,
-		)
-	}
 
-	doc := document.NewInternalDocument(docInfo.Key)
 	if err := doc.ApplyChangePack(change.NewPack(
 		docInfo.Key,
 		change.InitialCheckpoint.NextServerSeq(serverSeq),

@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
@@ -118,6 +119,69 @@ func storeChanges(
 	return docInfo
 }
 
+// gapDB reads stored changes as the MongoDB backend does once its per-node
+// presence cache no longer holds them: a presence-only change takes a server
+// seq but is not stored, so the stored changes have server_seq gaps.
+type gapDB struct {
+	database.Database
+}
+
+func (d *gapDB) FindChangeInfosBetweenServerSeqs(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	from, to int64,
+) ([]*database.ChangeInfo, error) {
+	infos, err := d.Database.FindChangeInfosBetweenServerSeqs(ctx, docRefKey, from, to)
+	if err != nil {
+		return nil, err
+	}
+	var stored []*database.ChangeInfo
+	for _, info := range infos {
+		if !info.PresenceOnly() {
+			stored = append(stored, info)
+		}
+	}
+	return stored, nil
+}
+
+func (d *gapDB) FindChangesBetweenServerSeqs(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	from, to int64,
+) ([]*change.Change, error) {
+	infos, err := d.FindChangeInfosBetweenServerSeqs(ctx, docRefKey, from, to)
+	if err != nil {
+		return nil, err
+	}
+	var changes []*change.Change
+	for _, info := range infos {
+		c, err := info.ToChange()
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
+// presenceOnlyChanges returns n presence-only changes of a third client.
+func presenceOnlyChanges(t *testing.T, n int) []*change.Change {
+	actorC, err := time.ActorIDFromHex("0000000000000000000000cc")
+	assert.NoError(t, err)
+	var changes []*change.Change
+	for i := 1; i <= n; i++ {
+		vector := time.NewVersionVector()
+		vector.Set(actorC, int64(i))
+		changes = append(changes, change.New(
+			change.NewID(uint32(i), change.InitialServerSeq, int64(i), actorC, vector),
+			"",
+			nil,
+			&presence.Change{ChangeType: presence.Put, Presence: presence.Data{"cursor": "1"}},
+		))
+	}
+	return changes
+}
+
 func TestBuildSurvivesStoredTombstoneAnchors(t *testing.T) {
 	const expected = `{"list":["x","z"]}`
 
@@ -189,5 +253,49 @@ func TestBuildSurvivesStoredTombstoneAnchors(t *testing.T) {
 		)
 		assert.NoError(t, err)
 		assert.Equal(t, expected, stored.Marshal())
+	})
+	t.Run("rebuild with server_seq gaps test", func(t *testing.T) {
+		ctx := context.Background()
+		be, docInfo, changes := setup(t)
+		be.DB = &gapDB{Database: be.DB}
+		pr := presenceOnlyChanges(t, 6)
+
+		// 01. Presence-only changes take server seqs between the stored ones,
+		// as in the #2443 document (server_seq 407, 83 stored changes).
+		docInfo = storeChanges(t, be, docInfo, pr[0], changes[0], pr[1], pr[2], changes[1], pr[3])
+		doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+		require.NoError(t, err)
+
+		// 02. Store it collected, as servers before v0.6.13 did, and drop the
+		// cache so the next build starts from that snapshot.
+		_, err = doc.GarbageCollect(doc.VersionVector())
+		assert.NoError(t, err)
+		assert.NoError(t, be.DB.CreateSnapshotInfo(ctx, docInfo.RefKey(), doc))
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+
+		docInfo = storeChanges(t, be, docInfo, pr[4], changes[2], pr[5])
+		stored, err := be.DB.FindChangesBetweenServerSeqs(ctx, docInfo.RefKey(), 1, docInfo.ServerSeq)
+		assert.NoError(t, err)
+		assert.Len(t, stored, 3)
+		assert.Equal(t, int64(9), docInfo.ServerSeq)
+
+		// 03. The append cannot apply on the collected snapshot, so the build
+		// falls back to serverSeq 0 and must accept the gaps.
+		doc, err = packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+		require.NoError(t, err)
+		assert.Equal(t, expected, doc.Marshal())
+		assert.Equal(t, docInfo.ServerSeq, doc.Checkpoint().ServerSeq)
+
+		// 04. So does storing the next snapshot.
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		require.NoError(t, packs.StoreSnapshot(ctx, be, 1, docInfo))
+		info, err := be.DB.FindClosestSnapshotInfo(ctx, docInfo.RefKey(), docInfo.ServerSeq, true)
+		assert.NoError(t, err)
+		assert.Equal(t, docInfo.ServerSeq, info.ServerSeq)
+		snap, err := document.NewInternalDocumentFromSnapshot(
+			docInfo.Key, info.ServerSeq, info.Lamport, info.VersionVector, info.Snapshot,
+		)
+		assert.NoError(t, err)
+		assert.Equal(t, expected, snap.Marshal())
 	})
 }
