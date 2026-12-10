@@ -319,6 +319,38 @@ func (a *RGATreeList) LastCreatedAt() *time.Ticket {
 	return a.last.PositionCreatedAt()
 }
 
+// LastLiveCreatedAt returns the position identity of the last slot holding a
+// live element, or the dummy head when there is none. Unlike LastCreatedAt it
+// never names a slot this replica has seen dead, so it is the anchor an append
+// produces: a peer may already have collected a dead tail slot. See "seen
+// implies never referenced again" in docs/design/garbage-collection.md.
+func (a *RGATreeList) LastLiveCreatedAt() *time.Ticket {
+	n := a.nodeMapByIndex.Len()
+	if n == 0 {
+		return a.dummyHead.createdAt
+	}
+	node, err := a.nodeMapByIndex.Find(n - 1)
+	if err != nil || node == nil {
+		return a.dummyHead.createdAt
+	}
+	return node.Value().createdAt
+}
+
+// ResolveLiveAnchor maps a position identity to the nearest slot at or before
+// it that holds a live element, or to the dummy head. ok is false when this
+// list does not hold the slot any more (it was collected), and the caller has
+// nothing to resolve from.
+func (a *RGATreeList) ResolveLiveAnchor(posCreatedAt *time.Ticket) (*time.Ticket, bool) {
+	node, ok := a.nodeMapByCreatedAt[posCreatedAt.Key()]
+	if !ok {
+		return nil, false
+	}
+	for node != a.dummyHead && node.IsRemoved() {
+		node = node.prev
+	}
+	return node.createdAt, true
+}
+
 // InsertAfter inserts the given element after the given previous element.
 func (a *RGATreeList) InsertAfter(prevCreatedAt *time.Ticket, elem Element, executedAt *time.Ticket) error {
 	if executedAt == nil {
@@ -418,7 +450,14 @@ func (a *RGATreeList) MoveAfter(prevCreatedAt, createdAt, executedAt *time.Ticke
 		if err != nil {
 			return nil, diff, err
 		}
-		deadPosNode.removedAt = executedAt
+		// The slot is dead from birth, and its removedAt is the move that
+		// beat it, not this move. A replica that applied this move before
+		// the winner held the element here until the winner arrived, so only
+		// a vector covering the winner certifies that every replica sees the
+		// slot dead. Stamping this move's own ticket let a peer collect the
+		// slot while a replica that had not seen the winner still anchored
+		// on it, and made replicas disagree on the slot's removedAt.
+		deadPosNode.removedAt = entry.posMovedAt
 		a.nodeMapByIndex.UpdateWeight(deadPosNode.indexNode)
 		return deadPosNode, diff, nil
 	}
