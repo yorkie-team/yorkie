@@ -77,6 +77,54 @@ GC responsibility is split between server and client depending on the response t
 
 This means the server must always GC the document before building a snapshot response. Without this, tombstones from applied changes would leak into the snapshot and persist on the client, since the client does not run GC for snapshot responses by design.
 
+### The vector never covers a change the reply omits
+
+A producer writes its row only after its changes are stored, so a change made
+before its producer saw a removal is stored by the time that producer's row
+covers the removal. The reply must therefore carry every change stored before
+its vector was read, or the client collects a node that a later change still
+anchors on (yorkie#2443, I3 below):
+
+- **Changes response**: after reading `minVersionVector`, the server reads the
+  document's server seq again and appends the changes other clients pushed
+  after this request's push.
+- **Snapshot response**: the server reads the vector it collects the snapshot
+  with, then brings the snapshot up to the server seq stored at that point,
+  and only then collects and serializes it.
+
+### The server document is not collected
+
+The document `BuildInternalDocForServerSeq` builds and keeps in the snapshot
+cache is not garbage-collected. A stored change can anchor on a node that
+`minVersionVector` already covers: its producer had seen the removal but had
+not purged the node (an SDK without the producer rule, or a stored log such as
+yorkie#2443). A collected base cannot apply such a change, and every later
+build from it would fail. Without collection, every server build equals a
+replay of the stored changes from serverSeq 0, whatever the timing of earlier
+builds. Only copies handed out are collected: the snapshot response above and
+the document the server edits as a producer (`BuildDocForCheckpoint`). Stored
+snapshots have not been collected since v0.6.13. If stored changes still fail
+on the cached document or on a stored snapshot (for example one collected by
+an older server), the server evicts the cache entry and rebuilds once from
+serverSeq 0; database errors and cancelled requests do not trigger this.
+
+### When collecting with `minVersionVector` is sound
+
+`minVersionVector` covering a removal certifies that every replica has *seen*
+it, not that every replica has *collected* it. Collection is sound when "seen
+implies never referenced again" holds, i.e. all of these hold:
+
+| | Condition | Status |
+|---|---|---|
+| I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Broken for a `MoveAfter` LWW loser slot (SDK) |
+| I2 | A replica never names a node it has seen dead, history included | Broken by tail append, `MoveLast`, `ArraySet` on a moved element, by-ID APIs and undo/redo (SDK) |
+| I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server (above) |
+| I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
+| I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
+
+The server no longer depends on I1, I2 and I4 for its own document, since it
+does not collect it. Clients still do.
+
 ## An example of garbage collection:
 
 ### State 1
