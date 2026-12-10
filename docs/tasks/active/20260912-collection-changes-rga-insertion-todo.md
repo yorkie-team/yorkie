@@ -299,6 +299,7 @@ Four parts. Removing any one of them reintroduces failures.
 1. Append and `MoveLast` anchor on the last live slot, not the last node.
 2. A set on a moved element emits `Add` after its current slot plus `Remove`,
    instead of `ArraySet`, which resolves through the element's first slot.
+   Landed in phase 3 and dropped before merge (2026-12-10); K2 is open again.
 3. A `MoveAfter` LWW loser slot records `removedAt = entry.posMovedAt`, the
    winning move, instead of its own ticket.
 4. A local collection moves an undo or redo anchor only off a slot it purges,
@@ -351,7 +352,8 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
 
 | Gap | Evidence | Fix |
 |---|---|---|
-| I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Read `minVV` first; add a concurrent-request server test |
+| I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Closed in phase 1: the vector is still read after `preparePack`, and `pullLaterChanges` then appends the changes stored after the reply's checkpoint |
+| `ArraySet` on a moved element names the element's dead first slot | `TestAdvSetOnMovedElementGap` (`rgafuzz`, diverges); the paired fuzz with and without set ops (phase 3 gate) | Decision K2 |
 | By-ID anchor APIs (`MoveLast(ticket)`; JS `insertAfter`, `moveAfter`) | Deterministic test | Re-resolve a dead anchor ID to its nearest live neighbour at call time. `deleteByID` keeps its target: a dead target stays a no-op or an error |
 | Undo and redo anchors (history producer), flat and nested arrays | Prototype rebase: nested 85 / 73 per 4000 seeds (`main` 1262 / 1340). The phase 3 rebase was dropped before merge, see phase 5 | Rebase anchors off purged slots without changing the order `main` replays entries in; look up within the array, and drop ops whose parent was collected |
 | `DisableGC` producers (I4) | Deterministic test | Decision K3 |
@@ -363,18 +365,21 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
 ### Decisions
 
 - [x] **K1** Accept the order change above — accepted 2026-12-10
-- [x] **K2** `ArraySet` on a moved element means "replace at the current
-      position" (part 2) — adopted 2026-12-10. It emits `Add` after the
-      element's current slot plus `Remove`; undo removes the new element and
-      re-adds the old one. That re-add gets a fresh identity, as the undo of any
-      removal does on `main`, so `main`'s renaming gaps now also reach a set on
-      a moved element: a reverse op later in the same entry keeps naming the old
-      identity, and a stacked anchor that named the element's first slot is
-      renamed to the copy's slot. A one-replica oracle (5 updates of 1-2 ops,
-      undo and redo all, with and without collection, 8000 runs) fails 39 runs
-      that pass on `main` and passes 310 that fail on `main`; with part 2
-      disabled the branch matches `main` run for run. Fixed with the history
-      producer (phase 5)
+- [ ] **K2** What a set on a moved element means. `ArraySet` names the
+      element's first slot, which is dead once it moved: a peer that collected
+      that slot diverges, and without collection the value lands at the first
+      slot, not where the element is. Part 2 ("replace at the current
+      position": `Add` after the current slot plus `Remove`) was adopted and
+      then dropped on 2026-12-10. Its undo re-adds the old value after the live
+      element ahead (`FindPrevCreatedAt`), not on the element's own slot, so
+      when a later undo moves that element back the value stays behind: a
+      wrong order with no collection (226 undo and 26 redo runs worse than
+      `main` like-for-like, 450,000 single-replica runs) and "child not found"
+      after a local collection (519 runs). Narrowing it to sets whose first
+      slot died in an earlier change did not remove either. Options: replace at
+      the current slot together with the history producer (phase 5), or keep
+      `ArraySet` and keep the first slot from being collected while an element
+      that moved off it is live
 - [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
       or count them in `minVV`
 - [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
@@ -401,17 +406,22 @@ release.
       such as #2443 and old SDK producers on the server side. Measure cache
       memory before and after. Done: the #2443 doc caches about 22 KB
       uncollected against 4.9 KB collected (226 tombstones); snapshot
-      responses and `BuildDocForCheckpoint` copies are still collected
-- [x] **I3: read `minVV` before the changes.** In `pullPack`, compute the
-      vector before `preparePack` reads changes, and fix the vector
-      `pullSnapshot` collects with before it picks the build seq. Land the
-      `advServer` race test and a concurrent-request server test with it.
-      Done another way: moving `UpdateMinVersionVector` above `preparePack`
-      broke the GC integration tests, so `pullPack` keeps its order and,
-      after reading the vector, appends the changes stored after the reply's
-      checkpoint. `pullSnapshot` reads its vector, then catches up to the
-      latest seq before collecting. Tests: `gc_pull_order_test.go`,
-      `server/packs/pull_vector_test.go`
+      responses and `BuildDocForCheckpoint` copies are still collected. The
+      rebuild reads stored changes with the normal range query and accepts
+      server_seq gaps, since presence-only changes are not stored (#2443:
+      server_seq 407, 83 stored). Side effect: `DocSize.GC` in admin and
+      cluster document summaries now includes the tombstones the cache keeps;
+      `DocSize.Live` is unchanged
+- [x] **I3: no reply's vector covers a change the reply omits.** Planned as
+      "read `minVV` before the changes", but moving `UpdateMinVersionVector`
+      above `preparePack` broke the GC integration tests. `pullPack` keeps
+      `main`'s order: `preparePack` reads the changes, then
+      `UpdateMinVersionVector` reads the vector, and for an attached client
+      whose reply carries changes `pullLaterChanges` appends the changes
+      stored after the reply's checkpoint (other clients' pushes since this
+      request's push) before the vector is attached. `pullSnapshot` reads its
+      vector, then catches up to the latest seq before collecting. Tests:
+      `gc_pull_order_test.go`, `server/packs/pull_vector_test.go`
 
 ### Phase 2 — harness first
 
@@ -436,16 +446,23 @@ release.
       `InsertAfter`, `MoveAfter` or `DeleteByID`: `MoveBefore`, `MoveFront`
       and `MoveLast` with a target seen removed are no-ops, and a dead `next`
       resolves to its nearest live predecessor
-- [x] **Set on a moved element** emits `Add` + `Remove` (K2)
+- [ ] **Set on a moved element** (K2). `Add` + `Remove` landed and was
+      dropped (2026-12-10, see K2); a set emits `ArraySet` as on `main`. Open
+      producer paths left for `Array`: `ArraySet` on a moved element, and undo
+      and redo anchors (phase 5)
 - [ ] **History.** Moved to phase 5 as the history producer follow-up
-- [ ] JS: the same three parts (`json/array.ts`, the `ArraySet` path,
-      `remove_operation.ts`, `move_operation.ts`) with matching tests
-- [x] Gate: the phase 2 fuzz at 0 paired failures for `Array` without undo, and
-      the existing barrier and cost fixtures unchanged. Go side met: 0 against
-      `main`'s 890-1274 per 2000 seeds (20 rounds, 3 and 5 clients, late attach
-      and in-flight). With undo 25% the history producer is still open: 273-405
-      against `main`'s 1051-1357 (flat and nested). `TestAdvArrayPaired` with
-      `ADV_SEEDS=2000`; the JS half still needs its own run
+- [ ] JS: the same two parts (anchors in `json/array.ts`, the loser slot in
+      `RGATreeList`) with matching tests
+- [ ] Gate: the phase 2 fuzz at 0 paired failures for `Array` without undo, and
+      the existing barrier and cost fixtures unchanged. Met only without set
+      ops (K2 open). 2000 seeds, 20 rounds, 3 and 5 clients, `onlyGCFails`
+      `main` -> branch: flat 890 -> 454, 968 -> 715; with late attach and
+      in-flight edits 1130 -> 641, 1274 -> 924; the same two mixes with
+      `ADV_NOSET=1` 432-724 -> 0. With undo 25% (history producer open):
+      flat 1177 -> 661, 1357 -> 948; nested 1051 -> 419, 1096 -> 429. The
+      single-replica undo and redo differential (450,000 runs) is not yet at
+      `main`: 632 runs worse (128 like-for-like, 28 of them without set ops),
+      against 1,619 (999) with part 2; the JS half still needs its own run
 
 ### Phase 4 — decisions, then policy
 

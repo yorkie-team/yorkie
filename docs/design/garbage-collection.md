@@ -81,7 +81,7 @@ operations replayed from the undo and redo stacks. Collecting with
 | | Condition | Status |
 |---|---|---|
 | I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Holds for `Array` in the Go SDK (below) |
-| I2 | A replica never names a node it has seen dead, history included | Holds for the operations a local `Array` edit produces in the Go SDK (below). Undo and redo, and SDKs that predate the rule, still break it |
+| I2 | A replica never names a node it has seen dead, history included | Holds for `Array` appends, `MoveLast` and by-ID targets in the Go SDK (below). A set on a moved element, undo and redo, and SDKs that predate the rule still break it |
 | I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server ([below](#the-vector-never-covers-a-change-the-reply-omits)) |
 | I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
 | I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
@@ -91,16 +91,24 @@ For `Array` the Go SDK keeps I1 and I2 as follows:
 - A `MoveAfter` LWW loser slot records the winning move as its `removedAt`,
   not its own ticket, so every replica agrees on when the slot died (I1).
 - Append and `MoveLast` anchor on the last live slot, not the last node.
-- A set on a moved element emits `Add` after its current slot plus `Remove`,
-  because `ArraySet` resolves through the element's first slot, which is dead.
 - A move whose target this replica has seen removed produces nothing. A dead
   `next` given to `MoveBefore` resolves to its nearest live predecessor.
 
-Undo and redo do not follow the rule yet. A stacked operation keeps the
-anchor and target it captured, so replaying it after a local collection
-purged that slot fails locally ("child not found"), as on `main`. Rebasing
-those anchors is the history producer follow-up, open next to `Text` and
-`Tree` undo.
+Two `Array` producer paths still break I2:
+
+- **`ArraySet` on a moved element.** `ArraySet` names the element's first
+  slot, which is dead once the element has moved. A peer that collected that
+  slot places the new value elsewhere and diverges; without collection the
+  value lands at the first slot, not where the element is. Emitting `Add`
+  after the current slot plus `Remove` instead was tried and dropped: its undo
+  re-adds the old value after the live element ahead, not on the element's
+  own slot, and undo and redo then restored a wrong order or failed where
+  `main` did not. What a set on a moved element means is an open decision
+  (K2 in the task below).
+- **Undo and redo anchors.** A stacked operation keeps the anchor and target
+  it captured, so replaying it after a local collection purged that slot
+  fails locally ("child not found"), as on `main`. Rebasing those anchors is
+  the history producer follow-up, open next to `Text` and `Tree` undo.
 
 The server does not depend on I1, I2 and I4 for its own document, because it
 does not collect the document it builds and caches
@@ -147,7 +155,17 @@ the document the server edits as a producer (`BuildDocForCheckpoint`). Stored
 snapshots have not been collected since v0.6.13. If stored changes still fail
 on the cached document or on a stored snapshot (for example one collected by
 an older server), the server evicts the cache entry and rebuilds once from
-serverSeq 0; database errors and cancelled requests do not trigger this.
+serverSeq 0; database errors and cancelled requests do not trigger this. The
+rebuild reads the stored changes with the same range query as any build and
+does not expect `serverSeq` of them: a presence-only change takes a server seq
+but is not stored, so the #2443 document has server_seq 407 and 83 stored
+changes.
+
+Since the cached document keeps its tombstones, `DocSize.GC` in the admin and
+cluster document summaries, which read `DocSize` from a document built here,
+now counts tombstones that clients may already have collected. Before, the cache was collected with `minVersionVector`, so it
+counted only what that vector could not collect yet. `DocSize.Live`, which
+`MaxSizeLimit` checks, is unchanged.
 
 ## An example of garbage collection:
 
