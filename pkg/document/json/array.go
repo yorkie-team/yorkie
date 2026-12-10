@@ -267,7 +267,16 @@ func (p *Array) AddYSON(value any) *Array {
 }
 
 // MoveBefore moves the given element to its new position before the given next element.
+//
+// The anchor is the nearest live element before next, so a next this replica
+// has seen removed still resolves. A target this replica has seen removed is
+// left where it is and nothing is produced: a peer may already have collected
+// it. See "seen implies never referenced again" in
+// docs/design/garbage-collection.md.
 func (p *Array) MoveBefore(nextCreatedAt, createdAt *time.Ticket) {
+	if p.isRemovedTarget(createdAt) {
+		return
+	}
 	p.moveBeforeInternal(nextCreatedAt, createdAt)
 }
 
@@ -491,15 +500,41 @@ func (p *Array) Delete(idx int) crdt.Element {
 	return deleted
 }
 
+// deleteByCreatedAtInternal removes the element of the given creation time
+// and records the Remove, as Delete does for an index.
+func (p *Array) deleteByCreatedAtInternal(createdAt *time.Ticket) {
+	ticket := p.context.IssueTimeTicket()
+	deleted, err := p.Array.DeleteByCreatedAt(createdAt, ticket)
+	if err != nil {
+		panic(err)
+	}
+	p.context.Push(operations.NewRemove(p.CreatedAt(), createdAt, ticket))
+	if deleted != nil {
+		p.context.RegisterRemovedElementPair(p, deleted)
+	}
+}
+
 // Len returns length of this Array.
 func (p *Array) Len() int {
 	return p.Array.Len()
 }
 
+// addInternal appends after the last LIVE slot rather than the last node. A
+// removed tail is a slot this replica has seen dead, and a peer whose vector
+// covers the removal may already have collected it, so anchoring on it made
+// the append unresolvable there (yorkie#2443).
 func (p *Array) addInternal(
 	creator func(ticket *time.Ticket) crdt.Element,
 ) crdt.Element {
-	return p.insertAfterInternal(p.Array.LastCreatedAt(), creator)
+	return p.insertAfterInternal(p.Array.LastLiveCreatedAt(), creator)
+}
+
+// isRemovedTarget reports whether this array holds the element of the given
+// creation time as removed. An element it does not hold at all is left to the
+// lookup that follows, which reports it as before.
+func (p *Array) isRemovedTarget(createdAt *time.Ticket) bool {
+	elem := p.Array.GetByID(createdAt)
+	return elem != nil && elem.RemovedAt() != nil
 }
 
 func (p *Array) insertAfterInternal(
@@ -590,18 +625,42 @@ func (p *Array) moveAfterInternal(prevCreatedAt, createdAt *time.Ticket) {
 	}
 }
 
+// MoveFront moves the given element to the front. A target this replica has
+// seen removed is left where it is, as in MoveBefore.
 func (p *Array) MoveFront(createdAt *time.Ticket) {
+	if p.isRemovedTarget(createdAt) {
+		return
+	}
 	p.moveBeforeInternal(p.Get(0).CreatedAt(), createdAt)
 }
 
+// MoveLast moves the given element after the last live slot, for the reason
+// addInternal appends there. A target this replica has seen removed is left
+// where it is, as in MoveBefore.
 func (p *Array) MoveLast(createdAt *time.Ticket) {
-	p.moveAfterInternal(p.LastCreatedAt(), createdAt)
+	if p.isRemovedTarget(createdAt) {
+		return
+	}
+	p.moveAfterInternal(p.Array.LastLiveCreatedAt(), createdAt)
 }
 
 func (p *Array) setByIndexInternal(
 	createdAt *time.Ticket,
 	creator func(ticket *time.Ticket) crdt.Element,
 ) crdt.Element {
+	// ArraySet inserts the new value after the slot named by the element's
+	// own createdAt, which is the slot the element was first inserted into.
+	// Once the element has moved, that slot is one this replica has seen
+	// dead and a peer may have collected, so a set on a moved element is a
+	// replace at its current slot instead: an Add after that slot, then a
+	// Remove of the element. Its reverse is the reverse of those two, so undo
+	// restores the old value at the same place.
+	if pos, err := p.Array.PosCreatedAt(createdAt); err == nil && pos.Compare(createdAt) != 0 {
+		elem := p.insertAfterInternal(pos, creator)
+		p.deleteByCreatedAtInternal(createdAt)
+		return elem
+	}
+
 	ticket := p.context.IssueTimeTicket()
 	elem := creator(ticket)
 	value := toOriginal(elem)
