@@ -512,90 +512,9 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 		// See history_rebase.go: an operation naming something this replica
 		// has seen dead is dropped, and its anchor is resolved again.
 		for _, histOp := range resolver.resolve(entry.Op) {
-			ticket := ctx.IssueTimeTicket()
-			histOp.SetExecutedAt(ticket)
-
-			// A Set/Add/ArraySet reverse carries a DeepCopy of the value it
-			// restores, and that copy keeps the split-sibling links of the tree it
-			// was taken from. Every other replica decodes this same operation
-			// through crdt.DropSplitLinksInElement, so without this the replica
-			// that ran the undo is the only one left holding them, and the two
-			// disagree from the next same-boundary split on. The merge lineage is
-			// left on both sides for the same reason the converter leaves it: the
-			// copy records merges the tree really underwent.
-			switch op := histOp.(type) {
-			case *operations.Set:
-				crdt.DropSplitLinksInElement(op.Value())
-			case *operations.Add:
-				crdt.DropSplitLinksInElement(op.Value())
-			case *operations.ArraySet:
-				crdt.DropSplitLinksInElement(op.Value())
+			if err := d.stageHistoryOp(ctx, resolver, histOp); err != nil {
+				return err
 			}
-
-			// NOTE(hackerwins): Both an Add reverse (acting as UndoRemove,
-			// restoring a removed array element) and an ArraySet reverse
-			// (restoring a value it replaced) give the restored value a fresh
-			// createdAt here rather than keeping its original one, or the
-			// restored (live) element and its own tombstone would collide under
-			// the same identity in the array's internal index -- letting a
-			// later GC pass purge the live element by mistake. Any other
-			// stacked operation that still references the old createdAt (as its
-			// own createdAt, or as a prevCreatedAt) is updated to the new one so
-			// it doesn't end up targeting a stale identity. A TreeEdit reverse
-			// that re-inserts a copy of removed nodes has the same problem in the
-			// tree's own id space and is re-identified the same way, below
-			// (document.ts:2088-2110).
-			if addOp, ok := histOp.(*operations.Add); ok {
-				prev := addOp.Value().CreatedAt()
-				addOp.Value().SetCreatedAt(ticket)
-				d.history.ReconcileCreatedAt(prev, ticket)
-				resolver.reissued(prev, ticket)
-				if replaced := resolver.replaces[addOp]; replaced != nil {
-					d.history.ReconcileCreatedAt(replaced, ticket)
-					resolver.reissued(replaced, ticket)
-				}
-			} else if setOp, ok := histOp.(*operations.ArraySet); ok {
-				prev := setOp.CreatedAt()
-				setOp.Value().SetCreatedAt(ticket)
-				d.history.ReconcileCreatedAt(prev, ticket)
-				resolver.reissued(prev, ticket)
-			} else if treeOp, ok := histOp.(*operations.TreeEdit); ok {
-				// A reverse that re-inserts a copy of removed nodes carries their
-				// original ids; inserting them again would leave two nodes under
-				// one id. Restore-mode reverses revive by identity and keep theirs.
-				if err := treeOp.ReissueContentIDs(ctx.IssueTimeTicket); err != nil {
-					return err
-				}
-
-				// A split reverse -- the undo of a merge, or the redo of a split --
-				// mints one element per split level, and each needs a ticket the
-				// loop above did not issue: it issues exactly one per operation.
-				// Left without them, TreeEdit.Execute falls back to reconstructing
-				// them by counting delimiters up from its own executedAt, which
-				// runs straight over the ticket the NEXT operation in this same
-				// entry was issued -- landing two LIVE elements under one
-				// TreeNodeID, on every replica and on the server, since the change
-				// carries both operations. Issuing them here keeps every identity
-				// in the change distinct, and recording them on the operation is
-				// what stops any other replica reconstructing them either. That is
-				// the reason splitTickets exists; see
-				// docs/design/tree-content-identity.md.
-				//
-				// One per level is an upper bound, not an exact count: Tree.split
-				// stops early when it reaches the root, and SplitElement takes
-				// exactly one ticket per level it does run. Issuing the bound is
-				// deliberate -- a ticket nobody consumes only advances the
-				// delimiter, while one short would silently reopen the fallback.
-				if level := treeOp.SplitLevel(); level > 0 {
-					tickets := make([]*time.Ticket, 0, level)
-					for range level {
-						tickets = append(tickets, ctx.IssueTimeTicket())
-					}
-					treeOp.SetSplitTickets(tickets)
-				}
-			}
-
-			ctx.Push(histOp)
 		}
 	}
 
@@ -639,6 +558,100 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 
 	d.doc.localChanges = append(d.doc.localChanges, c)
 	d.doc.changeID = ctx.NextID()
+	return nil
+}
+
+// stageHistoryOp issues a ticket for one resolved history operation, gives
+// the values it restores fresh identities, and pushes it onto ctx.
+func (d *Document) stageHistoryOp(
+	ctx *change.Context,
+	resolver *historyResolver,
+	histOp operations.Operation,
+) error {
+	ticket := ctx.IssueTimeTicket()
+	histOp.SetExecutedAt(ticket)
+
+	// A Set/Add/ArraySet reverse carries a DeepCopy of the value it
+	// restores, and that copy keeps the split-sibling links of the tree it
+	// was taken from. Every other replica decodes this same operation
+	// through crdt.DropSplitLinksInElement, so without this the replica
+	// that ran the undo is the only one left holding them, and the two
+	// disagree from the next same-boundary split on. The merge lineage is
+	// left on both sides for the same reason the converter leaves it: the
+	// copy records merges the tree really underwent.
+	switch op := histOp.(type) {
+	case *operations.Set:
+		crdt.DropSplitLinksInElement(op.Value())
+	case *operations.Add:
+		crdt.DropSplitLinksInElement(op.Value())
+	case *operations.ArraySet:
+		crdt.DropSplitLinksInElement(op.Value())
+	}
+
+	// NOTE(hackerwins): Both an Add reverse (acting as UndoRemove,
+	// restoring a removed array element) and an ArraySet reverse
+	// (restoring a value it replaced) give the restored value a fresh
+	// createdAt here rather than keeping its original one, or the
+	// restored (live) element and its own tombstone would collide under
+	// the same identity in the array's internal index -- letting a
+	// later GC pass purge the live element by mistake. Any other
+	// stacked operation that still references the old createdAt (as its
+	// own createdAt, or as a prevCreatedAt) is updated to the new one so
+	// it doesn't end up targeting a stale identity. A TreeEdit reverse
+	// that re-inserts a copy of removed nodes has the same problem in the
+	// tree's own id space and is re-identified the same way, below
+	// (document.ts:2088-2110).
+	if addOp, ok := histOp.(*operations.Add); ok {
+		prev := addOp.Value().CreatedAt()
+		addOp.Value().SetCreatedAt(ticket)
+		d.history.ReconcileCreatedAt(prev, ticket)
+		resolver.reissued(prev, ticket)
+		if replaced := resolver.replaces[addOp]; replaced != nil {
+			d.history.ReconcileCreatedAt(replaced, ticket)
+			resolver.reissued(replaced, ticket)
+		}
+	} else if setOp, ok := histOp.(*operations.ArraySet); ok {
+		prev := setOp.CreatedAt()
+		setOp.Value().SetCreatedAt(ticket)
+		d.history.ReconcileCreatedAt(prev, ticket)
+		resolver.reissued(prev, ticket)
+	} else if treeOp, ok := histOp.(*operations.TreeEdit); ok {
+		// A reverse that re-inserts a copy of removed nodes carries their
+		// original ids; inserting them again would leave two nodes under
+		// one id. Restore-mode reverses revive by identity and keep theirs.
+		if err := treeOp.ReissueContentIDs(ctx.IssueTimeTicket); err != nil {
+			return err
+		}
+
+		// A split reverse -- the undo of a merge, or the redo of a split --
+		// mints one element per split level, and each needs a ticket of its
+		// own: the one issued above is exactly one per operation.
+		// Left without them, TreeEdit.Execute falls back to reconstructing
+		// them by counting delimiters up from its own executedAt, which
+		// runs straight over the ticket the NEXT operation in this same
+		// entry was issued -- landing two LIVE elements under one
+		// TreeNodeID, on every replica and on the server, since the change
+		// carries both operations. Issuing them here keeps every identity
+		// in the change distinct, and recording them on the operation is
+		// what stops any other replica reconstructing them either. That is
+		// the reason splitTickets exists; see
+		// docs/design/tree-content-identity.md.
+		//
+		// One per level is an upper bound, not an exact count: Tree.split
+		// stops early when it reaches the root, and SplitElement takes
+		// exactly one ticket per level it does run. Issuing the bound is
+		// deliberate -- a ticket nobody consumes only advances the
+		// delimiter, while one short would silently reopen the fallback.
+		if level := treeOp.SplitLevel(); level > 0 {
+			tickets := make([]*time.Ticket, 0, level)
+			for range level {
+				tickets = append(tickets, ctx.IssueTimeTicket())
+			}
+			treeOp.SetSplitTickets(tickets)
+		}
+	}
+
+	ctx.Push(histOp)
 	return nil
 }
 
