@@ -89,7 +89,11 @@ operations replayed from the undo and redo stacks. Collecting with
 For `Array` the Go SDK keeps I1 and I2 as follows:
 
 - A `MoveAfter` LWW loser slot records the winning move as its `removedAt`,
-  not its own ticket, so every replica agrees on when the slot died (I1).
+  not its own ticket. That keeps I1: a replica that applied the winning move
+  sees the slot dead. With three or more concurrent moves replicas can still
+  record different `removedAt` values, as `main` already does for the
+  original slot; collection stays safe because an earlier stamp needs
+  `minVV` to cover that winner too.
 - Append and `MoveLast` anchor on the last live slot, not the last node.
 - A move whose target this replica has seen removed produces nothing. A dead
   `next` given to `MoveBefore` resolves to its nearest live predecessor.

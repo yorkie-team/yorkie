@@ -379,7 +379,13 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
       slot died in an earlier change did not remove either. Options: replace at
       the current slot together with the history producer (phase 5), or keep
       `ArraySet` and keep the first slot from being collected while an element
-      that moved off it is live
+      that moved off it is live.
+      K1 also moves where such a set lands on one replica with no collection:
+      after `MoveFront(2), MoveLast(1), SetInteger(0, 9)` on `[1, 2]`, `main`
+      gives `[9, 1]` and this branch `[1, 9]`, because appends and `MoveLast`
+      now sit in front of the trailing dead first slot. Against a plain-list
+      model over 4000 seeds, sets are misplaced in 1756 runs on `main` and
+      1890 with K1 (worse in 158, better in 24). K2 decides both.
 - [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
       or count them in `minVV`
 - [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
