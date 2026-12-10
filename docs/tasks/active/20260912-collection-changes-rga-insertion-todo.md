@@ -7,16 +7,18 @@ garbage collection. Pre-existing on `main`; not introduced by the containment
 release (`f2533292`). Present in **all three** RGA-shaped structures — `Array`,
 `Text` and `Tree`.
 
-Four attempts were made. Attempt 2 **ships in this PR as a partial fix** — it
-closes the stopping-point half in all three structures and leaves the anchor
+Four attempts were made. Attempt 2 **shipped as a partial fix** (`ba82ed91`) —
+it closes the stopping-point half in all three structures and leaves the anchor
 half open. Attempts 1 and 3 were refuted by measurement, and this filing records
 what they established so a fourth attempt does not repeat them.
 
 **Update 2026-12-10.** The anchor half is reachable in production (#2443).
 [Attempt 4](#attempt-4--producer-rule) stops constraining collection and
 changes the invariant instead: once every replica has seen a removal, no
-replica names that node again. It closes the anchor half for `Array` without a
-wire change or extra retention. `Text` and `Tree` undo remain open.
+replica names that node again. It is a proposal: a prototype closes the anchor
+half for `Array` in fuzz without a wire change or extra retention, and it lands
+once the implementation task and the "Still open" table below are done. `Text`
+and `Tree` undo remain open.
 
 ## Problem
 
@@ -344,7 +346,7 @@ clients), and the prototype does not touch them.
 | Gap | Evidence | Fix |
 |---|---|---|
 | I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Read `minVV` first; add a concurrent-request server test |
-| By-ID APIs (`MoveLast(ticket)`; JS `insertAfter`, `moveAfter`, `deleteByID`) | Deterministic test | Re-resolve a dead ID to its nearest live neighbour at call time |
+| By-ID anchor APIs (`MoveLast(ticket)`; JS `insertAfter`, `moveAfter`) | Deterministic test | Re-resolve a dead anchor ID to its nearest live neighbour at call time. `deleteByID` keeps its target: a dead target stays a no-op or an error |
 | Nested arrays with undo | 85 / 73 per 4000 seeds (`main` 1262 / 1340) | History rebase must look up within the array, and drop ops whose parent was collected |
 | `DisableGC` producers (I4) | Deterministic test | Decision K3 |
 | Old SDKs keep naming tombstones | By construction | Decision K4 |
