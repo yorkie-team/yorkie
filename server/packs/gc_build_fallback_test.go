@@ -119,7 +119,7 @@ func TestBuildFallbackConcurrentBuilds(t *testing.T) {
 
 	var wg gosync.WaitGroup
 	errs := make(chan error, 200)
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
