@@ -67,6 +67,44 @@ min([c1:2, c2:3, c3:4], [c1:3, c2:1, c3:5, c4:3])
 
 ```
 
+## Seen implies never referenced again
+
+`minVersionVector` covering a removal certifies that every replica has **seen**
+it, not that every replica has **collected** it. A replica that has seen a
+removal but not collected it yet still holds the tombstone, and an operation
+it produces may name it after a peer has purged it (yorkie#2443). The premise
+GC relies on is therefore the producer rule: once a replica has seen a node
+dead, it never names that node in an operation it produces, including
+operations replayed from the undo and redo stacks. Under that rule the
+`minVersionVector` condition above is sound. It holds when all of these hold:
+
+| | Condition |
+|---|---|
+| I1 | A replica that applied removal `r` sees the node dead or no longer holds it |
+| I2 | A replica never names a node it has seen dead, history included |
+| I3 | An op created before its producer saw the removal reaches the log before that producer's row covers the removal |
+| I4 | Every replica that can produce ops is in `minVersionVector` |
+| I5 | A replica applies pulled changes before it collects |
+
+For `Array` the Go SDK keeps I1 and I2 as follows:
+
+- A `MoveAfter` LWW loser slot records the winning move as its `removedAt`,
+  not its own ticket, so every replica agrees on when the slot died (I1).
+- Append and `MoveLast` anchor on the last live slot, not the last node.
+- A set on a moved element emits `Add` after its current slot plus `Remove`,
+  because `ArraySet` resolves through the element's first slot, which is dead.
+- A move whose target this replica has seen removed produces nothing. A dead
+  `next` given to `MoveBefore` resolves to its nearest live predecessor.
+- Before a local collection, undo and redo anchors move to the nearest live
+  slot. At replay they are resolved again within the target array, and an op
+  whose target, anchor or parent array is gone or under a removed ancestor is
+  dropped (`pkg/document/history_rebase.go`).
+
+I3 (the server reads `minVersionVector` before the changes it returns) and I4
+(`DisableGC` attachments and clients whose row housekeeping deleted) are
+server and policy work tracked separately, as are `Text` and `Tree` history
+positions and SDKs that predate the rule.
+
 ## GC Responsibility by Response Type
 
 GC responsibility is split between server and client depending on the response type:
