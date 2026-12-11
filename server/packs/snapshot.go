@@ -18,6 +18,7 @@ package packs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	gotime "time"
 
@@ -58,13 +59,128 @@ func BuildDocForCheckpoint(
 		return nil, err
 	}
 
+	// The caller edits this document and pushes the result as a change, so the
+	// server is a producer here. Collect it as the cached document used to be
+	// collected, so the server does not name a node that clients may already
+	// have purged.
+	if !be.Config.SnapshotDisableGC {
+		vector, err := be.DB.GetMinVersionVector(ctx, docInfo.RefKey(), internalDoc.VersionVector())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := internalDoc.GarbageCollect(vector); err != nil {
+			return nil, err
+		}
+	}
+
 	internalDoc.SetActor(actorID)
 	internalDoc.SyncCheckpoint(cp.ServerSeq, cp.ClientSeq)
 	return internalDoc.ToDocument(), nil
 }
 
 // BuildInternalDocForServerSeq returns a new document for the given serverSeq.
+//
+// The returned document is not garbage-collected, and neither is the copy kept
+// in the snapshot cache. A stored change can anchor on a node that the
+// minimum version vector already covers: its producer had seen the node
+// removed but had not purged it yet (yorkie#2443). A collected base cannot
+// apply such a change, and every later build from that base would fail. Not
+// collecting keeps every build equal to a replay of the stored changes from
+// serverSeq 0. Callers that hand the document to a client collect their own
+// copy (pullSnapshot, BuildDocForCheckpoint).
+//
+// If the stored changes cannot be applied on the cached document or on the
+// closest stored snapshot, for example a snapshot collected by an older
+// server, the cache entry is evicted and the document is rebuilt once from
+// serverSeq 0. Only apply errors trigger the rebuild; database errors and a
+// cancelled context are returned as is.
 func BuildInternalDocForServerSeq(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	serverSeq int64,
+) (*document.InternalDocument, error) {
+	doc, err := buildInternalDocForServerSeq(ctx, be, docInfo, serverSeq)
+	var applyErr *baseApplyError
+	if err == nil || !errors.As(err, &applyErr) {
+		return doc, err
+	}
+
+	logging.From(ctx).Warnf(
+		"SNAP: rebuild '%s' from serverSeq 0 after the base at %d failed: %v",
+		docInfo.Key, applyErr.baseSeq, applyErr.err,
+	)
+	// NOTE: A cancelled request must not evict the base or cache a rebuild;
+	// some range readers ignore ctx, so check it at both boundaries.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	be.Cache.Snapshot.Remove(docInfo.RefKey())
+	doc, err = buildFromScratch(ctx, be, docInfo, serverSeq)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	be.Cache.Snapshot.Add(docInfo.RefKey(), doc)
+
+	return doc.DeepCopy()
+}
+
+// baseApplyError is returned when stored changes cannot be applied on a
+// non-empty base, the cached document or a stored snapshot. A rebuild from
+// serverSeq 0 may still succeed.
+type baseApplyError struct {
+	baseSeq int64
+	err     error
+}
+
+func (e *baseApplyError) Error() string {
+	return fmt.Sprintf("apply changes on base %d: %v", e.baseSeq, e.err)
+}
+
+func (e *baseApplyError) Unwrap() error {
+	return e.err
+}
+
+// buildFromScratch builds the document at serverSeq by applying the stored
+// changes from serverSeq 1 on an empty document, with the range query a build
+// from the empty snapshot at serverSeq 0 uses. The stored changes can have
+// server_seq gaps, so their count is not serverSeq: a presence-only change
+// takes a server seq but is not stored (MongoDB keeps it only in a per-node
+// cache), and it does not change the root.
+func buildFromScratch(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	serverSeq int64,
+) (*document.InternalDocument, error) {
+	doc := document.NewInternalDocument(docInfo.Key)
+	changes, err := be.DB.FindChangesBetweenServerSeqs(
+		ctx,
+		docInfo.RefKey(),
+		doc.Checkpoint().ServerSeq+1,
+		serverSeq,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := doc.ApplyChangePack(change.NewPack(
+		docInfo.Key,
+		change.InitialCheckpoint.NextServerSeq(serverSeq),
+		changes,
+		nil,
+		nil,
+	), true); err != nil {
+		return nil, err
+	}
+
+	return doc, nil
+}
+
+func buildInternalDocForServerSeq(
 	ctx context.Context,
 	be *backend.Backend,
 	docInfo *database.DocInfo,
@@ -118,27 +234,18 @@ func BuildInternalDocForServerSeq(
 		return nil, err
 	}
 
+	baseSeq := doc.Checkpoint().ServerSeq
 	if err := doc.ApplyChangePack(change.NewPack(
 		docInfo.Key,
 		change.InitialCheckpoint.NextServerSeq(serverSeq),
 		changes,
 		nil,
 		nil,
-	), be.Config.SnapshotDisableGC); err != nil {
+	), true); err != nil {
+		if baseSeq > 0 {
+			return nil, &baseApplyError{baseSeq: baseSeq, err: err}
+		}
 		return nil, err
-	}
-	if !be.Config.SnapshotDisableGC {
-		vector, err := be.DB.GetMinVersionVector(
-			ctx,
-			docKey,
-			doc.VersionVector(),
-		)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := doc.GarbageCollect(vector); err != nil {
-			return nil, err
-		}
 	}
 
 	// NOTE(hackerwins): Store the last accessed document in the cache.
@@ -235,8 +342,20 @@ func storeSnapshot(
 		nil,
 	)
 
-	if err := doc.ApplyChangePack(pack, be.Config.SnapshotDisableGC); err != nil {
-		return err
+	if err := doc.ApplyChangePack(pack, true); err != nil {
+		// The stored snapshot cannot absorb the changes, for example one
+		// collected by an older server. Rebuild from serverSeq 0 rather than
+		// fail every later snapshot of this document.
+		if info.ServerSeq == 0 {
+			return err
+		}
+		logging.From(ctx).Warnf(
+			"SNAP: rebuild '%s' from serverSeq 0 after the snapshot at %d failed: %v",
+			docInfo.Key, info.ServerSeq, err,
+		)
+		if doc, err = buildFromScratch(ctx, be, docInfo, docInfo.ServerSeq); err != nil {
+			return err
+		}
 	}
 
 	// 04b. Drop presence before persisting when the document opted out.

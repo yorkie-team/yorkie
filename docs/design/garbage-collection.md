@@ -67,6 +67,59 @@ min([c1:2, c2:3, c3:4], [c1:3, c2:1, c3:5, c4:3])
 
 ```
 
+## Seen implies never referenced again
+
+`minVersionVector` covering a removal certifies that every replica has **seen**
+it, not that every replica has **collected** it. A replica that has seen a
+removal but not collected it yet still holds the tombstone, and an operation
+it produces may name it after a peer has purged it (yorkie#2443). The premise
+GC relies on is therefore the producer rule: once a replica has seen a node
+dead, it never names that node in an operation it produces, including
+operations replayed from the undo and redo stacks. Collecting with
+`minVersionVector` is sound when all of these hold:
+
+| | Condition | Status |
+|---|---|---|
+| I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Holds for `Array` in the Go SDK (below) |
+| I2 | A replica never names a node it has seen dead, history included | Holds for `Array` appends, `MoveLast` and by-ID targets in the Go SDK (below). A set on a moved element, undo and redo, and SDKs that predate the rule still break it |
+| I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server ([below](#the-vector-never-covers-a-change-the-reply-omits)) |
+| I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
+| I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
+
+For `Array` the Go SDK keeps I1 and I2 as follows:
+
+- A `MoveAfter` LWW loser slot records the winning move as its `removedAt`,
+  not its own ticket. That keeps I1: a replica that applied the winning move
+  sees the slot dead. With three or more concurrent moves replicas can still
+  record different `removedAt` values, as `main` already does for the
+  original slot; collection stays safe because an earlier stamp needs
+  `minVV` to cover that winner too.
+- Append and `MoveLast` anchor on the last live slot, not the last node.
+- A move whose target this replica has seen removed produces nothing. A dead
+  `next` given to `MoveBefore` resolves to its nearest live predecessor.
+
+Two `Array` producer paths still break I2:
+
+- **`ArraySet` on a moved element.** `ArraySet` names the element's first
+  slot, which is dead once the element has moved. A peer that collected that
+  slot places the new value elsewhere and diverges; without collection the
+  value lands at the first slot, not where the element is. Emitting `Add`
+  after the current slot plus `Remove` instead was tried and dropped: its undo
+  re-adds the old value after the live element ahead, not on the element's
+  own slot, and undo and redo then restored a wrong order or failed where
+  `main` did not. What a set on a moved element means is an open decision
+  (K2 in the task below).
+- **Undo and redo anchors.** A stacked operation keeps the anchor and target
+  it captured, so replaying it after a local collection purged that slot
+  fails locally ("child not found"), as on `main`. Rebasing those anchors is
+  the history producer follow-up, open next to `Text` and `Tree` undo.
+
+The server does not depend on I1, I2 and I4 for its own document, because it
+does not collect the document it builds and caches
+([below](#the-server-document-is-not-collected)). Clients still do: I4
+(`DisableGC` attachments, returning clients), undo and redo anchors in every
+type and SDKs that predate the rule are tracked separately.
+
 ## GC Responsibility by Response Type
 
 GC responsibility is split between server and client depending on the response type:
@@ -76,6 +129,47 @@ GC responsibility is split between server and client depending on the response t
 - **Push-only response**: The server sends no `minVersionVector`, and the client takes the reply as a push ack only (confirmed local changes, client seq, removal flag) and skips GC. The vector can already cover a removal whose concurrent remote changes this client has not pulled; collecting the tombstone they anchor on would leave the next full pull unable to apply them (`node not found`), on every retry, since the server redelivers the same pack. The next full pull applies those changes first and then collects with that pull reply's `minVersionVector`. The server still records the pushing client's own vector into the minimum, so omitting it from the reply keeps no tombstone alive that was not already needed. SDKs also drop the vector on their own push-only path (yorkie-js-sdk#1393, #2096); that guard stays useful against servers older than this change.
 
 This means the server must always GC the document before building a snapshot response. Without this, tombstones from applied changes would leak into the snapshot and persist on the client, since the client does not run GC for snapshot responses by design.
+
+### The vector never covers a change the reply omits
+
+A producer writes its row only after its changes are stored, so a change made
+before its producer saw a removal is stored by the time that producer's row
+covers the removal. The reply must therefore carry every change stored before
+its vector was read, or the client collects a node that a later change still
+anchors on (yorkie#2443, I3 above):
+
+- **Changes response**: after reading `minVersionVector`, the server reads the
+  document's server seq again and appends the changes other clients pushed
+  after this request's push.
+- **Snapshot response**: the server reads the vector it collects the snapshot
+  with, then brings the snapshot up to the server seq stored at that point,
+  and only then collects and serializes it.
+
+### The server document is not collected
+
+The document `BuildInternalDocForServerSeq` builds and keeps in the snapshot
+cache is not garbage-collected. A stored change can anchor on a node that
+`minVersionVector` already covers: its producer had seen the removal but had
+not purged the node (an SDK without the producer rule, or a stored log such as
+yorkie#2443). A collected base cannot apply such a change, and every later
+build from it would fail. Without collection, every server build equals a
+replay of the stored changes from serverSeq 0, whatever the timing of earlier
+builds. Only copies handed out are collected: the snapshot response above and
+the document the server edits as a producer (`BuildDocForCheckpoint`). Stored
+snapshots have not been collected since v0.6.13. If stored changes still fail
+on the cached document or on a stored snapshot (for example one collected by
+an older server), the server evicts the cache entry and rebuilds once from
+serverSeq 0; database errors and cancelled requests do not trigger this. The
+rebuild reads the stored changes with the same range query as any build and
+does not expect `serverSeq` of them: a presence-only change takes a server seq
+but is not stored, so the #2443 document has server_seq 407 and 83 stored
+changes.
+
+Since the cached document keeps its tombstones, `DocSize.GC` in the admin and
+cluster document summaries, which read `DocSize` from a document built here,
+now counts tombstones that clients may already have collected. Before, the cache was collected with `minVersionVector`, so it
+counted only what that vector could not collect yet. `DocSize.Live`, which
+`MaxSizeLimit` checks, is unchanged.
 
 ## An example of garbage collection:
 

@@ -252,6 +252,12 @@ func (a *Array) LastCreatedAt() *time.Ticket {
 	return a.elements.LastCreatedAt()
 }
 
+// LastLiveCreatedAt returns the position identity of the last slot holding a
+// live element. See RGATreeList.LastLiveCreatedAt.
+func (a *Array) LastLiveCreatedAt() *time.Ticket {
+	return a.elements.LastLiveCreatedAt()
+}
+
 // InsertAfter inserts the given element after the given previous element.
 func (a *Array) InsertAfter(prevCreatedAt *time.Ticket, element Element, executedAt *time.Ticket) error {
 	return a.elements.InsertAfter(prevCreatedAt, element, executedAt)

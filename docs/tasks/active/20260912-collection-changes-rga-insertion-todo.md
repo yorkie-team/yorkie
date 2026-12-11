@@ -17,8 +17,9 @@ what they established so a fourth attempt does not repeat them.
 changes the invariant instead: once every replica has seen a removal, no
 replica names that node again. It is a proposal: a prototype closes the anchor
 half for `Array` in fuzz without a wire change or extra retention, and it lands
-once the implementation task and the "Still open" table below are done. `Text`
-and `Tree` undo remain open.
+once the implementation task and the "Still open" table below are done. Undo
+and redo anchors (the history producer) and `Text` and `Tree` undo remain
+open.
 
 ## Problem
 
@@ -298,11 +299,14 @@ Four parts. Removing any one of them reintroduces failures.
 1. Append and `MoveLast` anchor on the last live slot, not the last node.
 2. A set on a moved element emits `Add` after its current slot plus `Remove`,
    instead of `ArraySet`, which resolves through the element's first slot.
+   Landed in phase 3 and dropped before merge (2026-12-10); K2 is open again.
 3. A `MoveAfter` LWW loser slot records `removedAt = entry.posMovedAt`, the
    winning move, instead of its own ticket.
-4. Before a local collection, undo and redo anchors move to the nearest live
-   slot. At execution they are resolved again, and an op whose target or
-   anchor is dead is dropped.
+4. A local collection moves an undo or redo anchor only off a slot it purges,
+   to the nearest slot that is live or re-added earlier in the same entry. At
+   execution each op is resolved after the ones before it in the entry have
+   run, and an op whose target or anchor is dead is dropped. The prototype
+   had this part; phase 3 does not land it (the history producer, phase 5).
 
 It is framing D without its barrier, plus parts 2 and 4. D's cost refutation
 came from the barrier, so retention stays at `main`'s level: the drag-reorder
@@ -343,22 +347,45 @@ clients), and the prototype does not touch them.
 
 ### Still open
 
+The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
+(`fix/gc-anchor-producer-rule`). The rest stay open.
+
 | Gap | Evidence | Fix |
 |---|---|---|
-| I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Read `minVV` first; add a concurrent-request server test |
+| I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Closed in phase 1: the vector is still read after `preparePack`, and `pullLaterChanges` then appends the changes stored after the reply's checkpoint |
+| `ArraySet` on a moved element names the element's dead first slot | `TestAdvSetOnMovedElementGap` (`rgafuzz`, diverges); the paired fuzz with and without set ops (phase 3 gate) | Decision K2 |
 | By-ID anchor APIs (`MoveLast(ticket)`; JS `insertAfter`, `moveAfter`) | Deterministic test | Re-resolve a dead anchor ID to its nearest live neighbour at call time. `deleteByID` keeps its target: a dead target stays a no-op or an error |
-| Nested arrays with undo | 85 / 73 per 4000 seeds (`main` 1262 / 1340) | History rebase must look up within the array, and drop ops whose parent was collected |
+| Undo and redo anchors (history producer), flat and nested arrays | Prototype rebase: nested 85 / 73 per 4000 seeds (`main` 1262 / 1340). The phase 3 rebase was dropped before merge, see phase 5 | Rebase anchors off purged slots without changing the order `main` replays entries in; look up within the array, and drop ops whose parent was collected |
 | `DisableGC` producers (I4) | Deterministic test | Decision K3 |
 | Old SDKs keep naming tombstones | By construction | Decision K4 |
 | Stored logs and snapshots that already hold such anchors | #2443 | Server builds stop collecting the cached document and rebuild from seq 0 on an apply error |
 | Clients returning after housekeeping removed their row | Not tested | Decision K5 |
-| `Text` reverse-edit positions, `Tree` reverse-op positions | Measured above | Text likely the same history rebase (unverified); Tree needs a rule (K7). #2347 takes another route for both |
+| `Text` reverse-edit positions, `Tree` reverse-op positions | Measured above | Text likely the same history producer fix (unverified); Tree needs a rule (K7). #2347 takes another route for both |
 
 ### Decisions
 
 - [x] **K1** Accept the order change above — accepted 2026-12-10
-- [ ] **K2** `ArraySet` on a moved element means "replace at the current
-      position" (part 2). Its undo is currently dropped
+- [ ] **K2** What a set on a moved element means. `ArraySet` names the
+      element's first slot, which is dead once it moved: a peer that collected
+      that slot diverges, and without collection the value lands at the first
+      slot, not where the element is. Part 2 ("replace at the current
+      position": `Add` after the current slot plus `Remove`) was adopted and
+      then dropped on 2026-12-10. Its undo re-adds the old value after the live
+      element ahead (`FindPrevCreatedAt`), not on the element's own slot, so
+      when a later undo moves that element back the value stays behind: a
+      wrong order with no collection (226 undo and 26 redo runs worse than
+      `main` like-for-like, 450,000 single-replica runs) and "child not found"
+      after a local collection (519 runs). Narrowing it to sets whose first
+      slot died in an earlier change did not remove either. Options: replace at
+      the current slot together with the history producer (phase 5), or keep
+      `ArraySet` and keep the first slot from being collected while an element
+      that moved off it is live.
+      K1 also moves where such a set lands on one replica with no collection:
+      after `MoveFront(2), MoveLast(1), SetInteger(0, 9)` on `[1, 2]`, `main`
+      gives `[9, 1]` and this branch `[1, 9]`, because appends and `MoveLast`
+      now sit in front of the trailing dead first slot. Against a plain-list
+      model over 4000 seeds, sets are misplaced in 1756 runs on `main` and
+      1890 with K1 (worse in 158, better in 24). K2 decides both.
 - [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
       or count them in `minVV`
 - [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
@@ -368,6 +395,141 @@ clients), and the prototype does not touch them.
 - [ ] **K6** `insertAfter`'s fallback to `elementMapByCreatedAt` turns some
       failures into silent divergence: keep it or make it an error
 - [ ] **K7** `Tree` reverse-op position rebase across split and merge
+
+## Plan
+
+Each step is one PR unless noted. Phases 1 and 2 can run in parallel. Phase 3
+needs phase 2's harness, and the Go and JS parts of phase 3 ship in one
+release.
+
+### Phase 1 — server, independent of SDKs
+
+- [x] **Builds survive stored anchors.** `BuildInternalDocForServerSeq` stops
+      collecting the document it caches. On an apply error from a cached or
+      snapshot base, it evicts the entry and rebuilds from seq 0, and
+      `storeSnapshot` gets the same fallback. Only apply errors evict; a
+      database error or a cancelled context does not. Covers stored logs
+      such as #2443 and old SDK producers on the server side. Measure cache
+      memory before and after. Done: the #2443 doc caches about 22 KB
+      uncollected against 4.9 KB collected (226 tombstones); snapshot
+      responses and `BuildDocForCheckpoint` copies are still collected. The
+      rebuild reads stored changes with the normal range query and accepts
+      server_seq gaps, since presence-only changes are not stored (#2443:
+      server_seq 407, 83 stored). Side effect: `DocSize.GC` in admin and
+      cluster document summaries now includes the tombstones the cache keeps;
+      `DocSize.Live` is unchanged
+- [x] **I3: no attached pull reply's vector covers a change the reply
+      omits.** Detach and remove replies skip the catch-up: the client stops
+      editing the document, so their vector is never used to collect. Planned as
+      "read `minVV` before the changes", but moving `UpdateMinVersionVector`
+      above `preparePack` broke the GC integration tests. `pullPack` keeps
+      `main`'s order: `preparePack` reads the changes, then
+      `UpdateMinVersionVector` reads the vector, and for an attached client
+      whose reply carries changes `pullLaterChanges` appends the changes
+      stored after the reply's checkpoint (other clients' pushes since this
+      request's push) before the vector is attached. `pullSnapshot` reads its
+      vector, then catches up to the latest seq before collecting. Tests:
+      `gc_pull_order_test.go`, `server/packs/pull_vector_test.go`
+
+### Phase 2 — harness first
+
+- [x] Promote the prototype's paired-attribution fuzz into `rgafuzz`: append
+      at any length, `MoveFront`/`MoveLast`/`MoveBefore`, late attach, edits
+      between a request and its reply, nested arrays, undo. Add the
+      deterministic tests for I3, `DisableGC` producers and stale by-ID
+      anchors. It is expected to fail on `main`; `go vet -tags rgafuzz` keeps
+      it compiling. Done: `TestAdvArrayPaired` in `gc_producer_fuzz_test.go`;
+      the deterministic tests in `gc_seen_dead_test.go` are untagged because
+      phase 3 turns them green. `TestAdvDisableGCProducer` stays tagged (K3)
+- [ ] Measure idle `GarbageCollect` time, the remaining cost item of the
+      acceptance bar
+
+### Phase 3 — producer rule for `Array` (Go and JS, one release)
+
+- [x] **LWW loser slot.** `removedAt = entry.posMovedAt`, with a snapshot
+      round-trip test
+- [x] **Anchors.** Append and `MoveLast` use the last live slot. By-ID anchor
+      APIs re-resolve a dead anchor to its nearest live neighbour;
+      `deleteByID` keeps its target. Go has no op-producing by-ID
+      `InsertAfter`, `MoveAfter` or `DeleteByID`: `MoveBefore`, `MoveFront`
+      and `MoveLast` with a target seen removed are no-ops, and a dead `next`
+      resolves to its nearest live predecessor
+- [ ] **Set on a moved element** (K2). `Add` + `Remove` landed and was
+      dropped (2026-12-10, see K2); a set emits `ArraySet` as on `main`. Open
+      producer paths left for `Array`: `ArraySet` on a moved element, and undo
+      and redo anchors (phase 5)
+- [ ] **History.** Moved to phase 5 as the history producer follow-up
+- [x] JS: the same two parts (anchors in `json/array.ts`, the loser slot in
+      `RGATreeList`) with matching tests — yorkie-team/yorkie-js-sdk#1580.
+      JS also makes `deleteByID` of a seen-removed element produce nothing,
+      a JS-only by-ID producer that Go does not have
+- [ ] Gate: the phase 2 fuzz at 0 paired failures for `Array` without undo, and
+      the existing barrier and cost fixtures unchanged. Met only without set
+      ops (K2 open). 2000 seeds, 20 rounds, 3 and 5 clients, `onlyGCFails`
+      `main` -> branch: flat 890 -> 454, 968 -> 715; with late attach and
+      in-flight edits 1130 -> 641, 1274 -> 924; the same two mixes with
+      `ADV_NOSET=1` 432-724 -> 0. With undo 25% (history producer open):
+      flat 1177 -> 661, 1357 -> 948; nested 1051 -> 419, 1096 -> 429. The
+      single-replica undo and redo differential (450,000 runs) is not yet at
+      `main`: 632 runs worse (128 like-for-like, 28 of them without set ops),
+      against 1,619 (999) with part 2; the JS half still needs its own run
+
+### Phase 4 — decisions, then policy
+
+- [ ] K3 `DisableGC` producers, K4 old SDKs, K5 returning clients, K6
+      `insertAfter` fallback. Each decision becomes a server or SDK change.
+      K4 decides whether phase 3 needs a server fence while old SDKs remain
+      attached
+
+### Phase 5 — history producer, `Text` and `Tree` undo
+
+- [ ] **History producer (undo and redo anchors).** Rebase `Array` undo and redo
+      anchors off the slots a local collection purges, so no replayed op names a
+      node its replica has seen dead. Until then undo and redo behave as on
+      `main`, including "child not found" when an undo names a slot a local
+      collection purged. A rebase was written on `fix/gc-anchor-producer-rule`
+      and dropped before merge (2026-12-10). Review found three regressions
+      against `main`: entries replayed across a local collection came back in
+      inverted order (undo of two removals gave `["a","y","x"]`), a redone
+      `Move` was dropped after set, move, undo, undo, redo, redo, and undo of
+      1000 removals in one update took 266 ms against `main`'s 1.4 ms because
+      each op rebuilt the parent map. A fix must keep the order of `main`'s
+      `ReconcileCreatedAt` renames across entries, keep `ArraySet` reverses as
+      `ArraySet`, and not rebuild a document-wide index per op. Repro cases to
+      carry over: undo after a peer removed the anchor and the replica collected
+      it; undo inside an array a peer removed (delete, set, move); undo under a
+      seen-removed ancestor
+- [x] ~~Attempt 5 (2026-12-11): two more designs, gated on "no run worse than
+      this PR"~~ — neither passes. Both carry the repros above as passing tests
+      and cut errors with collection on, but each makes some runs worse.
+      Measured with a single- and two-replica undo/redo differential (4000
+      seeds x 8 configs) against this branch:
+      - **Lazy resolution** (`wip/history-lazy`, local): resolve anchors at
+        execution after `main`'s renames, nearest live slot for a dead anchor,
+        a purge-time record for a collected one. Single-replica errors with
+        collection 2981 -> 0, two replicas 2573 -> 69. But undo restores a
+        different state than the model in 96 / 93 single-replica runs **with
+        no collection at all**, and with sets two-replica silent divergence
+        rises 49 -> 101.
+      - **Local retention** (`wip/history-retain`, local): a replica does not
+        collect slots its own stacks name, and replay re-anchors dead ones.
+        Errors 2981 -> 1067 and 2573 -> 776, 0 divergence without sets. But
+        the pins keep dead first slots of moved elements that peers collect,
+        so `ArraySet` (K2) divergence grows (49 -> 126) and four no-undo fuzz
+        cells get worse (flat c3 454 -> 542).
+      Five attempts now show the history producer and K2 cannot be fixed inside
+      the current operations without a regression somewhere. Both belong with
+      the wire-format work (origin-carrying ops, framing B), as attempt 3
+      concluded for the anchor half before attempt 4 narrowed it
+- [ ] Prototype the history rebase for `Text` reverse-edit positions and
+      measure with undo in the mix
+- [ ] Design the `Tree` reverse-op rebase across split and merge (K7)
+
+### Close
+
+- [ ] Close #2443 when phases 1 and 3 are released
+- [x] Update `docs/design/garbage-collection.md` so its premise reads "seen
+      implies never referenced again", and list I1-I5 there
 
 ## Tasks
 
@@ -387,8 +549,8 @@ clients), and the prototype does not touch them.
       preserve the intent that K1 gave up
 - [x] ~~Establish whether the anchor mechanism is reachable through the real
       push/pull path~~ — yes, in production (#2443)
-- [ ] Close the anchor mechanism with the producer rule (attempt 4): `Array`
-      parts 1-4 in Go and JS in one release, then the "Still open" table
+- [ ] Close the anchor mechanism with the producer rule (attempt 4), following
+      the [plan](#plan) above
 - [x] ~~Decide about `findNextBeforeExecutedAt` itself~~ — built in attempt 3
       (framing B). Two new proto fields, a flag day, legacy snapshots
       permanently sticky, and it did not generalise to Text or Tree. It remains
