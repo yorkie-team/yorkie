@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
-// I3 on the server: a pull computes minVV before it reads the change log.
-// server/packs/pushpull.go on main reads first (pullPack: preparePack, then
-// UpdateMinVersionVector), and pullSnapshot builds before it reads the vector
-// it collects with. The fix computes the vector first in both.
+// I3 modelled at the document level: a pull must not return a vector that
+// covers a change the reply omits. This test models the ordering with a
+// vector-first read. The server keeps main's read order (pullPack reads the
+// changes, then UpdateMinVersionVector) and instead appends the changes stored
+// after the reply's checkpoint; server/packs/pull_vector_test.go covers that
+// production path.
 
 package document_test
 
@@ -39,7 +41,8 @@ import (
 // new row without "z", purges "c", and cannot apply "z" on its next pull.
 // Computing minVV first means any row it counts was stored after that
 // client's pushes reached the log, so the read includes them. advServer's
-// request uses that order.
+// request uses that order as a model; the server reaches the same guarantee
+// by appending later changes, see server/packs/pull_vector_test.go.
 func TestGCPullReadsMinVVBeforeChanges(t *testing.T) {
 	scenario := func(t *testing.T, gc, minVVFirst bool) error {
 		srv := newAdvServer()

@@ -156,6 +156,37 @@ func TestBuildFallbackConcurrentBuilds(t *testing.T) {
 	}
 }
 
+// A request cancelled after the range read, whose reader ignores ctx, must not
+// evict the base or rebuild and cache the document.
+func TestBuildFallbackStopsOnCancelAfterRead(t *testing.T) {
+	ctx := context.Background()
+	be := newMemoryBackend(t)
+	clientInfo, err := be.DB.ActivateClient(ctx, database.DefaultProjectID, t.Name(), nil)
+	require.NoError(t, err)
+	docInfo, err := be.DB.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), helper.TestKey(t), false)
+	require.NoError(t, err)
+	changes := tombstoneAnchorChanges(t, docInfo.Key)
+	docInfo = storeChanges(t, be, docInfo, changes[:2]...)
+	doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+	require.NoError(t, err)
+	_, err = doc.GarbageCollect(doc.VersionVector())
+	require.NoError(t, err)
+	require.NoError(t, be.DB.CreateSnapshotInfo(ctx, docInfo.RefKey(), doc))
+	be.Cache.Snapshot.Remove(docInfo.RefKey())
+	docInfo = storeChanges(t, be, docInfo, changes[2])
+
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = packs.BuildInternalDocForServerSeq(cctx, be, docInfo, docInfo.ServerSeq)
+	assert.ErrorIs(t, err, context.Canceled)
+	_, ok := be.Cache.Snapshot.Get(docInfo.RefKey())
+	assert.False(t, ok, "a cancelled request must not cache a rebuild")
+
+	doc, err = packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+	require.NoError(t, err)
+	assert.Equal(t, `{"list":["x","z"]}`, doc.Marshal())
+}
+
 // getMinHookDB runs hook once before the next GetMinVersionVector.
 type getMinHookDB struct {
 	database.Database

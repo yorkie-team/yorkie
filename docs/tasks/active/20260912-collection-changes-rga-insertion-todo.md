@@ -418,7 +418,9 @@ release.
       server_seq 407, 83 stored). Side effect: `DocSize.GC` in admin and
       cluster document summaries now includes the tombstones the cache keeps;
       `DocSize.Live` is unchanged
-- [x] **I3: no reply's vector covers a change the reply omits.** Planned as
+- [x] **I3: no attached pull reply's vector covers a change the reply
+      omits.** Detach and remove replies skip the catch-up: the client stops
+      editing the document, so their vector is never used to collect. Planned as
       "read `minVV` before the changes", but moving `UpdateMinVersionVector`
       above `preparePack` broke the GC integration tests. `pullPack` keeps
       `main`'s order: `preparePack` reads the changes, then
@@ -548,7 +550,7 @@ release.
 - [x] ~~Establish whether the anchor mechanism is reachable through the real
       push/pull path~~ — yes, in production (#2443)
 - [ ] Close the anchor mechanism with the producer rule (attempt 4), following
-      the plan below
+      the [plan](#plan) above
 - [x] ~~Decide about `findNextBeforeExecutedAt` itself~~ — built in attempt 3
       (framing B). Two new proto fields, a flag day, legacy snapshots
       permanently sticky, and it did not generalise to Text or Tree. It remains

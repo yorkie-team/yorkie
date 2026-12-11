@@ -110,9 +110,17 @@ func BuildInternalDocForServerSeq(
 		"SNAP: rebuild '%s' from serverSeq 0 after the base at %d failed: %v",
 		docInfo.Key, applyErr.baseSeq, applyErr.err,
 	)
+	// NOTE: A cancelled request must not evict the base or cache a rebuild;
+	// some range readers ignore ctx, so check it at both boundaries.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	be.Cache.Snapshot.Remove(docInfo.RefKey())
 	doc, err = buildFromScratch(ctx, be, docInfo, serverSeq)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	be.Cache.Snapshot.Add(docInfo.RefKey(), doc)
