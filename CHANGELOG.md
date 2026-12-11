@@ -7,6 +7,33 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [v0.7.31] - 2026-12-11
+
+### Fixed
+
+- Keep admin and snapshot builds of a document working after a client anchors
+  on a tombstone the server had collected by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2445. A client that attached
+  late could append after a tail tombstone that every replica had seen
+  removed, and once the server's cached build had collected it, every later
+  build from that cache failed with `child not found` until the entry was
+  evicted (#2443). Seeing a removal is not the same as never naming the node
+  again, so the server no longer collects the builds it keeps in the snapshot
+  cache or stores, and older SDKs that still anchor on tombstones apply. A
+  cached or stored base that cannot apply a later change is evicted and the
+  document is rebuilt from the first change. A pull reply's version vector no
+  longer covers a change the reply omits. Snapshot replies are still
+  collected. The Go `Array` producers no longer anchor on elements they have
+  seen removed: append and `MoveLast` anchor on the last live element, a move
+  of a removed element produces nothing, and the losing slot of a concurrent
+  move takes the winning move as its `removedAt`. As a result, an append next
+  to a removal that races a concurrent insert now lands before that insert.
+  The wire format is unchanged. Cached documents keep their tombstones, so
+  the snapshot cache uses more memory and admin and cluster summaries report
+  them in `DocSize.GC`; `DocSize.Live`, which the size limit checks, is
+  unchanged. Bounding this is tracked in #2446. The JS half is
+  yorkie-team/yorkie-js-sdk#1580.
+
 ## [v0.7.30] - 2026-12-08
 
 ### Changed
