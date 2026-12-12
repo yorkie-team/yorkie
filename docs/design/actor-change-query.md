@@ -221,7 +221,10 @@ that user, and Members would otherwise read personal data from the keys.
 1. Before the agent runs, the reviewer backend calls `ListChanges(document_key,
    page_size = 1, view = DIGEST)` and stores the anchor
    `(history.epoch, history.last_seq)`. A revision taken before the run works
-   as the anchor too: `(RevisionSummary.epoch, RevisionSummary.server_seq)`.
+   as the anchor too: `(RevisionSummary.epoch, RevisionSummary.server_seq)`,
+   but only when `server_seq > 0`. Revisions created before v0.7.32 read
+   `(0, 0)`, which on a never-compacted document would list the whole
+   history; use the backend anchor for them instead.
 2. The agent edits with its own client key, e.g. `agent:summarizer`.
 3. Afterwards the backend calls `ListChanges(document_key, previous_seq =
    anchor.seq, is_forward = true, expected_epoch = anchor.epoch, client_keys =

@@ -46,6 +46,7 @@ type RevisionSummary struct {
 	ServerSeq int64
 
 	// Epoch is the document's epoch when this revision was taken. Pass it with
-	// ServerSeq to ListChanges to list the changes made since this revision.
+	// ServerSeq to ListChanges, going forward, to list the changes made since
+	// this revision. A ServerSeq of 0 means the revision has no anchor.
 	Epoch int64
 }

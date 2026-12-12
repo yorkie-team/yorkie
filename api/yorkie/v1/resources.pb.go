@@ -3846,9 +3846,10 @@ type RevisionSummary struct {
 	Snapshot    string                 `protobuf:"bytes,4,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	CreatedAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	// server_seq and epoch locate the document state this revision was taken
-	// at. Pass them to ListChanges as previous_seq and expected_epoch to list
-	// the changes made since. Both are 0 for revisions created before v0.7.32;
-	// a server_seq of 0 means the revision has no anchor.
+	// at. Pass them to ListChanges as previous_seq and expected_epoch, with
+	// is_forward set, to list the changes made since. Both are 0 for revisions
+	// created before v0.7.32; a server_seq of 0 means the revision has no
+	// anchor.
 	ServerSeq     int64 `protobuf:"varint,6,opt,name=server_seq,json=serverSeq,proto3" json:"server_seq,omitempty"`
 	Epoch         int64 `protobuf:"varint,7,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
