@@ -2614,8 +2614,9 @@ type ListChangesRequest struct {
 	IsForward bool  `protobuf:"varint,4,opt,name=is_forward,json=isForward,proto3" json:"is_forward,omitempty"`
 	// actor_ids and client_keys filter changes by who made them. A change
 	// matches when its actor is in actor_ids or belongs to one of client_keys.
-	// At most 100 filters in total. A client key identifies whoever activated
-	// a client with it, not an authenticated person.
+	// At most 100 filters in total; client keys must be non-empty. A client key
+	// identifies whoever activated a client with it, not an authenticated
+	// person.
 	ActorIds   [][]byte `protobuf:"bytes,5,rep,name=actor_ids,json=actorIds,proto3" json:"actor_ids,omitempty"`
 	ClientKeys []string `protobuf:"bytes,6,rep,name=client_keys,json=clientKeys,proto3" json:"client_keys,omitempty"`
 	// expected_epoch, when set, makes the request fail with

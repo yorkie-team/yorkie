@@ -409,7 +409,8 @@ type Database interface {
 	) ([]*ChangeInfo, error)
 
 	// FindActorIDsByDocRefKey returns the distinct actor IDs of the stored
-	// changes of the document, in no particular order.
+	// changes of the document, excluding presence-only changes, in no
+	// particular order.
 	FindActorIDsByDocRefKey(
 		ctx context.Context,
 		docRefKey types.DocRefKey,

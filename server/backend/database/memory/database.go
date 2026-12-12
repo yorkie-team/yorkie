@@ -3035,6 +3035,12 @@ func (d *DB) FindChangeInfosByQuery(
 		return nil, fmt.Errorf("find changes of %s: limit must be positive: %d", docRefKey, query.Limit)
 	}
 
+	// NOTE: PreviousSeq+1 would wrap around to math.MinInt64 and restart
+	// the scan from the first change.
+	if query.IsForward && query.PreviousSeq == math.MaxInt64 {
+		return nil, nil
+	}
+
 	txn := d.db.Txn(false)
 	defer txn.Abort()
 
@@ -3051,6 +3057,9 @@ func (d *DB) FindChangeInfosByQuery(
 		upper := int64(math.MaxInt64)
 		if query.PreviousSeq > 0 {
 			upper = query.PreviousSeq - 1
+		}
+		if query.MaxServerSeq > 0 && query.MaxServerSeq < upper {
+			upper = query.MaxServerSeq
 		}
 		iterator, err = txn.ReverseLowerBound(
 			tblChanges,
@@ -3077,6 +3086,11 @@ func (d *DB) FindChangeInfosByQuery(
 		if info.DocID != docRefKey.DocID {
 			break
 		}
+		if query.MaxServerSeq > 0 && info.ServerSeq > query.MaxServerSeq {
+			// NOTE: Only a forward scan can pass the bound; a backward scan
+			// starts at or below it.
+			break
+		}
 		if info.ProjectID != docRefKey.ProjectID {
 			continue
 		}
@@ -3099,7 +3113,7 @@ func (d *DB) FindChangeInfosByQuery(
 }
 
 // FindActorIDsByDocRefKey returns the distinct actor IDs of the stored
-// changes of the document.
+// changes of the document, excluding presence-only changes.
 func (d *DB) FindActorIDsByDocRefKey(
 	_ context.Context,
 	docRefKey types.DocRefKey,
@@ -3116,7 +3130,7 @@ func (d *DB) FindActorIDsByDocRefKey(
 	var actorIDs []types.ID
 	for raw := iterator.Next(); raw != nil; raw = iterator.Next() {
 		info := raw.(*database.ChangeInfo)
-		if info.ProjectID != docRefKey.ProjectID {
+		if info.ProjectID != docRefKey.ProjectID || info.PresenceOnly() {
 			continue
 		}
 		if _, ok := seen[info.ActorID]; ok {

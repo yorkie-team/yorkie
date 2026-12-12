@@ -21,6 +21,7 @@ package testcases
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"testing"
@@ -1288,6 +1289,48 @@ func RunFindChangeInfosByQueryTest(
 		}))
 	})
 
+	t.Run("forward from the largest seq returns nothing test", func(t *testing.T) {
+		assert.Empty(t, query(database.ChangeInfoQuery{
+			PreviousSeq: math.MaxInt64, IsForward: true, Limit: 5,
+		}))
+		assert.Empty(t, query(database.ChangeInfoQuery{
+			PreviousSeq: math.MaxInt64, IsForward: true, Limit: 5, MaxServerSeq: 6,
+		}))
+	})
+
+	t.Run("max server seq test", func(t *testing.T) {
+		// Forward stops at the bound.
+		assert.Equal(t, []int64{5, 6}, query(database.ChangeInfoQuery{
+			PreviousSeq: 4, IsForward: true, Limit: 5, MaxServerSeq: 6,
+		}))
+		assert.Equal(t, []int64{1, 2, 3}, query(database.ChangeInfoQuery{
+			IsForward: true, Limit: 3, MaxServerSeq: 6,
+		}))
+		assert.Empty(t, query(database.ChangeInfoQuery{
+			PreviousSeq: 6, IsForward: true, Limit: 5, MaxServerSeq: 6,
+		}))
+
+		// Backward from the latest starts at the bound.
+		assert.Equal(t, []int64{4, 5, 6}, query(database.ChangeInfoQuery{
+			PreviousSeq: 0, IsForward: false, Limit: 3, MaxServerSeq: 6,
+		}))
+
+		// A bound below the anchor wins over the anchor.
+		assert.Equal(t, []int64{3, 4}, query(database.ChangeInfoQuery{
+			PreviousSeq: 9, IsForward: false, Limit: 2, MaxServerSeq: 4,
+		}))
+
+		// An anchor below the bound wins over the bound.
+		assert.Equal(t, []int64{2, 3}, query(database.ChangeInfoQuery{
+			PreviousSeq: 4, IsForward: false, Limit: 2, MaxServerSeq: 8,
+		}))
+
+		// The bound combines with the actor filter.
+		assert.Equal(t, []int64{2, 4}, query(database.ChangeInfoQuery{
+			ActorIDs: []types.ID{actorB}, IsForward: false, Limit: 2, MaxServerSeq: 5,
+		}))
+	})
+
 	t.Run("non-positive limit test", func(t *testing.T) {
 		_, err := db.FindChangeInfosByQuery(ctx, refKey, database.ChangeInfoQuery{IsForward: true})
 		assert.Error(t, err)
@@ -1369,6 +1412,45 @@ func RunFindActorIDsByDocRefKeyTest(
 		actorIDs, err := db.FindActorIDsByDocRefKey(ctx, refKey)
 		assert.NoError(t, err)
 		assert.ElementsMatch(t, []types.ID{actorA, actorB}, actorIDs)
+	})
+
+	t.Run("actor with only presence-only changes test", func(t *testing.T) {
+		// NOTE: MongoDB never stores presence-only changes, so this holds
+		// trivially there. The memory backend stores and must skip them.
+		docKey := key.Key(fmt.Sprintf("tests$%s", t.Name()))
+
+		var clientIDs []types.ID
+		var docs []*document.Document
+		var refKey types.DocRefKey
+		for i := range 2 {
+			clientKey := fmt.Sprintf("%s-%d", t.Name(), i)
+			clientInfo, err := db.ActivateClient(ctx, projectID, clientKey, map[string]string{"userID": clientKey})
+			assert.NoError(t, err)
+			docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+			assert.NoError(t, err)
+			refKey = docInfo.RefKey()
+
+			bytesID, _ := clientInfo.ID.Bytes()
+			actorID, _ := time.ActorIDFromBytes(bytesID)
+			doc := document.New(docKey)
+			doc.SetActor(actorID)
+
+			clientIDs = append(clientIDs, clientInfo.ID)
+			docs = append(docs, doc)
+		}
+
+		storeLatestChange(t, db, refKey, docs[0], func(root *json.Object, p *presence.Presence) error {
+			root.SetInteger("k", 1)
+			return nil
+		})
+		storeLatestChange(t, db, refKey, docs[1], func(root *json.Object, p *presence.Presence) error {
+			p.Set("key", "val")
+			return nil
+		})
+
+		actorIDs, err := db.FindActorIDsByDocRefKey(ctx, refKey)
+		assert.NoError(t, err)
+		assert.Equal(t, []types.ID{clientIDs[0]}, actorIDs)
 	})
 
 	t.Run("document without changes test", func(t *testing.T) {

@@ -3674,22 +3674,26 @@ func (c *Client) FindChangeInfosByQuery(
 	}
 
 	sortOrder := 1
+	serverSeq := bson.M{}
 	if query.IsForward {
-		filter["server_seq"] = bson.M{"$gt": query.PreviousSeq}
+		serverSeq["$gt"] = query.PreviousSeq
 	} else {
 		sortOrder = -1
 		if query.PreviousSeq > 0 {
-			filter["server_seq"] = bson.M{"$lt": query.PreviousSeq}
+			serverSeq["$lt"] = query.PreviousSeq
 		}
+	}
+	if query.MaxServerSeq > 0 {
+		serverSeq["$lte"] = query.MaxServerSeq
+	}
+	if len(serverSeq) > 0 {
+		filter["server_seq"] = serverSeq
 	}
 
 	// NOTE: Presence-only changes are never stored in MongoDB. The filter
 	// keeps the semantics identical to the memory backend anyway.
 	if query.SkipPresenceOnly {
-		filter["$or"] = bson.A{
-			bson.M{"operations.0": bson.M{"$exists": true}},
-			bson.M{"presence_change": nil},
-		}
+		filter["$or"] = notPresenceOnlyFilter()
 	}
 
 	opts := options.Find().
@@ -3712,15 +3716,27 @@ func (c *Client) FindChangeInfosByQuery(
 	return infos, nil
 }
 
+// notPresenceOnlyFilter returns the `$or` clause that excludes changes that
+// carry a presence change and no operations.
+func notPresenceOnlyFilter() bson.A {
+	return bson.A{
+		bson.M{"operations.0": bson.M{"$exists": true}},
+		bson.M{"presence_change": nil},
+	}
+}
+
 // FindActorIDsByDocRefKey returns the distinct actor IDs of the stored
-// changes of the document.
+// changes of the document, excluding presence-only changes.
 func (c *Client) FindActorIDsByDocRefKey(
 	ctx context.Context,
 	docRefKey types.DocRefKey,
 ) ([]types.ID, error) {
+	// NOTE: Presence-only changes are never stored in MongoDB. The filter
+	// keeps the semantics identical to the memory backend anyway.
 	result := c.collection(ColChanges).Distinct(ctx, "actor_id", bson.M{
 		"project_id": docRefKey.ProjectID,
 		"doc_id":     docRefKey.DocID,
+		"$or":        notPresenceOnlyFilter(),
 	})
 
 	var actorIDs []types.ID

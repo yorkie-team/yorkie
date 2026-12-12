@@ -2431,8 +2431,9 @@ components:
           description: |-
             actor_ids and client_keys filter changes by who made them. A change
              matches when its actor is in actor_ids or belongs to one of client_keys.
-             At most 100 filters in total. A client key identifies whoever activated
-             a client with it, not an authenticated person.
+             At most 100 filters in total; client keys must be non-empty. A client key
+             identifies whoever activated a client with it, not an authenticated
+             person.
           items:
             format: byte
             type: string

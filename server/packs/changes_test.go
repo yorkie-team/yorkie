@@ -19,6 +19,7 @@ package packs_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -177,6 +178,49 @@ func TestQueryChanges(t *testing.T) {
 		})
 		assert.ErrorIs(t, err, packs.ErrHistoryCompacted)
 		assert.Contains(t, err.Error(), "compacted or recreated during the query")
+	})
+
+	t.Run("empty client key test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		_, err := packs.QueryChanges(context.Background(), f.be, f.project, f.docInfo, types.ChangeQuery{
+			IsForward:  true,
+			ClientKeys: []string{"user:a", ""},
+		})
+		assert.ErrorIs(t, err, packs.ErrInvalidChangeFilter)
+		assert.Equal(t, "ErrInvalidChangeFilter", converter.ErrorCodeOf(connecthelper.ToConnectError(err)))
+	})
+
+	t.Run("bounded by the reported last seq test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		read := f.docInfo
+
+		// Changes pushed after the document was read are not returned under
+		// its last_seq, in either direction.
+		f.docInfo = storeChanges(t, f.be, f.docInfo, changesBy(t, f.docInfo, f.sessionA, 2)...)
+		require.Equal(t, int64(8), f.docInfo.ServerSeq)
+
+		forward, err := packs.QueryChanges(context.Background(), f.be, f.project, read, types.ChangeQuery{
+			IsForward: true,
+			ActorIDs:  []time.ActorID{f.sessionA},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{2, 3}, seqsOf(forward))
+		assert.Zero(t, forward.NextSeq)
+		assert.Equal(t, int64(6), forward.History.LastSeq)
+
+		backward, err := packs.QueryChanges(context.Background(), f.be, f.project, read, types.ChangeQuery{
+			ActorIDs: []time.ActorID{f.sessionA},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{2, 3}, seqsOf(backward))
+
+		// An anchor at or past last_seq has nothing after it.
+		past, err := packs.QueryChanges(context.Background(), f.be, f.project, read, types.ChangeQuery{
+			IsForward:   true,
+			PreviousSeq: math.MaxInt64,
+		})
+		require.NoError(t, err)
+		assert.Empty(t, seqsOf(past))
 	})
 
 	t.Run("too many filters test", func(t *testing.T) {

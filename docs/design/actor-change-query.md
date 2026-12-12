@@ -164,7 +164,12 @@ by `server_seq`, `limit page_size + 1`. `next_seq` is the returned
 `server_seq` farthest from `previous_seq` (the highest going forward, the
 lowest going backward), or 0 when the extra row did not come back.
 `page_size` defaults to 100 and is capped at 1000 in this mode. Without any of
-these, today's range behavior is kept.
+these, today's range behavior is kept. The query is also bounded above by the `last_seq` the
+response reports, so a change pushed after the document was read is not
+returned under an older `last_seq`. The same bound keeps rows that a running
+compaction has not purged yet (they keep their old, larger `server_seq`) out
+of a new-epoch response; only the old record at `server_seq = 1` can show
+for the instant between compaction's claim and its replacement write.
 
 **Filters.**
 
@@ -178,6 +183,9 @@ these, today's range behavior is kept.
   whose `key` matches. IDs with no row are stable actors or deleted clients.
   These lookups skip the client cache so they do not evict entries push and
   pull use.
+- Client keys must be non-empty (`ErrInvalidChangeFilter`,
+  `InvalidArgument`); an empty key would match every actor without a client
+  row.
 - A request takes at most 100 actor IDs and client keys together
   (`ErrTooManyChangeFilters`, `InvalidArgument`). A client-key filter on a
   document with more than 1000 distinct actors fails with

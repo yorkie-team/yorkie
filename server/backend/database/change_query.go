@@ -33,6 +33,13 @@ type ChangeInfoQuery struct {
 	// are returned, still sorted by server_seq ascending.
 	IsForward bool
 
+	// MaxServerSeq, when positive, excludes changes with a larger
+	// server_seq. Callers bound the query by the server_seq they reported,
+	// so a change pushed after that read is not returned under it, and rows
+	// a compaction has not purged yet (which keep their old, larger
+	// server_seq) are not returned under the new epoch. 0 means no bound.
+	MaxServerSeq int64
+
 	// Limit is the maximum number of changes to return. It must be positive.
 	Limit int
 

@@ -65,3 +65,18 @@ stops here.
   match the new document and a forward page from an old seq comes back
   empty. Adding a document ID to `HistoryRange` and the request is the
   fix if this matters.
+
+## CodeRabbit (PR #2448)
+
+- Fixed: memory forward paging from `previous_seq = MaxInt64` wrapped to
+  the start; presence-only actors counted toward the 1000-actor cap in the
+  memory backend; an empty client key matched every actor without a client
+  row (now `ErrInvalidChangeFilter`); `history.last_seq` could be older than
+  a returned row when a push landed between the document read and the
+  query (the query is now bounded by the reported `last_seq`).
+- Partly fixed: rows a running compaction has not purged yet could be
+  returned under the new epoch. The `last_seq` bound excludes them, since
+  compaction's claim sets `server_seq` to 1 before the purge. What remains is
+  the old record at seq 1 for the instant between the claim and the
+  replacement write; closing it needs a compaction-in-progress marker that
+  survives a partial failure, which is out of scope here.

@@ -20,6 +20,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"slices"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"google.golang.org/protobuf/proto"
@@ -51,6 +52,12 @@ var ErrTooManyChangeFilters = errors.InvalidArgument(
 var ErrTooManyActorsToResolve = errors.FailedPrecond(
 	"too many actors to resolve client keys",
 ).WithCode("ErrTooManyActorsToResolve")
+
+// ErrInvalidChangeFilter is returned when a change query has an empty
+// client key, which would match every actor without a client row.
+var ErrInvalidChangeFilter = errors.InvalidArgument(
+	"invalid change filter",
+).WithCode("ErrInvalidChangeFilter")
 
 // ChangeQueryResult is the result of QueryChanges.
 type ChangeQueryResult struct {
@@ -127,7 +134,19 @@ func QueryChanges(
 		pageSize = types.MaxChangeQueryPageSize
 	}
 
+	if slices.Contains(query.ClientKeys, "") {
+		return nil, fmt.Errorf("query changes of %s: empty client key: %w", docInfo.Key, ErrInvalidChangeFilter)
+	}
+
 	result := &ChangeQueryResult{History: HistoryRangeOf(docInfo)}
+
+	// The query is bounded by the server_seq this response reports, so a
+	// change pushed after docInfo was read is not returned under an older
+	// last_seq, and rows a running compaction has not purged yet keep their
+	// larger, old server_seq and fall outside the bound.
+	if docInfo.ServerSeq == 0 || (query.IsForward && query.PreviousSeq >= docInfo.ServerSeq) {
+		return result, nil
+	}
 	resolver := newActorResolver(be, project, query.ClientKeys)
 
 	actorIDs, err := resolver.resolveFilter(ctx, docInfo.RefKey(), query)
@@ -140,6 +159,7 @@ func QueryChanges(
 		PreviousSeq:      query.PreviousSeq,
 		IsForward:        query.IsForward,
 		Limit:            pageSize + 1,
+		MaxServerSeq:     docInfo.ServerSeq,
 		SkipPresenceOnly: true,
 	})
 	if err != nil {
