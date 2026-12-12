@@ -134,13 +134,6 @@ func QueryChanges(
 	if err != nil {
 		return nil, err
 	}
-	if len(query.ActorIDs) > 0 || len(query.ClientKeys) > 0 {
-		// Filters were given: an empty actor set matches nothing, not any
-		// actor.
-		if len(actorIDs) == 0 {
-			return result, nil
-		}
-	}
 
 	infos, err := be.DB.FindChangeInfosByQuery(ctx, docInfo.RefKey(), database.ChangeInfoQuery{
 		ActorIDs:         actorIDs,
@@ -156,7 +149,10 @@ func QueryChanges(
 	// A compaction between reading docInfo and the query renumbers
 	// server_seq, so the rows may belong to a newer epoch than the one this
 	// response reports. Re-read the epoch and fail instead of mislabeling.
-	latest, err := be.DB.FindDocInfoByRefKey(ctx, docInfo.RefKey())
+	// FindDocInfoByKey reads MongoDB directly; FindDocInfoByRefKey goes
+	// through the per-node document cache, which can still hold the old
+	// epoch when another node compacted.
+	latest, err := be.DB.FindDocInfoByKey(ctx, docInfo.ProjectID, docInfo.Key)
 	if err != nil {
 		return nil, err
 	}

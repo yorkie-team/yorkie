@@ -117,7 +117,7 @@ enum ChangeView {
 }
 
 message ListChangesResponse {
-  repeated Change changes = 1;            // filled only for CHANGE_VIEW_FULL
+  repeated Change changes = 1;            // filled for UNSPECIFIED and FULL
   repeated ChangeDigest digests = 2;      // filled only for CHANGE_VIEW_DIGEST
   HistoryRange history = 3;              // set on every response
   int64 next_seq = 4;                     // anchor for the next page, 0 = no more
@@ -152,8 +152,9 @@ carries the document's current `history.epoch` and `last_seq`. When
 `expected_epoch`. The same check protects paging: a client passes the epoch of
 the first page with every later page, so a compaction between pages fails
 instead of mixing two numberings. The server also re-reads the epoch after
-the query and fails the same way if a compaction landed in between, so a
-response never labels new-epoch rows with the old epoch.
+the query, bypassing the per-node document cache, and fails the same way if
+a compaction landed in between, so a response never labels new-epoch rows
+with the old epoch.
 
 **Paging.** With filters, `expected_epoch` or the digest view, a page is a
 limit query, not a seq range: changes after (or before) `previous_seq`, sorted

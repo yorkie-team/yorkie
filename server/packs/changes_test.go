@@ -122,6 +122,31 @@ func seqsOf(result *packs.ChangeQueryResult) []int64 {
 	return seqs
 }
 
+// compactingDB compacts the document right after the change query runs, so
+// QueryChanges sees the old epoch before the query and a new one after it.
+type compactingDB struct {
+	database.Database
+	t *testing.T
+}
+
+func (d *compactingDB) FindChangeInfosByQuery(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	query database.ChangeInfoQuery,
+) ([]*database.ChangeInfo, error) {
+	infos, err := d.Database.FindChangeInfosByQuery(ctx, docRefKey, query)
+	if err != nil {
+		return nil, err
+	}
+
+	docInfo, err := d.Database.FindDocInfoByRefKey(ctx, docRefKey)
+	require.NoError(d.t, err)
+	require.NoError(d.t, d.Database.CompactChangeInfos(
+		ctx, docInfo, docInfo.ServerSeq, changesBy(d.t, docInfo, time.InitialActorID, 1),
+	))
+	return infos, nil
+}
+
 func TestQueryChanges(t *testing.T) {
 	t.Run("expected epoch mismatch test", func(t *testing.T) {
 		f := newChangeQueryFixture(t)
@@ -139,6 +164,19 @@ func TestQueryChanges(t *testing.T) {
 		result := f.query(t, types.ChangeQuery{IsForward: true, ExpectedEpoch: &current})
 		assert.Equal(t, []int64{1, 2, 3, 4, 5, 6}, seqsOf(result))
 		assert.Equal(t, packs.HistoryRangeOf(f.docInfo), result.History)
+	})
+
+	t.Run("compaction during the query test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		f.be.DB = &compactingDB{Database: f.be.DB, t: t}
+		epoch := f.docInfo.Epoch
+
+		_, err := packs.QueryChanges(context.Background(), f.be, f.project, f.docInfo, types.ChangeQuery{
+			IsForward:     true,
+			ExpectedEpoch: &epoch,
+		})
+		assert.ErrorIs(t, err, packs.ErrHistoryCompacted)
+		assert.Contains(t, err.Error(), "compacted during the query")
 	})
 
 	t.Run("too many filters test", func(t *testing.T) {

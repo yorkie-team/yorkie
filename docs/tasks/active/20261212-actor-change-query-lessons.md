@@ -37,3 +37,18 @@ tests, design fit, security and docs).
   Mongo run of the presence-only testcase measures nothing because MongoDB
   never stores those rows; `operation_counts` labels other than set and
   edit are not asserted.
+
+Round 2 (one reviewer over the fixes and the full diff):
+
+- Blocking, fixed: the epoch re-read used `FindDocInfoByRefKey`, which in
+  MongoDB goes through the per-node document cache. A compaction on another
+  node could leave the cache at the old epoch, so an empty page would come
+  back as if the agent had changed nothing. The re-read now uses
+  `FindDocInfoByKey`, which reads MongoDB directly, and a unit test compacts
+  the document during the query (it fails with the re-read disabled).
+- Fixed: the filter cap is also checked in the handler before converting
+  actor IDs; removed an unreachable empty-actor-set branch; the proto and
+  doc say `changes` is filled for UNSPECIFIED as well as FULL.
+- Known limitation, not fixed: `FindActorIDsByDocRefKey` runs the full
+  distinct before the 1000-actor cap and can hit MongoDB's 16 MB distinct
+  limit on huge documents (an error, not wrong results).

@@ -351,7 +351,7 @@ message ListChangesRequest {
 }
 
 message ListChangesResponse {
-  // changes is filled only for CHANGE_VIEW_FULL.
+  // changes is filled for CHANGE_VIEW_UNSPECIFIED and CHANGE_VIEW_FULL.
   repeated Change changes = 1;
 
   // digests is filled only for CHANGE_VIEW_DIGEST.

@@ -1020,6 +1020,15 @@ func (s *adminServer) ListChanges(
 		return nil, err
 	}
 
+	// Refuse oversized filters before converting them. QueryChanges checks
+	// the same cap for other callers.
+	if n := len(req.Msg.ActorIds) + len(req.Msg.ClientKeys); n > types.MaxChangeQueryFilters {
+		return nil, fmt.Errorf(
+			"list changes: %d filters, at most %d: %w",
+			n, types.MaxChangeQueryFilters, packs.ErrTooManyChangeFilters,
+		)
+	}
+
 	actorIDs, err := converter.FromActorIDs(req.Msg.ActorIds)
 	if err != nil {
 		return nil, err

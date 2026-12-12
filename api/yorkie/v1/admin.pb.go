@@ -2714,7 +2714,7 @@ func (x *ListChangesRequest) GetView() ChangeView {
 
 type ListChangesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// changes is filled only for CHANGE_VIEW_FULL.
+	// changes is filled for CHANGE_VIEW_UNSPECIFIED and CHANGE_VIEW_FULL.
 	Changes []*Change `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
 	// digests is filled only for CHANGE_VIEW_DIGEST.
 	Digests []*ChangeDigest `protobuf:"bytes,2,rep,name=digests,proto3" json:"digests,omitempty"`

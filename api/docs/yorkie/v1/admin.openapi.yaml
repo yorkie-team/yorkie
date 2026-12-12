@@ -2490,7 +2490,7 @@ components:
       properties:
         changes:
           additionalProperties: false
-          description: changes is filled only for CHANGE_VIEW_FULL.
+          description: changes is filled for CHANGE_VIEW_UNSPECIFIED and CHANGE_VIEW_FULL.
           items:
             $ref: '#/components/schemas/yorkie.v1.Change'
             type: object
