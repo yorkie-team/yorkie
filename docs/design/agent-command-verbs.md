@@ -406,13 +406,13 @@ that latch — deliberately, because pushing a commit does not.
   paths never started a round — `@claude loop` labelled it and nothing
   happened, and the loop's confirmation comment had to say so.
 
-  That filter now sits on `ci.yml`'s **`build` job** instead of on its
-  `pull_request` trigger. The distinction is the whole fix: a trigger-level
+  That filter now sits on `ci.yml`'s **lane jobs** (`build`, `race`,
+  `coverage`) instead of on its `pull_request` trigger. The distinction is the whole fix: a trigger-level
   filter files **no run**, and three things here read the run's existence
   rather than its result — this workflow's `workflow_run`,
   `agent-iterate-ci.yml`'s, and `mark-ready.mjs`'s promotion gate, which
   refused an empty run list and told the operator to promote by hand. A
-  job-level filter files the run and skips the Go lane inside it, so the cost
+  job-level filter files the run and skips the Go lanes inside it, so the cost
   is unchanged (one `ci-target-check` job, ~20s) and every PR reaches the
   pipeline.
 
@@ -797,10 +797,11 @@ fails if `buf generate` dirties `api/`; `make build`; `go vet -tags rgafuzz
 ./...`, which compiles the tag-gated reproductions without running them;
 `make verify-modernize`, which fails while `go fix` has anything to rewrite
 under any build tag; and `go test -tags integration -race ./...` against a
-real MongoDB.
+real MongoDB in its own `race` job, with the same suite under
+`-coverpkg=./...` and no race detector in a parallel `coverage` job.
 
 *Enforced by nothing* — `complex-test`, `bench` and `load-test` are path-gated and do
-not run on most PRs. And `ci.yml`'s `build` job is filtered on `**/*.md` (plus
+not run on most PRs. And `ci.yml`'s lane jobs are filtered on `**/*.md` (plus
 `api/docs`, `build/charts`, `design/` and `*.txt`), so a documentation-only PR
 runs none of the above — only the separate `docs.yml`, which checks
 documentation links and reads no Go behaviour. *Which lanes execute* is

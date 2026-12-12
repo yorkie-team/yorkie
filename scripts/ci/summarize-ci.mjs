@@ -136,7 +136,7 @@ export function renderDiagnosis(reading, { maxChars = MAX_BLOCK_CHARS } = {}) {
   out.push('');
   out.push(
     `${counts.fail ?? failed.length} failed, ${counts.pass ?? 0} passed, ` +
-      `${counts.skip ?? 0} skipped (an earlier lane failed), ` +
+      `${counts.skip ?? 0} skipped (an earlier lane failed, or its job ended first), ` +
       `${counts.filtered ?? 0} filtered (not applicable to this run).`,
   );
   out.push('');

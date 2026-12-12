@@ -94,7 +94,7 @@ test('every lane is stated, including the ones that never ran', () => {
   const block = planted();
   for (const lane of SUMMARY.lanes) assert.match(block, new RegExp(`\`${lane.lane}\``));
   // `skip` and `filtered` are rendered as the different things they are.
-  assert.match(block, /skipped \(an earlier lane failed\)/);
+  assert.match(block, /skipped \(an earlier lane failed, or its job ended first\)/);
   assert.match(block, /filtered \(not applicable to this run\)/);
 });
 

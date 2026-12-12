@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Run `ci.yml`'s `build` job as NAMED LANES, and write a machine-readable
-// report for each one.
+// Run `ci.yml`'s lane jobs (`build`, `race`, `coverage`) as NAMED LANES, and
+// write a machine-readable report for each one.
 //
 // WHY THIS EXISTS. `agent-iterate-ci.yml` dispatches a fixing agent when CI
 // reds on an agent-managed branch, and its whole diagnosis was
@@ -26,7 +26,10 @@
 //
 // A WRAPPER, NOT A REPLACEMENT. Every `run:` below is the literal command the
 // `ci.yml` step it replaced ran (`modernize`, added later, replaced no step and
-// runs the same `make verify-modernize` that `make verify` does). That is
+// runs the same `make verify-modernize` that `make verify` does; `test` and
+// `coverage` are the one command that step ran, split in two so the race
+// detector and atomic coverage counters stop multiplying each other's cost —
+// together the two run exactly what it ran). That is
 // deliberate and load-bearing twice over: `review-panel.mjs`'s
 // `MECHANICAL_COVERAGE_NOTE` and `docs/design/agent-command-verbs.md` §4b are
 // an inventory of what CI proves, and both stay true only while this file
@@ -40,6 +43,11 @@
 // a condition of their own would have had to move their `if:` into JavaScript.
 // Run with no arguments it does execute the whole manifest in order, stopping
 // at the first failure, which is what makes it useful locally.
+//
+// THREE JOBS, ONE SUMMARY. In CI the static lanes run in `build` and the two
+// Go test lanes in jobs of their own, in parallel; each job uploads its lane
+// reports, and a `lane-reports` job merges them and runs `--finish` over the
+// whole manifest. Report files are per lane, so the merge cannot collide.
 //
 // FOUR STATES, AND `skip` IS NOT `filtered`:
 //   pass      the lane ran and exited 0
@@ -86,7 +94,9 @@ export const REPORT_DIR = '.ci-reports';
 export const TAIL_BYTES = 16 * 1024;
 
 /**
- * The lanes, in the order `ci.yml`'s `build` job runs them.
+ * The lanes. The static ones are in the order `ci.yml`'s `build` job runs
+ * them; `test` and `coverage` each have a job of their own, `race` and
+ * `coverage`.
  *
  * `run` is a shell script, executed with `bash -e -c`, because that is what a
  * `run:` step is: `codegen-fresh` is multi-command, and re-expressing it as an
@@ -177,9 +187,20 @@ export const LANES = Object.freeze([
   },
   {
     name: 'test',
-    title: 'Integration tests, with the race detector',
+    title: 'Integration tests, with the race detector (no coverage)',
     kind: 'go-test',
-    run: 'go test -tags integration -race -coverpkg=./... -coverprofile=coverage.txt -covermode=atomic -v ./...',
+    run: 'go test -tags integration -race -v ./...',
+  },
+  {
+    // A SEPARATE LANE, AND A SEPARATE JOB, from `test`. Atomic coverage
+    // counters under the race detector cost far more than either alone
+    // (`pkg/document`: 5 s plain, 6 s with coverage, 39 s with `-race`, 174 s
+    // with both), so the two run in parallel instead. `-covermode=atomic`
+    // stays: the tests are concurrent, and without `-race` it is cheap.
+    name: 'coverage',
+    title: 'Integration tests, with coverage (no race detector)',
+    kind: 'go-test',
+    run: 'go test -tags integration -coverpkg=./... -coverprofile=coverage.txt -covermode=atomic -v ./...',
   },
 ]);
 
@@ -426,10 +447,13 @@ export function writeSummary(options = {}) {
  * Run the named lanes in manifest order, writing a report for each, and
  * rewrite the summary afterwards.
  *
- * STOPS AT THE FIRST FAILURE, which is what `ci.yml` does with its steps and
- * therefore what the reports have to describe. Running on would change what
- * CI costs on a red branch, which is a decision about the pipeline and not
- * one this file gets to make on the way past.
+ * STOPS AT THE FIRST FAILURE, which is what a `ci.yml` job does with its
+ * steps and therefore what the reports have to describe. Running on would
+ * change what CI costs on a red branch, which is a decision about the
+ * pipeline and not one this file gets to make on the way past. That holds per
+ * invocation, which in CI means per job: `build`, `race` and `coverage` run in
+ * parallel, so a red `lint` no longer keeps the test jobs from running — a
+ * cost `ci.yml` accepts deliberately in exchange for wall time.
  */
 export async function runLanes({
   dir = REPORT_DIR,
