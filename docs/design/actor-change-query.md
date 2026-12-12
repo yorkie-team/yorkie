@@ -99,25 +99,27 @@ none of them behaves exactly as today.
 message ListChangesRequest {
   string document_key = 1;
   int64 previous_seq = 2;      // exclusive anchor; 0 = start (forward) or latest (backward)
-  int32 page_size = 3;
+  int32 page_size = 3;         // query path: default 100, cap 1000
   bool is_forward = 4;
 
   repeated bytes actor_ids = 5;                       // same encoding as ChangeID.actor_id
-  repeated string client_keys = 6;                    // matched on the server
+  repeated string client_keys = 6;                    // matched on the server; <= 100 filters in total
   google.protobuf.Int64Value expected_epoch = 7;      // fail if the document's epoch differs
   ChangeView view = 8;
 }
 
-// FULL is 0, not _UNSPECIFIED, so existing callers keep today's response.
+// In admin.proto, its only user. UNSPECIFIED returns full changes, so
+// existing callers keep today's response.
 enum ChangeView {
-  CHANGE_VIEW_FULL = 0;
-  CHANGE_VIEW_DIGEST = 1;
+  CHANGE_VIEW_UNSPECIFIED = 0;
+  CHANGE_VIEW_FULL = 1;
+  CHANGE_VIEW_DIGEST = 2;
 }
 
 message ListChangesResponse {
   repeated Change changes = 1;            // filled only for CHANGE_VIEW_FULL
   repeated ChangeDigest digests = 2;      // filled only for CHANGE_VIEW_DIGEST
-  HistoryRange history = 3;
+  HistoryRange history = 3;              // set on every response
   int64 next_seq = 4;                     // anchor for the next page, 0 = no more
 }
 
@@ -128,10 +130,11 @@ message ChangeDigest {
   bytes actor_id = 4;
   string client_key = 5;       // empty when unknown or system
   bool system = 6;             // stamped InitialActorID
-  bool compacted_base = 7;     // the server_seq = 1 change written by compaction
+  bool compacted_base = 7;     // system change at server_seq 1 of a compacted document
   string message = 8;
   google.protobuf.Timestamp created_at = 9;
-  map<string, int32> operation_counts = 10;  // e.g. {"edit": 12, "set": 1}
+  map<string, int32> operation_counts = 10;  // keys: set, add, move, remove, edit, style,
+                                             // increase, tree_edit, tree_style, array_set
 }
 
 message HistoryRange {
@@ -148,14 +151,17 @@ carries the document's current `history.epoch` and `last_seq`. When
 `ErrEpochMismatch`). The caller learns the new epoch from a request without
 `expected_epoch`. The same check protects paging: a client passes the epoch of
 the first page with every later page, so a compaction between pages fails
-instead of mixing two numberings.
+instead of mixing two numberings. The server also re-reads the epoch after
+the query and fails the same way if a compaction landed in between, so a
+response never labels new-epoch rows with the old epoch.
 
-**Paging.** With filters or the digest view, a page is a limit query, not a
-seq range: changes after (or before) `previous_seq`, sorted by `server_seq`,
-`limit page_size + 1`. `next_seq` is the last returned `server_seq`, or 0 when
-the extra row did not come back. `page_size` defaults to 100 and is capped at
-1000 in this mode. Without filters and with the full view, today's range
-behavior is kept.
+**Paging.** With filters, `expected_epoch` or the digest view, a page is a
+limit query, not a seq range: changes after (or before) `previous_seq`, sorted
+by `server_seq`, `limit page_size + 1`. `next_seq` is the returned
+`server_seq` farthest from `previous_seq` (the highest going forward, the
+lowest going backward), or 0 when the extra row did not come back.
+`page_size` defaults to 100 and is capped at 1000 in this mode. Without any of
+these, today's range behavior is kept.
 
 **Filters.**
 
@@ -167,6 +173,13 @@ behavior is kept.
   document's changes (a distinct scan on the actor index), looks each one up
   in `clients` by `(project_id, _id)`, which is the shard key, and keeps those
   whose `key` matches. IDs with no row are stable actors or deleted clients.
+  These lookups skip the client cache so they do not evict entries push and
+  pull use.
+- A request takes at most 100 actor IDs and client keys together
+  (`ErrTooManyChangeFilters`, `InvalidArgument`). A client-key filter on a
+  document with more than 1000 distinct actors fails with
+  `ErrTooManyActorsToResolve` (`FailedPrecondition`); actor-ID filters still
+  work there. A batched client lookup can lift this cap later.
 - Presence-only changes are skipped on the query path, in both views, so both
   backends return the same pages (MongoDB never stores them).
 
@@ -179,10 +192,15 @@ that need keys pass them as filters.
 
 **Time.** `created_at` is the ObjectID timestamp (second precision). The
 compacted base change keeps the `_id` of the record it replaced, so for it the
-server reports `DocInfo.CompactedAt` instead.
+server reports `DocInfo.CompactedAt` instead. `compacted_base` is inferred as
+"system change at seq 1 of a compacted document"; a system change written to
+seq 1 after a compaction that left no changes (e.g. a revision restore) is
+flagged too.
 
 **Auth.** Unchanged: the Member role, or a project secret key, which counts as
-Admin.
+Admin. This is the first admin RPC that returns client keys, so Members can
+now see which keys edited a document. Keys are identifiers, not secrets, but
+apps that put personal data in keys (`user:<email>`) should prefer opaque IDs.
 
 ### Agent review flow
 
@@ -204,8 +222,8 @@ Admin.
 
 ### SDK and tooling surface
 
-- Go admin client: `ListChanges` options for actors, client keys, expected
-  epoch and view.
+- Go admin client: `ListChangeDigests(project, doc, ListChangeDigestsOptions)`
+  returning a `ChangeDigestPage`, digest view only.
 - CLI: `yorkie document changes <project> <doc> --client-key
   agent:summarizer --previous-seq 120 --forward --epoch 3`, always in the
   digest view.
@@ -267,6 +285,7 @@ as unknown instead of failing.
 | Compaction renumbers `server_seq` and erases per-actor history | Anchors carry an epoch; `ErrHistoryCompacted` on mismatch, including between pages |
 | #2295 removes `FindLatestChangeInfoByActor` and the actor index looks unused | Make `ListChanges` the index's reader before #2295 lands, and note in #2295 that the index must stay |
 | Many session rows per key for agents that reactivate on every run | Resolve keys from the document's distinct actors and look clients up by shard key, so cost follows actors on the document, not sessions in the project |
+| Unbounded filters or a document with very many actors make one request expensive | At most 100 filters per request; client-key resolution refuses documents with more than 1000 distinct actors; lookups skip the client cache |
 | Documents that stay attached are never compacted, so ranges can be long | Limit-based paging with a capped `page_size`; the digest view decodes operations only to count them; the diff range is capped |
 | Replaying large documents for diffs is expensive | Diff is a separate call with a range cap; cache builds by `server_seq` later if needed |
 | Presence-only changes differ between backends | Skip them on the query path |
@@ -280,6 +299,7 @@ as unknown instead of failing.
 | Limit-based paging with `next_seq` = last returned seq | A filtered page cannot be computed from seq arithmetic, and presence-only changes leave gaps in stored seqs |
 | Resolve client keys from the document's actors | No new index on `clients`, whose shard key is `(project_id, _id)` |
 | Actor IDs as `bytes` | Matches `ChangeID.actor_id`; the CLI converts hex |
+| `ChangeView` with `UNSPECIFIED = 0` treated as full | Follows the `_UNSPECIFIED` convention of newer enums while keeping old callers on the full view; changing the zero value later would break the wire format |
 | Time from the ObjectID instead of a new `created_at` | No schema change or backfill; second precision is enough for review |
 | Backend anchor from `ListChanges` instead of a revision | Works with only a secret key; revisions have no `server_seq` today and admins cannot create them |
 | Diff computed on the server by replay | Only the server has the full log and builds at any `server_seq`; a client only sees state since it attached |

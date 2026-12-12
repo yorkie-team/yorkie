@@ -38,54 +38,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ChangeView selects how ListChanges returns changes. FULL is 0, not an
-// _UNSPECIFIED value, so existing callers keep today's response.
-type ChangeView int32
-
-const (
-	ChangeView_CHANGE_VIEW_FULL   ChangeView = 0
-	ChangeView_CHANGE_VIEW_DIGEST ChangeView = 1
-)
-
-// Enum value maps for ChangeView.
-var (
-	ChangeView_name = map[int32]string{
-		0: "CHANGE_VIEW_FULL",
-		1: "CHANGE_VIEW_DIGEST",
-	}
-	ChangeView_value = map[string]int32{
-		"CHANGE_VIEW_FULL":   0,
-		"CHANGE_VIEW_DIGEST": 1,
-	}
-)
-
-func (x ChangeView) Enum() *ChangeView {
-	p := new(ChangeView)
-	*p = x
-	return p
-}
-
-func (x ChangeView) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (ChangeView) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[0].Descriptor()
-}
-
-func (ChangeView) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[0]
-}
-
-func (x ChangeView) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use ChangeView.Descriptor instead.
-func (ChangeView) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{0}
-}
-
 // RestoreMode selects the identity-preserving path. RESTORE_MODE_UNSPECIFIED
 // means an ordinary edit (no restore semantics), keeping forward edits
 // unchanged on the wire.
@@ -136,11 +88,11 @@ func (x RestoreMode) String() string {
 }
 
 func (RestoreMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[1].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[0].Descriptor()
 }
 
 func (RestoreMode) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[1]
+	return &file_yorkie_v1_resources_proto_enumTypes[0]
 }
 
 func (x RestoreMode) Number() protoreflect.EnumNumber {
@@ -149,7 +101,7 @@ func (x RestoreMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RestoreMode.Descriptor instead.
 func (RestoreMode) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{1}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{0}
 }
 
 type ValueType int32
@@ -221,11 +173,11 @@ func (x ValueType) String() string {
 }
 
 func (ValueType) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[2].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[1].Descriptor()
 }
 
 func (ValueType) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[2]
+	return &file_yorkie_v1_resources_proto_enumTypes[1]
 }
 
 func (x ValueType) Number() protoreflect.EnumNumber {
@@ -234,7 +186,7 @@ func (x ValueType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ValueType.Descriptor instead.
 func (ValueType) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{2}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{1}
 }
 
 type DocEventType int32
@@ -273,11 +225,11 @@ func (x DocEventType) String() string {
 }
 
 func (DocEventType) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[3].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[2].Descriptor()
 }
 
 func (DocEventType) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[3]
+	return &file_yorkie_v1_resources_proto_enumTypes[2]
 }
 
 func (x DocEventType) Number() protoreflect.EnumNumber {
@@ -286,7 +238,7 @@ func (x DocEventType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DocEventType.Descriptor instead.
 func (DocEventType) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{3}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{2}
 }
 
 type PresenceChange_ChangeType int32
@@ -334,11 +286,11 @@ func (x PresenceChange_ChangeType) String() string {
 }
 
 func (PresenceChange_ChangeType) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[4].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[3].Descriptor()
 }
 
 func (PresenceChange_ChangeType) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[4]
+	return &file_yorkie_v1_resources_proto_enumTypes[3]
 }
 
 func (x PresenceChange_ChangeType) Number() protoreflect.EnumNumber {
@@ -383,11 +335,11 @@ func (x ChannelEvent_Type) String() string {
 }
 
 func (ChannelEvent_Type) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[5].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[4].Descriptor()
 }
 
 func (ChannelEvent_Type) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[5]
+	return &file_yorkie_v1_resources_proto_enumTypes[4]
 }
 
 func (x ChannelEvent_Type) Number() protoreflect.EnumNumber {
@@ -657,17 +609,21 @@ type ChangeDigest struct {
 	Lamport   int64                  `protobuf:"varint,3,opt,name=lamport,proto3" json:"lamport,omitempty"`
 	ActorId   []byte                 `protobuf:"bytes,4,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
 	// client_key is the key of the client the actor belongs to, or empty when
-	// it is unknown or the change is a system change.
+	// it is unknown or the change is a system change. A client key identifies
+	// whoever activated a client with it, not an authenticated person.
 	ClientKey string `protobuf:"bytes,5,opt,name=client_key,json=clientKey,proto3" json:"client_key,omitempty"`
 	// system is true when the change is stamped with the initial actor: a
 	// server-side write, a revision restore, compaction, or a client that
 	// skipped SetActor.
 	System bool `protobuf:"varint,6,opt,name=system,proto3" json:"system,omitempty"`
-	// compacted_base is true for the change compaction writes at server_seq 1.
+	// compacted_base is true for a system change at server_seq 1 of a
+	// compacted document, which is normally the change compaction writes.
 	CompactedBase bool                   `protobuf:"varint,7,opt,name=compacted_base,json=compactedBase,proto3" json:"compacted_base,omitempty"`
 	Message       string                 `protobuf:"bytes,8,opt,name=message,proto3" json:"message,omitempty"`
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// operation_counts counts the change's operations by type, e.g. "edit".
+	// operation_counts counts the change's operations by type. Keys are the
+	// Operation body names: set, add, move, remove, edit, style, increase,
+	// tree_edit, tree_style and array_set.
 	OperationCounts map[string]int32 `protobuf:"bytes,10,rep,name=operation_counts,json=operationCounts,proto3" json:"operation_counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -5996,11 +5952,7 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1a\n" +
 	"\bsnapshot\x18\x04 \x01(\tR\bsnapshot\x129\n" +
 	"\n" +
-	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt*:\n" +
-	"\n" +
-	"ChangeView\x12\x14\n" +
-	"\x10CHANGE_VIEW_FULL\x10\x00\x12\x16\n" +
-	"\x12CHANGE_VIEW_DIGEST\x10\x01*c\n" +
+	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt*c\n" +
 	"\vRestoreMode\x12\x1c\n" +
 	"\x18RESTORE_MODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RESTORE_MODE_RESTORE\x10\x01\x12\x1c\n" +
@@ -6041,305 +5993,304 @@ func file_yorkie_v1_resources_proto_rawDescGZIP() []byte {
 	return file_yorkie_v1_resources_proto_rawDescData
 }
 
-var file_yorkie_v1_resources_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_yorkie_v1_resources_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_yorkie_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_yorkie_v1_resources_proto_goTypes = []any{
-	(ChangeView)(0),                // 0: yorkie.v1.ChangeView
-	(RestoreMode)(0),               // 1: yorkie.v1.RestoreMode
-	(ValueType)(0),                 // 2: yorkie.v1.ValueType
-	(DocEventType)(0),              // 3: yorkie.v1.DocEventType
-	(PresenceChange_ChangeType)(0), // 4: yorkie.v1.PresenceChange.ChangeType
-	(ChannelEvent_Type)(0),         // 5: yorkie.v1.ChannelEvent.Type
-	(*Snapshot)(nil),               // 6: yorkie.v1.Snapshot
-	(*ChangePack)(nil),             // 7: yorkie.v1.ChangePack
-	(*Change)(nil),                 // 8: yorkie.v1.Change
-	(*ChangeDigest)(nil),           // 9: yorkie.v1.ChangeDigest
-	(*HistoryRange)(nil),           // 10: yorkie.v1.HistoryRange
-	(*ChangeID)(nil),               // 11: yorkie.v1.ChangeID
-	(*VersionVector)(nil),          // 12: yorkie.v1.VersionVector
-	(*Operation)(nil),              // 13: yorkie.v1.Operation
-	(*JSONElementSimple)(nil),      // 14: yorkie.v1.JSONElementSimple
-	(*JSONElement)(nil),            // 15: yorkie.v1.JSONElement
-	(*RHTNode)(nil),                // 16: yorkie.v1.RHTNode
-	(*RGANode)(nil),                // 17: yorkie.v1.RGANode
-	(*NodeAttr)(nil),               // 18: yorkie.v1.NodeAttr
-	(*TextNode)(nil),               // 19: yorkie.v1.TextNode
-	(*TextNodeID)(nil),             // 20: yorkie.v1.TextNodeID
-	(*TreeNode)(nil),               // 21: yorkie.v1.TreeNode
-	(*TreeNodes)(nil),              // 22: yorkie.v1.TreeNodes
-	(*TreeNodeID)(nil),             // 23: yorkie.v1.TreeNodeID
-	(*TreePos)(nil),                // 24: yorkie.v1.TreePos
-	(*User)(nil),                   // 25: yorkie.v1.User
-	(*Member)(nil),                 // 26: yorkie.v1.Member
-	(*Project)(nil),                // 27: yorkie.v1.Project
-	(*MetricPoint)(nil),            // 28: yorkie.v1.MetricPoint
-	(*UpdatableProjectFields)(nil), // 29: yorkie.v1.UpdatableProjectFields
-	(*DocumentSummary)(nil),        // 30: yorkie.v1.DocumentSummary
-	(*PresenceChange)(nil),         // 31: yorkie.v1.PresenceChange
-	(*Presence)(nil),               // 32: yorkie.v1.Presence
-	(*ChannelSummary)(nil),         // 33: yorkie.v1.ChannelSummary
-	(*Checkpoint)(nil),             // 34: yorkie.v1.Checkpoint
-	(*TextNodePos)(nil),            // 35: yorkie.v1.TextNodePos
-	(*RestoreSpan)(nil),            // 36: yorkie.v1.RestoreSpan
-	(*TreeRestoreSpan)(nil),        // 37: yorkie.v1.TreeRestoreSpan
-	(*TimeTicket)(nil),             // 38: yorkie.v1.TimeTicket
-	(*DocEventBody)(nil),           // 39: yorkie.v1.DocEventBody
-	(*DocEvent)(nil),               // 40: yorkie.v1.DocEvent
-	(*ChannelEvent)(nil),           // 41: yorkie.v1.ChannelEvent
-	(*DataSize)(nil),               // 42: yorkie.v1.DataSize
-	(*DocSize)(nil),                // 43: yorkie.v1.DocSize
-	(*Schema)(nil),                 // 44: yorkie.v1.Schema
-	(*TreeNodeRule)(nil),           // 45: yorkie.v1.TreeNodeRule
-	(*Rule)(nil),                   // 46: yorkie.v1.Rule
-	(*RevisionSummary)(nil),        // 47: yorkie.v1.RevisionSummary
-	nil,                            // 48: yorkie.v1.Snapshot.PresencesEntry
-	nil,                            // 49: yorkie.v1.ChangeDigest.OperationCountsEntry
-	nil,                            // 50: yorkie.v1.VersionVector.VectorEntry
-	(*Operation_Set)(nil),          // 51: yorkie.v1.Operation.Set
-	(*Operation_Add)(nil),          // 52: yorkie.v1.Operation.Add
-	(*Operation_Move)(nil),         // 53: yorkie.v1.Operation.Move
-	(*Operation_Remove)(nil),       // 54: yorkie.v1.Operation.Remove
-	(*Operation_Edit)(nil),         // 55: yorkie.v1.Operation.Edit
-	(*Operation_Style)(nil),        // 56: yorkie.v1.Operation.Style
-	(*Operation_Increase)(nil),     // 57: yorkie.v1.Operation.Increase
-	(*Operation_TreeEdit)(nil),     // 58: yorkie.v1.Operation.TreeEdit
-	(*Operation_TreeStyle)(nil),    // 59: yorkie.v1.Operation.TreeStyle
-	(*Operation_ArraySet)(nil),     // 60: yorkie.v1.Operation.ArraySet
-	nil,                            // 61: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
-	nil,                            // 62: yorkie.v1.Operation.Edit.AttributesEntry
-	nil,                            // 63: yorkie.v1.Operation.Style.AttributesEntry
-	nil,                            // 64: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
-	nil,                            // 65: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
-	nil,                            // 66: yorkie.v1.Operation.TreeStyle.AttributesEntry
-	nil,                            // 67: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
-	(*JSONElement_JSONObject)(nil), // 68: yorkie.v1.JSONElement.JSONObject
-	(*JSONElement_JSONArray)(nil),  // 69: yorkie.v1.JSONElement.JSONArray
-	(*JSONElement_Primitive)(nil),  // 70: yorkie.v1.JSONElement.Primitive
-	(*JSONElement_Text)(nil),       // 71: yorkie.v1.JSONElement.Text
-	(*JSONElement_Counter)(nil),    // 72: yorkie.v1.JSONElement.Counter
-	(*JSONElement_Tree)(nil),       // 73: yorkie.v1.JSONElement.Tree
-	nil,                            // 74: yorkie.v1.TextNode.AttributesEntry
-	nil,                            // 75: yorkie.v1.TreeNode.AttributesEntry
-	(*UpdatableProjectFields_AuthWebhookMethods)(nil), // 76: yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
-	(*UpdatableProjectFields_EventWebhookEvents)(nil), // 77: yorkie.v1.UpdatableProjectFields.EventWebhookEvents
-	(*UpdatableProjectFields_AllowedOrigins)(nil),     // 78: yorkie.v1.UpdatableProjectFields.AllowedOrigins
-	nil,                            // 79: yorkie.v1.DocumentSummary.PresencesEntry
-	nil,                            // 80: yorkie.v1.Presence.DataEntry
-	nil,                            // 81: yorkie.v1.RestoreSpan.AttributesEntry
-	nil,                            // 82: yorkie.v1.TreeRestoreSpan.AttributesEntry
-	(*timestamppb.Timestamp)(nil),  // 83: google.protobuf.Timestamp
-	(*wrapperspb.StringValue)(nil), // 84: google.protobuf.StringValue
-	(*wrapperspb.UInt64Value)(nil), // 85: google.protobuf.UInt64Value
-	(*wrapperspb.Int64Value)(nil),  // 86: google.protobuf.Int64Value
-	(*wrapperspb.Int32Value)(nil),  // 87: google.protobuf.Int32Value
-	(*wrapperspb.BoolValue)(nil),   // 88: google.protobuf.BoolValue
+	(RestoreMode)(0),               // 0: yorkie.v1.RestoreMode
+	(ValueType)(0),                 // 1: yorkie.v1.ValueType
+	(DocEventType)(0),              // 2: yorkie.v1.DocEventType
+	(PresenceChange_ChangeType)(0), // 3: yorkie.v1.PresenceChange.ChangeType
+	(ChannelEvent_Type)(0),         // 4: yorkie.v1.ChannelEvent.Type
+	(*Snapshot)(nil),               // 5: yorkie.v1.Snapshot
+	(*ChangePack)(nil),             // 6: yorkie.v1.ChangePack
+	(*Change)(nil),                 // 7: yorkie.v1.Change
+	(*ChangeDigest)(nil),           // 8: yorkie.v1.ChangeDigest
+	(*HistoryRange)(nil),           // 9: yorkie.v1.HistoryRange
+	(*ChangeID)(nil),               // 10: yorkie.v1.ChangeID
+	(*VersionVector)(nil),          // 11: yorkie.v1.VersionVector
+	(*Operation)(nil),              // 12: yorkie.v1.Operation
+	(*JSONElementSimple)(nil),      // 13: yorkie.v1.JSONElementSimple
+	(*JSONElement)(nil),            // 14: yorkie.v1.JSONElement
+	(*RHTNode)(nil),                // 15: yorkie.v1.RHTNode
+	(*RGANode)(nil),                // 16: yorkie.v1.RGANode
+	(*NodeAttr)(nil),               // 17: yorkie.v1.NodeAttr
+	(*TextNode)(nil),               // 18: yorkie.v1.TextNode
+	(*TextNodeID)(nil),             // 19: yorkie.v1.TextNodeID
+	(*TreeNode)(nil),               // 20: yorkie.v1.TreeNode
+	(*TreeNodes)(nil),              // 21: yorkie.v1.TreeNodes
+	(*TreeNodeID)(nil),             // 22: yorkie.v1.TreeNodeID
+	(*TreePos)(nil),                // 23: yorkie.v1.TreePos
+	(*User)(nil),                   // 24: yorkie.v1.User
+	(*Member)(nil),                 // 25: yorkie.v1.Member
+	(*Project)(nil),                // 26: yorkie.v1.Project
+	(*MetricPoint)(nil),            // 27: yorkie.v1.MetricPoint
+	(*UpdatableProjectFields)(nil), // 28: yorkie.v1.UpdatableProjectFields
+	(*DocumentSummary)(nil),        // 29: yorkie.v1.DocumentSummary
+	(*PresenceChange)(nil),         // 30: yorkie.v1.PresenceChange
+	(*Presence)(nil),               // 31: yorkie.v1.Presence
+	(*ChannelSummary)(nil),         // 32: yorkie.v1.ChannelSummary
+	(*Checkpoint)(nil),             // 33: yorkie.v1.Checkpoint
+	(*TextNodePos)(nil),            // 34: yorkie.v1.TextNodePos
+	(*RestoreSpan)(nil),            // 35: yorkie.v1.RestoreSpan
+	(*TreeRestoreSpan)(nil),        // 36: yorkie.v1.TreeRestoreSpan
+	(*TimeTicket)(nil),             // 37: yorkie.v1.TimeTicket
+	(*DocEventBody)(nil),           // 38: yorkie.v1.DocEventBody
+	(*DocEvent)(nil),               // 39: yorkie.v1.DocEvent
+	(*ChannelEvent)(nil),           // 40: yorkie.v1.ChannelEvent
+	(*DataSize)(nil),               // 41: yorkie.v1.DataSize
+	(*DocSize)(nil),                // 42: yorkie.v1.DocSize
+	(*Schema)(nil),                 // 43: yorkie.v1.Schema
+	(*TreeNodeRule)(nil),           // 44: yorkie.v1.TreeNodeRule
+	(*Rule)(nil),                   // 45: yorkie.v1.Rule
+	(*RevisionSummary)(nil),        // 46: yorkie.v1.RevisionSummary
+	nil,                            // 47: yorkie.v1.Snapshot.PresencesEntry
+	nil,                            // 48: yorkie.v1.ChangeDigest.OperationCountsEntry
+	nil,                            // 49: yorkie.v1.VersionVector.VectorEntry
+	(*Operation_Set)(nil),          // 50: yorkie.v1.Operation.Set
+	(*Operation_Add)(nil),          // 51: yorkie.v1.Operation.Add
+	(*Operation_Move)(nil),         // 52: yorkie.v1.Operation.Move
+	(*Operation_Remove)(nil),       // 53: yorkie.v1.Operation.Remove
+	(*Operation_Edit)(nil),         // 54: yorkie.v1.Operation.Edit
+	(*Operation_Style)(nil),        // 55: yorkie.v1.Operation.Style
+	(*Operation_Increase)(nil),     // 56: yorkie.v1.Operation.Increase
+	(*Operation_TreeEdit)(nil),     // 57: yorkie.v1.Operation.TreeEdit
+	(*Operation_TreeStyle)(nil),    // 58: yorkie.v1.Operation.TreeStyle
+	(*Operation_ArraySet)(nil),     // 59: yorkie.v1.Operation.ArraySet
+	nil,                            // 60: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
+	nil,                            // 61: yorkie.v1.Operation.Edit.AttributesEntry
+	nil,                            // 62: yorkie.v1.Operation.Style.AttributesEntry
+	nil,                            // 63: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
+	nil,                            // 64: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
+	nil,                            // 65: yorkie.v1.Operation.TreeStyle.AttributesEntry
+	nil,                            // 66: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
+	(*JSONElement_JSONObject)(nil), // 67: yorkie.v1.JSONElement.JSONObject
+	(*JSONElement_JSONArray)(nil),  // 68: yorkie.v1.JSONElement.JSONArray
+	(*JSONElement_Primitive)(nil),  // 69: yorkie.v1.JSONElement.Primitive
+	(*JSONElement_Text)(nil),       // 70: yorkie.v1.JSONElement.Text
+	(*JSONElement_Counter)(nil),    // 71: yorkie.v1.JSONElement.Counter
+	(*JSONElement_Tree)(nil),       // 72: yorkie.v1.JSONElement.Tree
+	nil,                            // 73: yorkie.v1.TextNode.AttributesEntry
+	nil,                            // 74: yorkie.v1.TreeNode.AttributesEntry
+	(*UpdatableProjectFields_AuthWebhookMethods)(nil), // 75: yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
+	(*UpdatableProjectFields_EventWebhookEvents)(nil), // 76: yorkie.v1.UpdatableProjectFields.EventWebhookEvents
+	(*UpdatableProjectFields_AllowedOrigins)(nil),     // 77: yorkie.v1.UpdatableProjectFields.AllowedOrigins
+	nil,                            // 78: yorkie.v1.DocumentSummary.PresencesEntry
+	nil,                            // 79: yorkie.v1.Presence.DataEntry
+	nil,                            // 80: yorkie.v1.RestoreSpan.AttributesEntry
+	nil,                            // 81: yorkie.v1.TreeRestoreSpan.AttributesEntry
+	(*timestamppb.Timestamp)(nil),  // 82: google.protobuf.Timestamp
+	(*wrapperspb.StringValue)(nil), // 83: google.protobuf.StringValue
+	(*wrapperspb.UInt64Value)(nil), // 84: google.protobuf.UInt64Value
+	(*wrapperspb.Int64Value)(nil),  // 85: google.protobuf.Int64Value
+	(*wrapperspb.Int32Value)(nil),  // 86: google.protobuf.Int32Value
+	(*wrapperspb.BoolValue)(nil),   // 87: google.protobuf.BoolValue
 }
 var file_yorkie_v1_resources_proto_depIdxs = []int32{
-	15,  // 0: yorkie.v1.Snapshot.root:type_name -> yorkie.v1.JSONElement
-	48,  // 1: yorkie.v1.Snapshot.presences:type_name -> yorkie.v1.Snapshot.PresencesEntry
-	34,  // 2: yorkie.v1.ChangePack.checkpoint:type_name -> yorkie.v1.Checkpoint
-	8,   // 3: yorkie.v1.ChangePack.changes:type_name -> yorkie.v1.Change
-	38,  // 4: yorkie.v1.ChangePack.min_synced_ticket:type_name -> yorkie.v1.TimeTicket
-	12,  // 5: yorkie.v1.ChangePack.version_vector:type_name -> yorkie.v1.VersionVector
-	11,  // 6: yorkie.v1.Change.id:type_name -> yorkie.v1.ChangeID
-	13,  // 7: yorkie.v1.Change.operations:type_name -> yorkie.v1.Operation
-	31,  // 8: yorkie.v1.Change.presence_change:type_name -> yorkie.v1.PresenceChange
-	83,  // 9: yorkie.v1.ChangeDigest.created_at:type_name -> google.protobuf.Timestamp
-	49,  // 10: yorkie.v1.ChangeDigest.operation_counts:type_name -> yorkie.v1.ChangeDigest.OperationCountsEntry
-	83,  // 11: yorkie.v1.HistoryRange.compacted_at:type_name -> google.protobuf.Timestamp
-	12,  // 12: yorkie.v1.ChangeID.version_vector:type_name -> yorkie.v1.VersionVector
-	50,  // 13: yorkie.v1.VersionVector.vector:type_name -> yorkie.v1.VersionVector.VectorEntry
-	51,  // 14: yorkie.v1.Operation.set:type_name -> yorkie.v1.Operation.Set
-	52,  // 15: yorkie.v1.Operation.add:type_name -> yorkie.v1.Operation.Add
-	53,  // 16: yorkie.v1.Operation.move:type_name -> yorkie.v1.Operation.Move
-	54,  // 17: yorkie.v1.Operation.remove:type_name -> yorkie.v1.Operation.Remove
-	55,  // 18: yorkie.v1.Operation.edit:type_name -> yorkie.v1.Operation.Edit
-	56,  // 19: yorkie.v1.Operation.style:type_name -> yorkie.v1.Operation.Style
-	57,  // 20: yorkie.v1.Operation.increase:type_name -> yorkie.v1.Operation.Increase
-	58,  // 21: yorkie.v1.Operation.tree_edit:type_name -> yorkie.v1.Operation.TreeEdit
-	59,  // 22: yorkie.v1.Operation.tree_style:type_name -> yorkie.v1.Operation.TreeStyle
-	60,  // 23: yorkie.v1.Operation.array_set:type_name -> yorkie.v1.Operation.ArraySet
-	38,  // 24: yorkie.v1.JSONElementSimple.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 25: yorkie.v1.JSONElementSimple.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 26: yorkie.v1.JSONElementSimple.removed_at:type_name -> yorkie.v1.TimeTicket
-	2,   // 27: yorkie.v1.JSONElementSimple.type:type_name -> yorkie.v1.ValueType
-	68,  // 28: yorkie.v1.JSONElement.json_object:type_name -> yorkie.v1.JSONElement.JSONObject
-	69,  // 29: yorkie.v1.JSONElement.json_array:type_name -> yorkie.v1.JSONElement.JSONArray
-	70,  // 30: yorkie.v1.JSONElement.primitive:type_name -> yorkie.v1.JSONElement.Primitive
-	71,  // 31: yorkie.v1.JSONElement.text:type_name -> yorkie.v1.JSONElement.Text
-	72,  // 32: yorkie.v1.JSONElement.counter:type_name -> yorkie.v1.JSONElement.Counter
-	73,  // 33: yorkie.v1.JSONElement.tree:type_name -> yorkie.v1.JSONElement.Tree
-	15,  // 34: yorkie.v1.RHTNode.element:type_name -> yorkie.v1.JSONElement
-	17,  // 35: yorkie.v1.RGANode.next:type_name -> yorkie.v1.RGANode
-	15,  // 36: yorkie.v1.RGANode.element:type_name -> yorkie.v1.JSONElement
-	38,  // 37: yorkie.v1.RGANode.position_created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 38: yorkie.v1.RGANode.position_moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 39: yorkie.v1.RGANode.position_removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 40: yorkie.v1.NodeAttr.updated_at:type_name -> yorkie.v1.TimeTicket
-	20,  // 41: yorkie.v1.TextNode.id:type_name -> yorkie.v1.TextNodeID
-	38,  // 42: yorkie.v1.TextNode.removed_at:type_name -> yorkie.v1.TimeTicket
-	20,  // 43: yorkie.v1.TextNode.ins_prev_id:type_name -> yorkie.v1.TextNodeID
-	74,  // 44: yorkie.v1.TextNode.attributes:type_name -> yorkie.v1.TextNode.AttributesEntry
-	38,  // 45: yorkie.v1.TextNode.removal_events:type_name -> yorkie.v1.TimeTicket
-	38,  // 46: yorkie.v1.TextNodeID.created_at:type_name -> yorkie.v1.TimeTicket
-	23,  // 47: yorkie.v1.TreeNode.id:type_name -> yorkie.v1.TreeNodeID
-	38,  // 48: yorkie.v1.TreeNode.removed_at:type_name -> yorkie.v1.TimeTicket
-	23,  // 49: yorkie.v1.TreeNode.ins_prev_id:type_name -> yorkie.v1.TreeNodeID
-	23,  // 50: yorkie.v1.TreeNode.ins_next_id:type_name -> yorkie.v1.TreeNodeID
-	75,  // 51: yorkie.v1.TreeNode.attributes:type_name -> yorkie.v1.TreeNode.AttributesEntry
-	23,  // 52: yorkie.v1.TreeNode.merged_from:type_name -> yorkie.v1.TreeNodeID
-	38,  // 53: yorkie.v1.TreeNode.merged_at:type_name -> yorkie.v1.TimeTicket
-	21,  // 54: yorkie.v1.TreeNodes.content:type_name -> yorkie.v1.TreeNode
-	38,  // 55: yorkie.v1.TreeNodeID.created_at:type_name -> yorkie.v1.TimeTicket
-	23,  // 56: yorkie.v1.TreePos.parent_id:type_name -> yorkie.v1.TreeNodeID
-	23,  // 57: yorkie.v1.TreePos.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
-	83,  // 58: yorkie.v1.User.created_at:type_name -> google.protobuf.Timestamp
-	83,  // 59: yorkie.v1.Member.invited_at:type_name -> google.protobuf.Timestamp
-	83,  // 60: yorkie.v1.Project.created_at:type_name -> google.protobuf.Timestamp
-	83,  // 61: yorkie.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
-	84,  // 62: yorkie.v1.UpdatableProjectFields.name:type_name -> google.protobuf.StringValue
-	84,  // 63: yorkie.v1.UpdatableProjectFields.auth_webhook_url:type_name -> google.protobuf.StringValue
-	76,  // 64: yorkie.v1.UpdatableProjectFields.auth_webhook_methods:type_name -> yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
-	85,  // 65: yorkie.v1.UpdatableProjectFields.auth_webhook_max_retries:type_name -> google.protobuf.UInt64Value
-	84,  // 66: yorkie.v1.UpdatableProjectFields.auth_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
-	84,  // 67: yorkie.v1.UpdatableProjectFields.auth_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
-	84,  // 68: yorkie.v1.UpdatableProjectFields.auth_webhook_request_timeout:type_name -> google.protobuf.StringValue
-	84,  // 69: yorkie.v1.UpdatableProjectFields.event_webhook_url:type_name -> google.protobuf.StringValue
-	77,  // 70: yorkie.v1.UpdatableProjectFields.event_webhook_events:type_name -> yorkie.v1.UpdatableProjectFields.EventWebhookEvents
-	85,  // 71: yorkie.v1.UpdatableProjectFields.event_webhook_max_retries:type_name -> google.protobuf.UInt64Value
-	84,  // 72: yorkie.v1.UpdatableProjectFields.event_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
-	84,  // 73: yorkie.v1.UpdatableProjectFields.event_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
-	84,  // 74: yorkie.v1.UpdatableProjectFields.event_webhook_request_timeout:type_name -> google.protobuf.StringValue
-	86,  // 75: yorkie.v1.UpdatableProjectFields.snapshot_threshold:type_name -> google.protobuf.Int64Value
-	86,  // 76: yorkie.v1.UpdatableProjectFields.snapshot_interval:type_name -> google.protobuf.Int64Value
-	84,  // 77: yorkie.v1.UpdatableProjectFields.client_deactivate_threshold:type_name -> google.protobuf.StringValue
-	87,  // 78: yorkie.v1.UpdatableProjectFields.max_subscribers_per_document:type_name -> google.protobuf.Int32Value
-	87,  // 79: yorkie.v1.UpdatableProjectFields.max_attachments_per_document:type_name -> google.protobuf.Int32Value
-	87,  // 80: yorkie.v1.UpdatableProjectFields.max_size_per_document:type_name -> google.protobuf.Int32Value
-	88,  // 81: yorkie.v1.UpdatableProjectFields.remove_on_detach:type_name -> google.protobuf.BoolValue
-	88,  // 82: yorkie.v1.UpdatableProjectFields.auto_revision_enabled:type_name -> google.protobuf.BoolValue
-	84,  // 83: yorkie.v1.UpdatableProjectFields.channel_session_ttl:type_name -> google.protobuf.StringValue
-	84,  // 84: yorkie.v1.UpdatableProjectFields.channel_batch_window:type_name -> google.protobuf.StringValue
-	78,  // 85: yorkie.v1.UpdatableProjectFields.allowed_origins:type_name -> yorkie.v1.UpdatableProjectFields.AllowedOrigins
-	43,  // 86: yorkie.v1.DocumentSummary.document_size:type_name -> yorkie.v1.DocSize
-	79,  // 87: yorkie.v1.DocumentSummary.presences:type_name -> yorkie.v1.DocumentSummary.PresencesEntry
-	83,  // 88: yorkie.v1.DocumentSummary.created_at:type_name -> google.protobuf.Timestamp
-	83,  // 89: yorkie.v1.DocumentSummary.accessed_at:type_name -> google.protobuf.Timestamp
-	83,  // 90: yorkie.v1.DocumentSummary.updated_at:type_name -> google.protobuf.Timestamp
-	4,   // 91: yorkie.v1.PresenceChange.type:type_name -> yorkie.v1.PresenceChange.ChangeType
-	32,  // 92: yorkie.v1.PresenceChange.presence:type_name -> yorkie.v1.Presence
-	80,  // 93: yorkie.v1.Presence.data:type_name -> yorkie.v1.Presence.DataEntry
-	38,  // 94: yorkie.v1.TextNodePos.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 95: yorkie.v1.RestoreSpan.created_at:type_name -> yorkie.v1.TimeTicket
-	81,  // 96: yorkie.v1.RestoreSpan.attributes:type_name -> yorkie.v1.RestoreSpan.AttributesEntry
-	23,  // 97: yorkie.v1.TreeRestoreSpan.id:type_name -> yorkie.v1.TreeNodeID
-	82,  // 98: yorkie.v1.TreeRestoreSpan.attributes:type_name -> yorkie.v1.TreeRestoreSpan.AttributesEntry
-	23,  // 99: yorkie.v1.TreeRestoreSpan.parent_id:type_name -> yorkie.v1.TreeNodeID
-	23,  // 100: yorkie.v1.TreeRestoreSpan.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
-	23,  // 101: yorkie.v1.TreeRestoreSpan.right_sibling_id:type_name -> yorkie.v1.TreeNodeID
-	3,   // 102: yorkie.v1.DocEvent.type:type_name -> yorkie.v1.DocEventType
-	39,  // 103: yorkie.v1.DocEvent.body:type_name -> yorkie.v1.DocEventBody
-	5,   // 104: yorkie.v1.ChannelEvent.type:type_name -> yorkie.v1.ChannelEvent.Type
-	42,  // 105: yorkie.v1.DocSize.live:type_name -> yorkie.v1.DataSize
-	42,  // 106: yorkie.v1.DocSize.gc:type_name -> yorkie.v1.DataSize
-	46,  // 107: yorkie.v1.Schema.rules:type_name -> yorkie.v1.Rule
-	83,  // 108: yorkie.v1.Schema.created_at:type_name -> google.protobuf.Timestamp
-	45,  // 109: yorkie.v1.Rule.tree_nodes:type_name -> yorkie.v1.TreeNodeRule
-	83,  // 110: yorkie.v1.RevisionSummary.created_at:type_name -> google.protobuf.Timestamp
-	32,  // 111: yorkie.v1.Snapshot.PresencesEntry.value:type_name -> yorkie.v1.Presence
-	38,  // 112: yorkie.v1.Operation.Set.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	14,  // 113: yorkie.v1.Operation.Set.value:type_name -> yorkie.v1.JSONElementSimple
-	38,  // 114: yorkie.v1.Operation.Set.executed_at:type_name -> yorkie.v1.TimeTicket
-	1,   // 115: yorkie.v1.Operation.Set.restore_mode:type_name -> yorkie.v1.RestoreMode
-	38,  // 116: yorkie.v1.Operation.Add.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 117: yorkie.v1.Operation.Add.prev_created_at:type_name -> yorkie.v1.TimeTicket
-	14,  // 118: yorkie.v1.Operation.Add.value:type_name -> yorkie.v1.JSONElementSimple
-	38,  // 119: yorkie.v1.Operation.Add.executed_at:type_name -> yorkie.v1.TimeTicket
-	1,   // 120: yorkie.v1.Operation.Add.restore_mode:type_name -> yorkie.v1.RestoreMode
-	38,  // 121: yorkie.v1.Operation.Move.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 122: yorkie.v1.Operation.Move.prev_created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 123: yorkie.v1.Operation.Move.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 124: yorkie.v1.Operation.Move.executed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 125: yorkie.v1.Operation.Remove.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 126: yorkie.v1.Operation.Remove.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 127: yorkie.v1.Operation.Remove.executed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 128: yorkie.v1.Operation.Edit.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 129: yorkie.v1.Operation.Edit.from:type_name -> yorkie.v1.TextNodePos
-	35,  // 130: yorkie.v1.Operation.Edit.to:type_name -> yorkie.v1.TextNodePos
-	61,  // 131: yorkie.v1.Operation.Edit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
-	38,  // 132: yorkie.v1.Operation.Edit.executed_at:type_name -> yorkie.v1.TimeTicket
-	62,  // 133: yorkie.v1.Operation.Edit.attributes:type_name -> yorkie.v1.Operation.Edit.AttributesEntry
-	36,  // 134: yorkie.v1.Operation.Edit.restore_spans:type_name -> yorkie.v1.RestoreSpan
-	1,   // 135: yorkie.v1.Operation.Edit.restore_mode:type_name -> yorkie.v1.RestoreMode
-	36,  // 136: yorkie.v1.Operation.Edit.retombstone_spans:type_name -> yorkie.v1.RestoreSpan
-	38,  // 137: yorkie.v1.Operation.Style.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 138: yorkie.v1.Operation.Style.from:type_name -> yorkie.v1.TextNodePos
-	35,  // 139: yorkie.v1.Operation.Style.to:type_name -> yorkie.v1.TextNodePos
-	63,  // 140: yorkie.v1.Operation.Style.attributes:type_name -> yorkie.v1.Operation.Style.AttributesEntry
-	38,  // 141: yorkie.v1.Operation.Style.executed_at:type_name -> yorkie.v1.TimeTicket
-	64,  // 142: yorkie.v1.Operation.Style.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
-	38,  // 143: yorkie.v1.Operation.Increase.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	14,  // 144: yorkie.v1.Operation.Increase.value:type_name -> yorkie.v1.JSONElementSimple
-	38,  // 145: yorkie.v1.Operation.Increase.executed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 146: yorkie.v1.Operation.TreeEdit.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	24,  // 147: yorkie.v1.Operation.TreeEdit.from:type_name -> yorkie.v1.TreePos
-	24,  // 148: yorkie.v1.Operation.TreeEdit.to:type_name -> yorkie.v1.TreePos
-	65,  // 149: yorkie.v1.Operation.TreeEdit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
-	22,  // 150: yorkie.v1.Operation.TreeEdit.contents:type_name -> yorkie.v1.TreeNodes
-	38,  // 151: yorkie.v1.Operation.TreeEdit.executed_at:type_name -> yorkie.v1.TimeTicket
-	37,  // 152: yorkie.v1.Operation.TreeEdit.restore_spans:type_name -> yorkie.v1.TreeRestoreSpan
-	1,   // 153: yorkie.v1.Operation.TreeEdit.restore_mode:type_name -> yorkie.v1.RestoreMode
-	37,  // 154: yorkie.v1.Operation.TreeEdit.retombstone_spans:type_name -> yorkie.v1.TreeRestoreSpan
-	38,  // 155: yorkie.v1.Operation.TreeEdit.split_tickets:type_name -> yorkie.v1.TimeTicket
-	38,  // 156: yorkie.v1.Operation.TreeStyle.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	24,  // 157: yorkie.v1.Operation.TreeStyle.from:type_name -> yorkie.v1.TreePos
-	24,  // 158: yorkie.v1.Operation.TreeStyle.to:type_name -> yorkie.v1.TreePos
-	66,  // 159: yorkie.v1.Operation.TreeStyle.attributes:type_name -> yorkie.v1.Operation.TreeStyle.AttributesEntry
-	38,  // 160: yorkie.v1.Operation.TreeStyle.executed_at:type_name -> yorkie.v1.TimeTicket
-	67,  // 161: yorkie.v1.Operation.TreeStyle.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
-	38,  // 162: yorkie.v1.Operation.ArraySet.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 163: yorkie.v1.Operation.ArraySet.created_at:type_name -> yorkie.v1.TimeTicket
-	14,  // 164: yorkie.v1.Operation.ArraySet.value:type_name -> yorkie.v1.JSONElementSimple
-	38,  // 165: yorkie.v1.Operation.ArraySet.executed_at:type_name -> yorkie.v1.TimeTicket
-	1,   // 166: yorkie.v1.Operation.ArraySet.restore_mode:type_name -> yorkie.v1.RestoreMode
-	38,  // 167: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	38,  // 168: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	38,  // 169: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	38,  // 170: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	16,  // 171: yorkie.v1.JSONElement.JSONObject.nodes:type_name -> yorkie.v1.RHTNode
-	38,  // 172: yorkie.v1.JSONElement.JSONObject.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 173: yorkie.v1.JSONElement.JSONObject.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 174: yorkie.v1.JSONElement.JSONObject.removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 175: yorkie.v1.JSONElement.JSONObject.revived_at:type_name -> yorkie.v1.TimeTicket
-	17,  // 176: yorkie.v1.JSONElement.JSONArray.nodes:type_name -> yorkie.v1.RGANode
-	38,  // 177: yorkie.v1.JSONElement.JSONArray.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 178: yorkie.v1.JSONElement.JSONArray.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 179: yorkie.v1.JSONElement.JSONArray.removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 180: yorkie.v1.JSONElement.JSONArray.revived_at:type_name -> yorkie.v1.TimeTicket
-	2,   // 181: yorkie.v1.JSONElement.Primitive.type:type_name -> yorkie.v1.ValueType
-	38,  // 182: yorkie.v1.JSONElement.Primitive.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 183: yorkie.v1.JSONElement.Primitive.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 184: yorkie.v1.JSONElement.Primitive.removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 185: yorkie.v1.JSONElement.Primitive.revived_at:type_name -> yorkie.v1.TimeTicket
-	19,  // 186: yorkie.v1.JSONElement.Text.nodes:type_name -> yorkie.v1.TextNode
-	38,  // 187: yorkie.v1.JSONElement.Text.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 188: yorkie.v1.JSONElement.Text.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 189: yorkie.v1.JSONElement.Text.removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 190: yorkie.v1.JSONElement.Text.revived_at:type_name -> yorkie.v1.TimeTicket
-	2,   // 191: yorkie.v1.JSONElement.Counter.type:type_name -> yorkie.v1.ValueType
-	38,  // 192: yorkie.v1.JSONElement.Counter.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 193: yorkie.v1.JSONElement.Counter.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 194: yorkie.v1.JSONElement.Counter.removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 195: yorkie.v1.JSONElement.Counter.revived_at:type_name -> yorkie.v1.TimeTicket
-	21,  // 196: yorkie.v1.JSONElement.Tree.nodes:type_name -> yorkie.v1.TreeNode
-	38,  // 197: yorkie.v1.JSONElement.Tree.created_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 198: yorkie.v1.JSONElement.Tree.moved_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 199: yorkie.v1.JSONElement.Tree.removed_at:type_name -> yorkie.v1.TimeTicket
-	38,  // 200: yorkie.v1.JSONElement.Tree.revived_at:type_name -> yorkie.v1.TimeTicket
-	18,  // 201: yorkie.v1.TextNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	18,  // 202: yorkie.v1.TreeNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	32,  // 203: yorkie.v1.DocumentSummary.PresencesEntry.value:type_name -> yorkie.v1.Presence
-	18,  // 204: yorkie.v1.TreeRestoreSpan.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	14,  // 0: yorkie.v1.Snapshot.root:type_name -> yorkie.v1.JSONElement
+	47,  // 1: yorkie.v1.Snapshot.presences:type_name -> yorkie.v1.Snapshot.PresencesEntry
+	33,  // 2: yorkie.v1.ChangePack.checkpoint:type_name -> yorkie.v1.Checkpoint
+	7,   // 3: yorkie.v1.ChangePack.changes:type_name -> yorkie.v1.Change
+	37,  // 4: yorkie.v1.ChangePack.min_synced_ticket:type_name -> yorkie.v1.TimeTicket
+	11,  // 5: yorkie.v1.ChangePack.version_vector:type_name -> yorkie.v1.VersionVector
+	10,  // 6: yorkie.v1.Change.id:type_name -> yorkie.v1.ChangeID
+	12,  // 7: yorkie.v1.Change.operations:type_name -> yorkie.v1.Operation
+	30,  // 8: yorkie.v1.Change.presence_change:type_name -> yorkie.v1.PresenceChange
+	82,  // 9: yorkie.v1.ChangeDigest.created_at:type_name -> google.protobuf.Timestamp
+	48,  // 10: yorkie.v1.ChangeDigest.operation_counts:type_name -> yorkie.v1.ChangeDigest.OperationCountsEntry
+	82,  // 11: yorkie.v1.HistoryRange.compacted_at:type_name -> google.protobuf.Timestamp
+	11,  // 12: yorkie.v1.ChangeID.version_vector:type_name -> yorkie.v1.VersionVector
+	49,  // 13: yorkie.v1.VersionVector.vector:type_name -> yorkie.v1.VersionVector.VectorEntry
+	50,  // 14: yorkie.v1.Operation.set:type_name -> yorkie.v1.Operation.Set
+	51,  // 15: yorkie.v1.Operation.add:type_name -> yorkie.v1.Operation.Add
+	52,  // 16: yorkie.v1.Operation.move:type_name -> yorkie.v1.Operation.Move
+	53,  // 17: yorkie.v1.Operation.remove:type_name -> yorkie.v1.Operation.Remove
+	54,  // 18: yorkie.v1.Operation.edit:type_name -> yorkie.v1.Operation.Edit
+	55,  // 19: yorkie.v1.Operation.style:type_name -> yorkie.v1.Operation.Style
+	56,  // 20: yorkie.v1.Operation.increase:type_name -> yorkie.v1.Operation.Increase
+	57,  // 21: yorkie.v1.Operation.tree_edit:type_name -> yorkie.v1.Operation.TreeEdit
+	58,  // 22: yorkie.v1.Operation.tree_style:type_name -> yorkie.v1.Operation.TreeStyle
+	59,  // 23: yorkie.v1.Operation.array_set:type_name -> yorkie.v1.Operation.ArraySet
+	37,  // 24: yorkie.v1.JSONElementSimple.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 25: yorkie.v1.JSONElementSimple.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 26: yorkie.v1.JSONElementSimple.removed_at:type_name -> yorkie.v1.TimeTicket
+	1,   // 27: yorkie.v1.JSONElementSimple.type:type_name -> yorkie.v1.ValueType
+	67,  // 28: yorkie.v1.JSONElement.json_object:type_name -> yorkie.v1.JSONElement.JSONObject
+	68,  // 29: yorkie.v1.JSONElement.json_array:type_name -> yorkie.v1.JSONElement.JSONArray
+	69,  // 30: yorkie.v1.JSONElement.primitive:type_name -> yorkie.v1.JSONElement.Primitive
+	70,  // 31: yorkie.v1.JSONElement.text:type_name -> yorkie.v1.JSONElement.Text
+	71,  // 32: yorkie.v1.JSONElement.counter:type_name -> yorkie.v1.JSONElement.Counter
+	72,  // 33: yorkie.v1.JSONElement.tree:type_name -> yorkie.v1.JSONElement.Tree
+	14,  // 34: yorkie.v1.RHTNode.element:type_name -> yorkie.v1.JSONElement
+	16,  // 35: yorkie.v1.RGANode.next:type_name -> yorkie.v1.RGANode
+	14,  // 36: yorkie.v1.RGANode.element:type_name -> yorkie.v1.JSONElement
+	37,  // 37: yorkie.v1.RGANode.position_created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 38: yorkie.v1.RGANode.position_moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 39: yorkie.v1.RGANode.position_removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 40: yorkie.v1.NodeAttr.updated_at:type_name -> yorkie.v1.TimeTicket
+	19,  // 41: yorkie.v1.TextNode.id:type_name -> yorkie.v1.TextNodeID
+	37,  // 42: yorkie.v1.TextNode.removed_at:type_name -> yorkie.v1.TimeTicket
+	19,  // 43: yorkie.v1.TextNode.ins_prev_id:type_name -> yorkie.v1.TextNodeID
+	73,  // 44: yorkie.v1.TextNode.attributes:type_name -> yorkie.v1.TextNode.AttributesEntry
+	37,  // 45: yorkie.v1.TextNode.removal_events:type_name -> yorkie.v1.TimeTicket
+	37,  // 46: yorkie.v1.TextNodeID.created_at:type_name -> yorkie.v1.TimeTicket
+	22,  // 47: yorkie.v1.TreeNode.id:type_name -> yorkie.v1.TreeNodeID
+	37,  // 48: yorkie.v1.TreeNode.removed_at:type_name -> yorkie.v1.TimeTicket
+	22,  // 49: yorkie.v1.TreeNode.ins_prev_id:type_name -> yorkie.v1.TreeNodeID
+	22,  // 50: yorkie.v1.TreeNode.ins_next_id:type_name -> yorkie.v1.TreeNodeID
+	74,  // 51: yorkie.v1.TreeNode.attributes:type_name -> yorkie.v1.TreeNode.AttributesEntry
+	22,  // 52: yorkie.v1.TreeNode.merged_from:type_name -> yorkie.v1.TreeNodeID
+	37,  // 53: yorkie.v1.TreeNode.merged_at:type_name -> yorkie.v1.TimeTicket
+	20,  // 54: yorkie.v1.TreeNodes.content:type_name -> yorkie.v1.TreeNode
+	37,  // 55: yorkie.v1.TreeNodeID.created_at:type_name -> yorkie.v1.TimeTicket
+	22,  // 56: yorkie.v1.TreePos.parent_id:type_name -> yorkie.v1.TreeNodeID
+	22,  // 57: yorkie.v1.TreePos.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
+	82,  // 58: yorkie.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	82,  // 59: yorkie.v1.Member.invited_at:type_name -> google.protobuf.Timestamp
+	82,  // 60: yorkie.v1.Project.created_at:type_name -> google.protobuf.Timestamp
+	82,  // 61: yorkie.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
+	83,  // 62: yorkie.v1.UpdatableProjectFields.name:type_name -> google.protobuf.StringValue
+	83,  // 63: yorkie.v1.UpdatableProjectFields.auth_webhook_url:type_name -> google.protobuf.StringValue
+	75,  // 64: yorkie.v1.UpdatableProjectFields.auth_webhook_methods:type_name -> yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
+	84,  // 65: yorkie.v1.UpdatableProjectFields.auth_webhook_max_retries:type_name -> google.protobuf.UInt64Value
+	83,  // 66: yorkie.v1.UpdatableProjectFields.auth_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
+	83,  // 67: yorkie.v1.UpdatableProjectFields.auth_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
+	83,  // 68: yorkie.v1.UpdatableProjectFields.auth_webhook_request_timeout:type_name -> google.protobuf.StringValue
+	83,  // 69: yorkie.v1.UpdatableProjectFields.event_webhook_url:type_name -> google.protobuf.StringValue
+	76,  // 70: yorkie.v1.UpdatableProjectFields.event_webhook_events:type_name -> yorkie.v1.UpdatableProjectFields.EventWebhookEvents
+	84,  // 71: yorkie.v1.UpdatableProjectFields.event_webhook_max_retries:type_name -> google.protobuf.UInt64Value
+	83,  // 72: yorkie.v1.UpdatableProjectFields.event_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
+	83,  // 73: yorkie.v1.UpdatableProjectFields.event_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
+	83,  // 74: yorkie.v1.UpdatableProjectFields.event_webhook_request_timeout:type_name -> google.protobuf.StringValue
+	85,  // 75: yorkie.v1.UpdatableProjectFields.snapshot_threshold:type_name -> google.protobuf.Int64Value
+	85,  // 76: yorkie.v1.UpdatableProjectFields.snapshot_interval:type_name -> google.protobuf.Int64Value
+	83,  // 77: yorkie.v1.UpdatableProjectFields.client_deactivate_threshold:type_name -> google.protobuf.StringValue
+	86,  // 78: yorkie.v1.UpdatableProjectFields.max_subscribers_per_document:type_name -> google.protobuf.Int32Value
+	86,  // 79: yorkie.v1.UpdatableProjectFields.max_attachments_per_document:type_name -> google.protobuf.Int32Value
+	86,  // 80: yorkie.v1.UpdatableProjectFields.max_size_per_document:type_name -> google.protobuf.Int32Value
+	87,  // 81: yorkie.v1.UpdatableProjectFields.remove_on_detach:type_name -> google.protobuf.BoolValue
+	87,  // 82: yorkie.v1.UpdatableProjectFields.auto_revision_enabled:type_name -> google.protobuf.BoolValue
+	83,  // 83: yorkie.v1.UpdatableProjectFields.channel_session_ttl:type_name -> google.protobuf.StringValue
+	83,  // 84: yorkie.v1.UpdatableProjectFields.channel_batch_window:type_name -> google.protobuf.StringValue
+	77,  // 85: yorkie.v1.UpdatableProjectFields.allowed_origins:type_name -> yorkie.v1.UpdatableProjectFields.AllowedOrigins
+	42,  // 86: yorkie.v1.DocumentSummary.document_size:type_name -> yorkie.v1.DocSize
+	78,  // 87: yorkie.v1.DocumentSummary.presences:type_name -> yorkie.v1.DocumentSummary.PresencesEntry
+	82,  // 88: yorkie.v1.DocumentSummary.created_at:type_name -> google.protobuf.Timestamp
+	82,  // 89: yorkie.v1.DocumentSummary.accessed_at:type_name -> google.protobuf.Timestamp
+	82,  // 90: yorkie.v1.DocumentSummary.updated_at:type_name -> google.protobuf.Timestamp
+	3,   // 91: yorkie.v1.PresenceChange.type:type_name -> yorkie.v1.PresenceChange.ChangeType
+	31,  // 92: yorkie.v1.PresenceChange.presence:type_name -> yorkie.v1.Presence
+	79,  // 93: yorkie.v1.Presence.data:type_name -> yorkie.v1.Presence.DataEntry
+	37,  // 94: yorkie.v1.TextNodePos.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 95: yorkie.v1.RestoreSpan.created_at:type_name -> yorkie.v1.TimeTicket
+	80,  // 96: yorkie.v1.RestoreSpan.attributes:type_name -> yorkie.v1.RestoreSpan.AttributesEntry
+	22,  // 97: yorkie.v1.TreeRestoreSpan.id:type_name -> yorkie.v1.TreeNodeID
+	81,  // 98: yorkie.v1.TreeRestoreSpan.attributes:type_name -> yorkie.v1.TreeRestoreSpan.AttributesEntry
+	22,  // 99: yorkie.v1.TreeRestoreSpan.parent_id:type_name -> yorkie.v1.TreeNodeID
+	22,  // 100: yorkie.v1.TreeRestoreSpan.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
+	22,  // 101: yorkie.v1.TreeRestoreSpan.right_sibling_id:type_name -> yorkie.v1.TreeNodeID
+	2,   // 102: yorkie.v1.DocEvent.type:type_name -> yorkie.v1.DocEventType
+	38,  // 103: yorkie.v1.DocEvent.body:type_name -> yorkie.v1.DocEventBody
+	4,   // 104: yorkie.v1.ChannelEvent.type:type_name -> yorkie.v1.ChannelEvent.Type
+	41,  // 105: yorkie.v1.DocSize.live:type_name -> yorkie.v1.DataSize
+	41,  // 106: yorkie.v1.DocSize.gc:type_name -> yorkie.v1.DataSize
+	45,  // 107: yorkie.v1.Schema.rules:type_name -> yorkie.v1.Rule
+	82,  // 108: yorkie.v1.Schema.created_at:type_name -> google.protobuf.Timestamp
+	44,  // 109: yorkie.v1.Rule.tree_nodes:type_name -> yorkie.v1.TreeNodeRule
+	82,  // 110: yorkie.v1.RevisionSummary.created_at:type_name -> google.protobuf.Timestamp
+	31,  // 111: yorkie.v1.Snapshot.PresencesEntry.value:type_name -> yorkie.v1.Presence
+	37,  // 112: yorkie.v1.Operation.Set.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	13,  // 113: yorkie.v1.Operation.Set.value:type_name -> yorkie.v1.JSONElementSimple
+	37,  // 114: yorkie.v1.Operation.Set.executed_at:type_name -> yorkie.v1.TimeTicket
+	0,   // 115: yorkie.v1.Operation.Set.restore_mode:type_name -> yorkie.v1.RestoreMode
+	37,  // 116: yorkie.v1.Operation.Add.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 117: yorkie.v1.Operation.Add.prev_created_at:type_name -> yorkie.v1.TimeTicket
+	13,  // 118: yorkie.v1.Operation.Add.value:type_name -> yorkie.v1.JSONElementSimple
+	37,  // 119: yorkie.v1.Operation.Add.executed_at:type_name -> yorkie.v1.TimeTicket
+	0,   // 120: yorkie.v1.Operation.Add.restore_mode:type_name -> yorkie.v1.RestoreMode
+	37,  // 121: yorkie.v1.Operation.Move.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 122: yorkie.v1.Operation.Move.prev_created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 123: yorkie.v1.Operation.Move.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 124: yorkie.v1.Operation.Move.executed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 125: yorkie.v1.Operation.Remove.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 126: yorkie.v1.Operation.Remove.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 127: yorkie.v1.Operation.Remove.executed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 128: yorkie.v1.Operation.Edit.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	34,  // 129: yorkie.v1.Operation.Edit.from:type_name -> yorkie.v1.TextNodePos
+	34,  // 130: yorkie.v1.Operation.Edit.to:type_name -> yorkie.v1.TextNodePos
+	60,  // 131: yorkie.v1.Operation.Edit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
+	37,  // 132: yorkie.v1.Operation.Edit.executed_at:type_name -> yorkie.v1.TimeTicket
+	61,  // 133: yorkie.v1.Operation.Edit.attributes:type_name -> yorkie.v1.Operation.Edit.AttributesEntry
+	35,  // 134: yorkie.v1.Operation.Edit.restore_spans:type_name -> yorkie.v1.RestoreSpan
+	0,   // 135: yorkie.v1.Operation.Edit.restore_mode:type_name -> yorkie.v1.RestoreMode
+	35,  // 136: yorkie.v1.Operation.Edit.retombstone_spans:type_name -> yorkie.v1.RestoreSpan
+	37,  // 137: yorkie.v1.Operation.Style.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	34,  // 138: yorkie.v1.Operation.Style.from:type_name -> yorkie.v1.TextNodePos
+	34,  // 139: yorkie.v1.Operation.Style.to:type_name -> yorkie.v1.TextNodePos
+	62,  // 140: yorkie.v1.Operation.Style.attributes:type_name -> yorkie.v1.Operation.Style.AttributesEntry
+	37,  // 141: yorkie.v1.Operation.Style.executed_at:type_name -> yorkie.v1.TimeTicket
+	63,  // 142: yorkie.v1.Operation.Style.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
+	37,  // 143: yorkie.v1.Operation.Increase.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	13,  // 144: yorkie.v1.Operation.Increase.value:type_name -> yorkie.v1.JSONElementSimple
+	37,  // 145: yorkie.v1.Operation.Increase.executed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 146: yorkie.v1.Operation.TreeEdit.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	23,  // 147: yorkie.v1.Operation.TreeEdit.from:type_name -> yorkie.v1.TreePos
+	23,  // 148: yorkie.v1.Operation.TreeEdit.to:type_name -> yorkie.v1.TreePos
+	64,  // 149: yorkie.v1.Operation.TreeEdit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
+	21,  // 150: yorkie.v1.Operation.TreeEdit.contents:type_name -> yorkie.v1.TreeNodes
+	37,  // 151: yorkie.v1.Operation.TreeEdit.executed_at:type_name -> yorkie.v1.TimeTicket
+	36,  // 152: yorkie.v1.Operation.TreeEdit.restore_spans:type_name -> yorkie.v1.TreeRestoreSpan
+	0,   // 153: yorkie.v1.Operation.TreeEdit.restore_mode:type_name -> yorkie.v1.RestoreMode
+	36,  // 154: yorkie.v1.Operation.TreeEdit.retombstone_spans:type_name -> yorkie.v1.TreeRestoreSpan
+	37,  // 155: yorkie.v1.Operation.TreeEdit.split_tickets:type_name -> yorkie.v1.TimeTicket
+	37,  // 156: yorkie.v1.Operation.TreeStyle.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	23,  // 157: yorkie.v1.Operation.TreeStyle.from:type_name -> yorkie.v1.TreePos
+	23,  // 158: yorkie.v1.Operation.TreeStyle.to:type_name -> yorkie.v1.TreePos
+	65,  // 159: yorkie.v1.Operation.TreeStyle.attributes:type_name -> yorkie.v1.Operation.TreeStyle.AttributesEntry
+	37,  // 160: yorkie.v1.Operation.TreeStyle.executed_at:type_name -> yorkie.v1.TimeTicket
+	66,  // 161: yorkie.v1.Operation.TreeStyle.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
+	37,  // 162: yorkie.v1.Operation.ArraySet.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 163: yorkie.v1.Operation.ArraySet.created_at:type_name -> yorkie.v1.TimeTicket
+	13,  // 164: yorkie.v1.Operation.ArraySet.value:type_name -> yorkie.v1.JSONElementSimple
+	37,  // 165: yorkie.v1.Operation.ArraySet.executed_at:type_name -> yorkie.v1.TimeTicket
+	0,   // 166: yorkie.v1.Operation.ArraySet.restore_mode:type_name -> yorkie.v1.RestoreMode
+	37,  // 167: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	37,  // 168: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	37,  // 169: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	37,  // 170: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	15,  // 171: yorkie.v1.JSONElement.JSONObject.nodes:type_name -> yorkie.v1.RHTNode
+	37,  // 172: yorkie.v1.JSONElement.JSONObject.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 173: yorkie.v1.JSONElement.JSONObject.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 174: yorkie.v1.JSONElement.JSONObject.removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 175: yorkie.v1.JSONElement.JSONObject.revived_at:type_name -> yorkie.v1.TimeTicket
+	16,  // 176: yorkie.v1.JSONElement.JSONArray.nodes:type_name -> yorkie.v1.RGANode
+	37,  // 177: yorkie.v1.JSONElement.JSONArray.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 178: yorkie.v1.JSONElement.JSONArray.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 179: yorkie.v1.JSONElement.JSONArray.removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 180: yorkie.v1.JSONElement.JSONArray.revived_at:type_name -> yorkie.v1.TimeTicket
+	1,   // 181: yorkie.v1.JSONElement.Primitive.type:type_name -> yorkie.v1.ValueType
+	37,  // 182: yorkie.v1.JSONElement.Primitive.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 183: yorkie.v1.JSONElement.Primitive.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 184: yorkie.v1.JSONElement.Primitive.removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 185: yorkie.v1.JSONElement.Primitive.revived_at:type_name -> yorkie.v1.TimeTicket
+	18,  // 186: yorkie.v1.JSONElement.Text.nodes:type_name -> yorkie.v1.TextNode
+	37,  // 187: yorkie.v1.JSONElement.Text.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 188: yorkie.v1.JSONElement.Text.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 189: yorkie.v1.JSONElement.Text.removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 190: yorkie.v1.JSONElement.Text.revived_at:type_name -> yorkie.v1.TimeTicket
+	1,   // 191: yorkie.v1.JSONElement.Counter.type:type_name -> yorkie.v1.ValueType
+	37,  // 192: yorkie.v1.JSONElement.Counter.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 193: yorkie.v1.JSONElement.Counter.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 194: yorkie.v1.JSONElement.Counter.removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 195: yorkie.v1.JSONElement.Counter.revived_at:type_name -> yorkie.v1.TimeTicket
+	20,  // 196: yorkie.v1.JSONElement.Tree.nodes:type_name -> yorkie.v1.TreeNode
+	37,  // 197: yorkie.v1.JSONElement.Tree.created_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 198: yorkie.v1.JSONElement.Tree.moved_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 199: yorkie.v1.JSONElement.Tree.removed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 200: yorkie.v1.JSONElement.Tree.revived_at:type_name -> yorkie.v1.TimeTicket
+	17,  // 201: yorkie.v1.TextNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	17,  // 202: yorkie.v1.TreeNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	31,  // 203: yorkie.v1.DocumentSummary.PresencesEntry.value:type_name -> yorkie.v1.Presence
+	17,  // 204: yorkie.v1.TreeRestoreSpan.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
 	205, // [205:205] is the sub-list for method output_type
 	205, // [205:205] is the sub-list for method input_type
 	205, // [205:205] is the sub-list for extension type_name
@@ -6377,7 +6328,7 @@ func file_yorkie_v1_resources_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_yorkie_v1_resources_proto_rawDesc), len(file_yorkie_v1_resources_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      5,
 			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   0,

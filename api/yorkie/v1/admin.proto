@@ -320,14 +320,26 @@ message GetChannelsResponse {
   repeated ChannelSummary channels = 1;
 }
 
+// ChangeView selects how ListChanges returns changes.
+enum ChangeView {
+  // CHANGE_VIEW_UNSPECIFIED returns full changes, as before the view existed.
+  CHANGE_VIEW_UNSPECIFIED = 0;
+  CHANGE_VIEW_FULL = 1;
+  CHANGE_VIEW_DIGEST = 2;
+}
+
 message ListChangesRequest {
   string document_key = 1;
   int64 previous_seq = 2;
+  // page_size defaults to 100 and is capped at 1000 when a filter,
+  // expected_epoch or the digest view is set. Otherwise 0 means all changes.
   int32  page_size = 3;
   bool   is_forward = 4;
 
   // actor_ids and client_keys filter changes by who made them. A change
   // matches when its actor is in actor_ids or belongs to one of client_keys.
+  // At most 100 filters in total. A client key identifies whoever activated
+  // a client with it, not an authenticated person.
   repeated bytes actor_ids = 5;
   repeated string client_keys = 6;
 
@@ -345,11 +357,13 @@ message ListChangesResponse {
   // digests is filled only for CHANGE_VIEW_DIGEST.
   repeated ChangeDigest digests = 2;
 
+  // history is set on every response, including unfiltered ones.
   HistoryRange history = 3;
 
-  // next_seq is the anchor for the next page in the same direction, or 0
-  // when there are no more changes. It is set only for queries that use
-  // filters, expected_epoch or the digest view.
+  // next_seq is the anchor for the next page in the same direction: the
+  // returned server_seq farthest from previous_seq, or 0 when there are no
+  // more changes. It is set only for queries that use filters,
+  // expected_epoch or the digest view.
   int64 next_seq = 4;
 }
 

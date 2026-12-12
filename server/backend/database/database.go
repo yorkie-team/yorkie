@@ -408,9 +408,9 @@ type Database interface {
 		query ChangeInfoQuery,
 	) ([]*ChangeInfo, error)
 
-	// FindDistinctActorIDsOfDoc returns the distinct actor IDs of the stored
+	// FindActorIDsByDocRefKey returns the distinct actor IDs of the stored
 	// changes of the document, in no particular order.
-	FindDistinctActorIDsOfDoc(
+	FindActorIDsByDocRefKey(
 		ctx context.Context,
 		docRefKey types.DocRefKey,
 	) ([]types.ID, error)

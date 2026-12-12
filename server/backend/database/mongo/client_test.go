@@ -120,8 +120,8 @@ func TestClient(t *testing.T) {
 		testcases.RunFindChangeInfosByQueryTest(t, cli, dummyProjectID)
 	})
 
-	t.Run("RunFindDistinctActorIDsOfDocTest test", func(t *testing.T) {
-		testcases.RunFindDistinctActorIDsOfDocTest(t, cli, dummyProjectID)
+	t.Run("RunFindActorIDsByDocRefKeyTest test", func(t *testing.T) {
+		testcases.RunFindActorIDsByDocRefKeyTest(t, cli, dummyProjectID)
 	})
 
 	t.Run("RunFindLatestChangeInfoTest test", func(t *testing.T) {

@@ -1484,7 +1484,8 @@ components:
           additionalProperties: false
           description: |-
             client_key is the key of the client the actor belongs to, or empty when
-             it is unknown or the change is a system change.
+             it is unknown or the change is a system change. A client key identifies
+             whoever activated a client with it, not an authenticated person.
           title: client_key
           type: string
         clientSeq:
@@ -1494,8 +1495,9 @@ components:
           type: integer
         compactedBase:
           additionalProperties: false
-          description: compacted_base is true for the change compaction writes at
-            server_seq 1.
+          description: |-
+            compacted_base is true for a system change at server_seq 1 of a
+             compacted document, which is normally the change compaction writes.
           title: compacted_base
           type: boolean
         createdAt:
@@ -1518,8 +1520,10 @@ components:
           type: string
         operationCounts:
           additionalProperties: false
-          description: operation_counts counts the change's operations by type, e.g.
-            "edit".
+          description: |-
+            operation_counts counts the change's operations by type. Keys are the
+             Operation body names: set, add, move, remove, edit, style, increase,
+             tree_edit, tree_style and array_set.
           title: operation_counts
           type: object
         serverSeq:
@@ -1619,14 +1623,14 @@ components:
       title: ChangePasswordResponse
       type: object
     yorkie.v1.ChangeView:
-      description: |-
-        ChangeView selects how ListChanges returns changes. FULL is 0, not an
-         _UNSPECIFIED value, so existing callers keep today's response.
+      description: ChangeView selects how ListChanges returns changes.
       enum:
-      - - CHANGE_VIEW_FULL
+      - - CHANGE_VIEW_UNSPECIFIED
         - 0
-        - CHANGE_VIEW_DIGEST
+        - CHANGE_VIEW_FULL
         - 1
+        - CHANGE_VIEW_DIGEST
+        - 2
       title: ChangeView
       type: string
     yorkie.v1.ChannelSummary:
@@ -2427,6 +2431,8 @@ components:
           description: |-
             actor_ids and client_keys filter changes by who made them. A change
              matches when its actor is in actor_ids or belongs to one of client_keys.
+             At most 100 filters in total. A client key identifies whoever activated
+             a client with it, not an authenticated person.
           items:
             format: byte
             type: string
@@ -2459,7 +2465,9 @@ components:
           type: boolean
         pageSize:
           additionalProperties: false
-          description: ""
+          description: |-
+            page_size defaults to 100 and is capped at 1000 when a filter,
+             expected_epoch or the digest view is set. Otherwise 0 means all changes.
           title: page_size
           type: integer
         previousSeq:
@@ -2499,15 +2507,16 @@ components:
         history:
           $ref: '#/components/schemas/yorkie.v1.HistoryRange'
           additionalProperties: false
-          description: ""
+          description: history is set on every response, including unfiltered ones.
           title: history
           type: object
         nextSeq:
           additionalProperties: false
           description: |-
-            next_seq is the anchor for the next page in the same direction, or 0
-             when there are no more changes. It is set only for queries that use
-             filters, expected_epoch or the digest view.
+            next_seq is the anchor for the next page in the same direction: the
+             returned server_seq farthest from previous_seq, or 0 when there are no
+             more changes. It is set only for queries that use filters,
+             expected_epoch or the digest view.
           oneOf:
           - type: string
           - type: number

@@ -263,7 +263,8 @@ components:
           additionalProperties: false
           description: |-
             client_key is the key of the client the actor belongs to, or empty when
-             it is unknown or the change is a system change.
+             it is unknown or the change is a system change. A client key identifies
+             whoever activated a client with it, not an authenticated person.
           title: client_key
           type: string
         clientSeq:
@@ -273,8 +274,9 @@ components:
           type: integer
         compactedBase:
           additionalProperties: false
-          description: compacted_base is true for the change compaction writes at
-            server_seq 1.
+          description: |-
+            compacted_base is true for a system change at server_seq 1 of a
+             compacted document, which is normally the change compaction writes.
           title: compacted_base
           type: boolean
         createdAt:
@@ -297,8 +299,10 @@ components:
           type: string
         operationCounts:
           additionalProperties: false
-          description: operation_counts counts the change's operations by type, e.g.
-            "edit".
+          description: |-
+            operation_counts counts the change's operations by type. Keys are the
+             Operation body names: set, add, move, remove, edit, style, increase,
+             tree_edit, tree_style and array_set.
           title: operation_counts
           type: object
         serverSeq:
@@ -449,17 +453,6 @@ components:
           type: object
       title: ChangePack
       type: object
-    yorkie.v1.ChangeView:
-      description: |-
-        ChangeView selects how ListChanges returns changes. FULL is 0, not an
-         _UNSPECIFIED value, so existing callers keep today's response.
-      enum:
-      - - CHANGE_VIEW_FULL
-        - 0
-        - CHANGE_VIEW_DIGEST
-        - 1
-      title: ChangeView
-      type: string
     yorkie.v1.ChannelEvent:
       additionalProperties: false
       description: ""

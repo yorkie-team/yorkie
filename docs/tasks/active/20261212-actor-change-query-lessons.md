@@ -9,3 +9,31 @@
 - `make proto` with a locally installed `protoc-gen-connect-go` older than
   the Makefile pin rewrote every `*.connect.go`. Run `make tools` (or install
   the pinned versions) before regenerating.
+
+## Self review
+
+Round 1 ran three reviewers in parallel, one per lens (correctness and
+tests, design fit, security and docs).
+
+- Blocking, fixed: no cap on `actor_ids` + `client_keys`; a request could
+  carry about a million filters. Now at most 100 (`ErrTooManyChangeFilters`).
+- Fixed before merge because it is wire-format: `ChangeView` used `FULL = 0`
+  in resources.proto, which only passed lint through an exemption meant for
+  stored operations. Moved to admin.proto with `UNSPECIFIED = 0` mapped to
+  full.
+- Fixed: a compaction between the epoch check and the query could label
+  new-epoch rows with the old epoch; the epoch is re-read after the query.
+- Fixed: client-key resolution did one uncached-in-practice lookup per
+  distinct actor and filled the shared client cache. Lookups now skip the
+  cache and documents with more than 1000 distinct actors are refused for
+  client-key filters.
+- Fixed: comma-splitting CLI flags, renamed `ListChangesOptions`,
+  `FindDistinctActorIDsOfDoc` and the types file, removed dead
+  `ToChangeView`, documented `operation_counts` keys and the attribution
+  caveat in proto comments and CLI help, and the doc's `next_seq` wording.
+- Known limitations, not fixed: `compacted_base` also flags a system change
+  written to seq 1 after a compaction that left no changes; MongoDB may stop
+  using the actor index for large `$in` lists (results stay correct); the
+  Mongo run of the presence-only testcase measures nothing because MongoDB
+  never stores those rows; `operation_counts` labels other than set and
+  edit are not asserted.

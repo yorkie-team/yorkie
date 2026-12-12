@@ -141,6 +141,63 @@ func TestQueryChanges(t *testing.T) {
 		assert.Equal(t, packs.HistoryRangeOf(f.docInfo), result.History)
 	})
 
+	t.Run("too many filters test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		keys := make([]string, types.MaxChangeQueryFilters)
+		for i := range keys {
+			keys[i] = fmt.Sprintf("user:%d", i)
+		}
+
+		// At the cap the query runs.
+		f.query(t, types.ChangeQuery{IsForward: true, ClientKeys: keys})
+
+		// One over the cap, split across actors and keys, is refused.
+		_, err := packs.QueryChanges(context.Background(), f.be, f.project, f.docInfo, types.ChangeQuery{
+			IsForward:  true,
+			ActorIDs:   []time.ActorID{f.sessionA},
+			ClientKeys: keys,
+		})
+		assert.ErrorIs(t, err, packs.ErrTooManyChangeFilters)
+		assert.Equal(t, "ErrTooManyChangeFilters", converter.ErrorCodeOf(connecthelper.ToConnectError(err)))
+	})
+
+	t.Run("too many actors to resolve test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		var changes []*change.Change
+		for i := range types.MaxChangeQueryActorScan {
+			actor, err := time.ActorIDFromHex(fmt.Sprintf("%024x", i+1000))
+			require.NoError(t, err)
+			changes = append(changes, changesBy(t, f.docInfo, actor, 1)...)
+		}
+		f.docInfo = storeChanges(t, f.be, f.docInfo, changes...)
+
+		_, err := packs.QueryChanges(context.Background(), f.be, f.project, f.docInfo, types.ChangeQuery{
+			IsForward:  true,
+			ClientKeys: []string{"user:a"},
+		})
+		assert.ErrorIs(t, err, packs.ErrTooManyActorsToResolve)
+
+		// Actor-ID filters do not resolve keys, so they still work.
+		result := f.query(t, types.ChangeQuery{IsForward: true, ActorIDs: []time.ActorID{f.sessionA}})
+		assert.Equal(t, []int64{2, 3}, seqsOf(result))
+	})
+
+	t.Run("page size clamp test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		var changes []*change.Change
+		for range types.MaxChangeQueryPageSize {
+			changes = append(changes, changesBy(t, f.docInfo, f.sessionA, 1)...)
+		}
+		f.docInfo = storeChanges(t, f.be, f.docInfo, changes...)
+
+		result := f.query(t, types.ChangeQuery{IsForward: true, PageSize: types.MaxChangeQueryPageSize + 500})
+		assert.Len(t, result.Infos, types.MaxChangeQueryPageSize)
+		assert.Equal(t, int64(types.MaxChangeQueryPageSize), result.NextSeq)
+
+		result = f.query(t, types.ChangeQuery{IsForward: true})
+		assert.Len(t, result.Infos, types.DefaultChangeQueryPageSize)
+	})
+
 	t.Run("client key resolution test", func(t *testing.T) {
 		f := newChangeQueryFixture(t)
 

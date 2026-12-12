@@ -72,13 +72,6 @@ message Change {
   PresenceChange presence_change = 4;
 }
 
-// ChangeView selects how ListChanges returns changes. FULL is 0, not an
-// _UNSPECIFIED value, so existing callers keep today's response.
-enum ChangeView {
-  CHANGE_VIEW_FULL = 0;
-  CHANGE_VIEW_DIGEST = 1;
-}
-
 // ChangeDigest is the metadata of a stored change without its operations.
 message ChangeDigest {
   int64 server_seq = 1;
@@ -86,17 +79,21 @@ message ChangeDigest {
   int64 lamport = 3;
   bytes actor_id = 4;
   // client_key is the key of the client the actor belongs to, or empty when
-  // it is unknown or the change is a system change.
+  // it is unknown or the change is a system change. A client key identifies
+  // whoever activated a client with it, not an authenticated person.
   string client_key = 5;
   // system is true when the change is stamped with the initial actor: a
   // server-side write, a revision restore, compaction, or a client that
   // skipped SetActor.
   bool system = 6;
-  // compacted_base is true for the change compaction writes at server_seq 1.
+  // compacted_base is true for a system change at server_seq 1 of a
+  // compacted document, which is normally the change compaction writes.
   bool compacted_base = 7;
   string message = 8;
   google.protobuf.Timestamp created_at = 9;
-  // operation_counts counts the change's operations by type, e.g. "edit".
+  // operation_counts counts the change's operations by type. Keys are the
+  // Operation body names: set, add, move, remove, edit, style, increase,
+  // tree_edit, tree_style and array_set.
   map<string, int32> operation_counts = 10;
 }
 

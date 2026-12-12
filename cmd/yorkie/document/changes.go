@@ -56,6 +56,7 @@ func newChangesCommand() *cobra.Command {
 
 Changes can be filtered by client key (--client-key) or actor ID (--actor);
 a change matches when it was made by any of the given actors or clients.
+A client key identifies whoever activated a client with it, not a person.
 Use --epoch with the epoch of an earlier page to fail when the document has
 been compacted since, and page with --previous-seq set to the printed next seq.`,
 		Example: `  yorkie document changes my-project my-doc --client-key agent:summarizer \
@@ -95,13 +96,13 @@ been compacted since, and page with --previous-seq set to the printed next seq.`
 		},
 	}
 
-	cmd.Flags().StringSliceVar(
+	cmd.Flags().StringArrayVar(
 		&flags.clientKeys,
 		"client-key",
 		nil,
 		"Only list changes made by clients with this key (repeatable)",
 	)
-	cmd.Flags().StringSliceVar(
+	cmd.Flags().StringArrayVar(
 		&flags.actors,
 		"actor",
 		nil,
@@ -137,8 +138,8 @@ been compacted since, and page with --previous-seq set to the printed next seq.`
 
 // toOptions converts the flags to the options of ListChangeDigests. The epoch
 // is sent only when epochSet is true.
-func (f *changesFlags) toOptions(epochSet bool) (admin.ListChangesOptions, error) {
-	opts := admin.ListChangesOptions{
+func (f *changesFlags) toOptions(epochSet bool) (admin.ListChangeDigestsOptions, error) {
+	opts := admin.ListChangeDigestsOptions{
 		PreviousSeq: f.previousSeq,
 		PageSize:    f.pageSize,
 		IsForward:   f.isForward,
@@ -148,7 +149,7 @@ func (f *changesFlags) toOptions(epochSet bool) (admin.ListChangesOptions, error
 	for _, hexID := range f.actors {
 		actorID, err := time.ActorIDFromHex(hexID)
 		if err != nil {
-			return admin.ListChangesOptions{}, fmt.Errorf("invalid --actor %q: %w", hexID, err)
+			return admin.ListChangeDigestsOptions{}, fmt.Errorf("invalid --actor %q: %w", hexID, err)
 		}
 		opts.ActorIDs = append(opts.ActorIDs, actorID)
 	}

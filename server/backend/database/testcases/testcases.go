@@ -1355,8 +1355,8 @@ func RunFindChangeInfosByQueryTest(
 	})
 }
 
-// RunFindDistinctActorIDsOfDocTest runs the FindDistinctActorIDsOfDoc tests for the given db.
-func RunFindDistinctActorIDsOfDocTest(
+// RunFindActorIDsByDocRefKeyTest runs the FindActorIDsByDocRefKey tests for the given db.
+func RunFindActorIDsByDocRefKeyTest(
 	t *testing.T,
 	db database.Database,
 	projectID types.ID,
@@ -1366,7 +1366,7 @@ func RunFindDistinctActorIDsOfDocTest(
 	t.Run("distinct actors of interleaved changes test", func(t *testing.T) {
 		refKey, actorA, actorB := storeInterleavedChanges(t, db, projectID, 6)
 
-		actorIDs, err := db.FindDistinctActorIDsOfDoc(ctx, refKey)
+		actorIDs, err := db.FindActorIDsByDocRefKey(ctx, refKey)
 		assert.NoError(t, err)
 		assert.ElementsMatch(t, []types.ID{actorA, actorB}, actorIDs)
 	})
@@ -1378,7 +1378,7 @@ func RunFindDistinctActorIDsOfDocTest(
 		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
 		assert.NoError(t, err)
 
-		actorIDs, err := db.FindDistinctActorIDsOfDoc(ctx, docInfo.RefKey())
+		actorIDs, err := db.FindActorIDsByDocRefKey(ctx, docInfo.RefKey())
 		assert.NoError(t, err)
 		assert.Empty(t, actorIDs)
 	})

@@ -130,7 +130,7 @@ func TestChangeQuery(t *testing.T) {
 			assert.NoError(t, alice.Detach(ctx, dAlice))
 		}()
 
-		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward:  true,
 			ClientKeys: []string{changeQueryAgentKey},
 		})
@@ -139,7 +139,7 @@ func TestChangeQuery(t *testing.T) {
 		assert.Zero(t, page.NextSeq)
 		assert.GreaterOrEqual(t, page.History.LastSeq, page.Digests[2].ServerSeq)
 
-		page, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward:  true,
 			ClientKeys: []string{changeQueryUserKey},
 		})
@@ -153,7 +153,7 @@ func TestChangeQuery(t *testing.T) {
 		assert.Equal(t, editText, page.Digests[1].OperationCounts)
 
 		// Both keys: a change matches when it belongs to any of them.
-		page, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward:  true,
 			ClientKeys: []string{changeQueryAgentKey, changeQueryUserKey},
 		})
@@ -169,7 +169,7 @@ func TestChangeQuery(t *testing.T) {
 			assert.NoError(t, alice.Detach(ctx, dAlice))
 		}()
 
-		byActor, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		byActor, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward: true,
 			ActorIDs:  []time.ActorID{agent.ID()},
 		})
@@ -178,7 +178,7 @@ func TestChangeQuery(t *testing.T) {
 		// its client key.
 		assertAgentDigests(t, byActor.Digests)
 
-		byKey, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		byKey, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward:  true,
 			ClientKeys: []string{changeQueryAgentKey},
 		})
@@ -195,7 +195,7 @@ func TestChangeQuery(t *testing.T) {
 		}()
 
 		for _, isForward := range []bool{true, false} {
-			page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+			page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 				IsForward:  isForward,
 				ClientKeys: []string{"agent:nobody"},
 			})
@@ -224,7 +224,7 @@ func TestChangeQuery(t *testing.T) {
 		}
 		require.NoError(t, agent.Sync(ctx))
 
-		filter := admin.ListChangesOptions{IsForward: true, ClientKeys: []string{changeQueryAgentKey}}
+		filter := admin.ListChangeDigestsOptions{IsForward: true, ClientKeys: []string{changeQueryAgentKey}}
 		all, err := adminCli.ListChangeDigests(ctx, "default", d.Key(), filter)
 		require.NoError(t, err)
 		require.Len(t, all.Digests, 6)
@@ -233,7 +233,7 @@ func TestChangeQuery(t *testing.T) {
 
 		// Without filters the digest view lists the same six changes: the
 		// attach's presence-only change is skipped.
-		unfiltered, err := adminCli.ListChangeDigests(ctx, "default", d.Key(), admin.ListChangesOptions{
+		unfiltered, err := adminCli.ListChangeDigests(ctx, "default", d.Key(), admin.ListChangeDigestsOptions{
 			IsForward: true,
 		})
 		require.NoError(t, err)
@@ -291,7 +291,7 @@ func TestChangeQuery(t *testing.T) {
 		}()
 
 		// 1. Store the anchor before the agent runs.
-		anchor, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		anchor, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			PageSize: 1,
 		})
 		require.NoError(t, err)
@@ -317,7 +317,7 @@ func TestChangeQuery(t *testing.T) {
 		require.NoError(t, alice.Sync(ctx))
 
 		// 3. The agent's changes since the anchor.
-		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			PreviousSeq:   lastSeq,
 			IsForward:     true,
 			ClientKeys:    []string{changeQueryAgentKey},
@@ -334,7 +334,7 @@ func TestChangeQuery(t *testing.T) {
 		assert.Greater(t, page.History.LastSeq, lastSeq)
 
 		// 4. Everything else in the window.
-		page, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			PreviousSeq:   lastSeq,
 			IsForward:     true,
 			ExpectedEpoch: &epoch,
@@ -353,7 +353,7 @@ func TestChangeQuery(t *testing.T) {
 		ctx := context.Background()
 		dAgent, dAlice := writeInterleaved(t, ctx)
 
-		before, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		before, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			PageSize: 1,
 		})
 		require.NoError(t, err)
@@ -362,7 +362,7 @@ func TestChangeQuery(t *testing.T) {
 
 		// An epoch the document does not have yet.
 		future := epoch + 1
-		_, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		_, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward:     true,
 			ClientKeys:    []string{changeQueryAgentKey},
 			ExpectedEpoch: &future,
@@ -375,7 +375,7 @@ func TestChangeQuery(t *testing.T) {
 		require.NoError(t, alice.Detach(ctx, dAlice))
 		require.NoError(t, defaultServer.CompactDocument(ctx, dAgent.Key(), false))
 
-		_, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		_, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			PreviousSeq:   before.History.LastSeq,
 			IsForward:     true,
 			ClientKeys:    []string{changeQueryAgentKey},
@@ -386,7 +386,7 @@ func TestChangeQuery(t *testing.T) {
 
 		// Without an expected epoch the caller learns the new epoch, and
 		// the compacted base change is a system change at server_seq 1.
-		after, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		after, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward: true,
 		})
 		require.NoError(t, err)
@@ -402,7 +402,7 @@ func TestChangeQuery(t *testing.T) {
 
 		// The new epoch is accepted, and per-actor history is gone.
 		newEpoch := after.History.Epoch
-		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward:     true,
 			ClientKeys:    []string{changeQueryAgentKey},
 			ExpectedEpoch: &newEpoch,
@@ -420,7 +420,7 @@ func TestChangeQuery(t *testing.T) {
 			assert.NoError(t, alice.Detach(ctx, dAlice))
 		}()
 
-		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangesOptions{
+		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			IsForward: true,
 		})
 		require.NoError(t, err)

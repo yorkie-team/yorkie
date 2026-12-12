@@ -3712,9 +3712,9 @@ func (c *Client) FindChangeInfosByQuery(
 	return infos, nil
 }
 
-// FindDistinctActorIDsOfDoc returns the distinct actor IDs of the stored
+// FindActorIDsByDocRefKey returns the distinct actor IDs of the stored
 // changes of the document.
-func (c *Client) FindDistinctActorIDsOfDoc(
+func (c *Client) FindActorIDsByDocRefKey(
 	ctx context.Context,
 	docRefKey types.DocRefKey,
 ) ([]types.ID, error) {

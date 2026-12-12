@@ -14,14 +14,14 @@ silently.
       `ChangeDigest`, `HistoryRange`), `types.ChangeQuery`/`ChangeDigest`/
       `HistoryRange`, converters, `database.ChangeInfoQuery`, DB interface,
       `packs.QueryChanges` signature and `ErrHistoryCompacted`
-- [ ] DB: `FindChangeInfosByQuery` and `FindDistinctActorIDsOfDoc` for memory
+- [x] DB: `FindChangeInfosByQuery` and `FindActorIDsByDocRefKey` for memory
       and MongoDB, with shared testcases
-- [ ] Server: `packs.QueryChanges` (epoch check, key resolution, digests,
+- [x] Server: `packs.QueryChanges` (epoch check, key resolution, digests,
       limit paging, `next_seq`) and the admin `ListChanges` handler
-- [ ] Admin client `ListChangeDigests` and CLI `yorkie document changes`
-- [ ] Integration tests: filters, paging both ways, digests, epoch mismatch
+- [x] Admin client `ListChangeDigests` and CLI `yorkie document changes`
+- [x] Integration tests: filters, paging both ways, digests, epoch mismatch
       after compaction, legacy requests unchanged
-- [ ] `make verify`, `make test` (MongoDB), self review (max 3 rounds)
+- [x] `make verify`, `make test` (MongoDB), self review (max 3 rounds)
 - [ ] PR
 
 ## Out of scope

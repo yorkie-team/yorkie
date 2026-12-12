@@ -463,8 +463,8 @@ func (c *Client) RemoveDocument(
 	return err
 }
 
-// ListChangesOptions filters and pages ListChangeDigests.
-type ListChangesOptions struct {
+// ListChangeDigestsOptions filters and pages ListChangeDigests.
+type ListChangeDigestsOptions struct {
 	// PreviousSeq is the exclusive anchor of the page. 0 means the first
 	// change when IsForward is true, and the latest change otherwise.
 	PreviousSeq int64
@@ -504,7 +504,7 @@ func (c *Client) ListChangeDigests(
 	ctx context.Context,
 	projectName string,
 	docKey key.Key,
-	opts ListChangesOptions,
+	opts ListChangeDigestsOptions,
 ) (*ChangeDigestPage, error) {
 	project, err := c.GetProject(ctx, projectName)
 	if err != nil {

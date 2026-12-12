@@ -40,6 +40,18 @@ var ErrHistoryCompacted = errors.FailedPrecond(
 	"history compacted",
 ).WithCode("ErrHistoryCompacted")
 
+// ErrTooManyChangeFilters is returned when a change query has more actor IDs
+// and client keys than types.MaxChangeQueryFilters.
+var ErrTooManyChangeFilters = errors.InvalidArgument(
+	"too many change filters",
+).WithCode("ErrTooManyChangeFilters")
+
+// ErrTooManyActorsToResolve is returned when a client-key filter would have
+// to resolve more distinct actors than types.MaxChangeQueryActorScan.
+var ErrTooManyActorsToResolve = errors.FailedPrecond(
+	"too many actors to resolve client keys",
+).WithCode("ErrTooManyActorsToResolve")
+
 // ChangeQueryResult is the result of QueryChanges.
 type ChangeQueryResult struct {
 	// Infos are the matching changes, sorted by server_seq ascending. Set
@@ -93,6 +105,13 @@ func QueryChanges(
 	docInfo *database.DocInfo,
 	query types.ChangeQuery,
 ) (*ChangeQueryResult, error) {
+	if n := len(query.ActorIDs) + len(query.ClientKeys); n > types.MaxChangeQueryFilters {
+		return nil, fmt.Errorf(
+			"query changes of %s: %d filters, at most %d: %w",
+			docInfo.Key, n, types.MaxChangeQueryFilters, ErrTooManyChangeFilters,
+		)
+	}
+
 	if query.ExpectedEpoch != nil && *query.ExpectedEpoch != docInfo.Epoch {
 		return nil, fmt.Errorf(
 			"query changes of %s: expected epoch %d, current epoch %d: %w",
@@ -132,6 +151,20 @@ func QueryChanges(
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// A compaction between reading docInfo and the query renumbers
+	// server_seq, so the rows may belong to a newer epoch than the one this
+	// response reports. Re-read the epoch and fail instead of mislabeling.
+	latest, err := be.DB.FindDocInfoByRefKey(ctx, docInfo.RefKey())
+	if err != nil {
+		return nil, err
+	}
+	if latest.Epoch != docInfo.Epoch {
+		return nil, fmt.Errorf(
+			"query changes of %s: compacted during the query, epoch %d to %d: %w",
+			docInfo.Key, docInfo.Epoch, latest.Epoch, ErrHistoryCompacted,
+		)
 	}
 
 	// The extra row tells whether another page exists. Results are sorted
@@ -232,9 +265,15 @@ func (r *actorResolver) resolveFilter(
 		add(types.DeriveActorID(r.projectID, key))
 	}
 
-	docActors, err := r.be.DB.FindDistinctActorIDsOfDoc(ctx, docRefKey)
+	docActors, err := r.be.DB.FindActorIDsByDocRefKey(ctx, docRefKey)
 	if err != nil {
 		return nil, err
+	}
+	if len(docActors) > types.MaxChangeQueryActorScan {
+		return nil, fmt.Errorf(
+			"resolve client keys of %s: %d actors, at most %d; filter by actor_ids: %w",
+			docRefKey, len(docActors), types.MaxChangeQueryActorScan, ErrTooManyActorsToResolve,
+		)
 	}
 	for _, actor := range docActors {
 		if actor == systemActorID {
@@ -260,10 +299,12 @@ func (r *actorResolver) clientKeyOf(ctx context.Context, actor types.ID) (string
 	}
 
 	key := ""
+	// Skip the client cache: these lookups are one-off reads and would
+	// otherwise evict the entries push and pull rely on.
 	clientInfo, err := r.be.DB.FindClientInfoByRefKey(ctx, types.ClientRefKey{
 		ProjectID: r.projectID,
 		ClientID:  actor,
-	})
+	}, true)
 	if err == nil {
 		key = clientInfo.Key
 	} else if !stderrors.Is(err, database.ErrClientNotFound) {

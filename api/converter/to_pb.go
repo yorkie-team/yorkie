@@ -889,14 +889,6 @@ func ToRevisionSummaries(revisions []*types.RevisionSummary) []*api.RevisionSumm
 	return pbRevisions
 }
 
-// ToChangeView converts the given model to Protobuf format.
-func ToChangeView(view types.ChangeView) api.ChangeView {
-	if view == types.ChangeViewDigest {
-		return api.ChangeView_CHANGE_VIEW_DIGEST
-	}
-	return api.ChangeView_CHANGE_VIEW_FULL
-}
-
 // ToChangeDigests converts the given model to Protobuf format.
 func ToChangeDigests(digests []*types.ChangeDigest) []*api.ChangeDigest {
 	pbDigests := make([]*api.ChangeDigest, 0, len(digests))

@@ -2011,6 +2011,7 @@ func FromCacheType(pbCacheType api.CacheType) types.CacheType {
 }
 
 // FromChangeView converts the given Protobuf formats to model format.
+// CHANGE_VIEW_UNSPECIFIED maps to the full view, as before the view existed.
 func FromChangeView(view api.ChangeView) types.ChangeView {
 	if view == api.ChangeView_CHANGE_VIEW_DIGEST {
 		return types.ChangeViewDigest

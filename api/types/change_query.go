@@ -40,6 +40,14 @@ const DefaultChangeQueryPageSize = 100
 // MaxChangeQueryPageSize caps the page size of a change query.
 const MaxChangeQueryPageSize = 1000
 
+// MaxChangeQueryFilters caps the number of actor IDs and client keys of a
+// change query together.
+const MaxChangeQueryFilters = 100
+
+// MaxChangeQueryActorScan caps how many distinct actors of a document a
+// client-key filter may resolve, since each one costs a client lookup.
+const MaxChangeQueryActorScan = 1000
+
 // ChangeQuery is the filter and paging of a change query on a document.
 type ChangeQuery struct {
 	// PreviousSeq is the exclusive anchor of the page. 0 means the first

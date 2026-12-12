@@ -70,8 +70,8 @@ func TestDB(t *testing.T) {
 		testcases.RunFindChangeInfosByQueryTest(t, db, projectID)
 	})
 
-	t.Run("RunFindDistinctActorIDsOfDocTest test", func(t *testing.T) {
-		testcases.RunFindDistinctActorIDsOfDocTest(t, db, projectID)
+	t.Run("RunFindActorIDsByDocRefKeyTest test", func(t *testing.T) {
+		testcases.RunFindActorIDsByDocRefKeyTest(t, db, projectID)
 	})
 
 	t.Run("RunFindLatestChangeInfoTest test", func(t *testing.T) {
