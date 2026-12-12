@@ -8,8 +8,8 @@
 // this file never has to.
 //
 // The last section is the exception, and it is the same exception
-// `harness-hooks.test.mjs` makes for itself: three guards read THIS tree's
-// `ci.yml`, because the drift they exist to catch — a lane in the manifest
+// `harness-hooks.test.mjs` makes for itself: the guards there read THIS tree's
+// `ci.yml` (and the one consumer, `agent-iterate-ci.yml`), because the drift they exist to catch — a lane in the manifest
 // that no step invokes, which the finish step then reports as `skip` forever —
 // only exists between the two files. A planted copy of that pair would assert
 // only that the test agrees with itself. They read; they never write.
@@ -389,15 +389,106 @@ test('ci.yml still runs the licence gate, where the CI-fix loop can see it', () 
   assert.equal(laneByName('license').run, 'node scripts/verify-license.mjs');
 });
 
-test('ci.yml finishes the summary unconditionally and uploads the reports', () => {
-  // Without `--finish` under `if: always()` there is no summary.json on a red
-  // run, which is every run the consumer cares about.
-  const wf = ciWorkflow();
-  const at = wf.indexOf('run-lanes.mjs --finish');
-  assert.ok(at > 0, 'no finish step in ci.yml');
-  assert.match(wf.slice(Math.max(0, at - 400), at), /if:\s*always\(\)/);
-  assert.match(wf, new RegExp(`path:\\s*${REPORT_DIR.replace('.', '\\.')}/`));
-  assert.match(wf, /include-hidden-files:\s*true/);
+/**
+ * `ci.yml`'s jobs, by id, as the text of each. Text, not parsed YAML: this
+ * suite runs under plain `node --test` in `docs.yml`, with no `yaml` package
+ * installed. A job is a two-space-indented key under `jobs:`.
+ */
+function ciJobs(wf = ciWorkflow()) {
+  const body = wf.slice(wf.indexOf('\njobs:\n') + 1);
+  const jobs = new Map();
+  let name = null;
+  for (const line of body.split('\n').slice(1)) {
+    const m = /^  ([a-z][\w-]*):\s*$/.exec(line);
+    if (m) {
+      name = m[1];
+      jobs.set(name, '');
+    } else if (name) {
+      jobs.set(name, `${jobs.get(name)}${line}\n`);
+    }
+  }
+  return jobs;
+}
+
+/** The job ids that run at least one lane (not counting `--finish`). */
+const laneJobs = (jobs) => [...jobs].filter(([, text]) => /run-lanes\.mjs [a-z]/.test(text)).map(([id]) => id);
+
+/** The one job that runs `--finish`, as [id, text]. */
+function finishJob(jobs) {
+  const found = [...jobs].filter(([, text]) => text.includes('run-lanes.mjs --finish'));
+  assert.equal(found.length, 1, `expected exactly one job running --finish, found ${found.map(([id]) => id)}`);
+  return found[0];
+}
+
+test('the lanes run in more than one job, so the reports have to be merged', () => {
+  // The premise of the three guards below. If the lanes ever move back into
+  // one job, the aggregator is dead weight and these guards should go with it.
+  const jobs = laneJobs(ciJobs());
+  assert.deepEqual(jobs.sort(), ['build', 'coverage', 'test']);
+});
+
+test('every job that runs a lane uploads its reports, unsummarised, for the merge', () => {
+  // A lane job that uploads nothing leaves its lanes reported as `skip` on
+  // every run — a red `-race` suite would summarise as "did not run".
+  // `summary.json` stays out of each job's artifact: every invocation writes
+  // one over the lanes IT ran, and with three in one merged directory the
+  // survivor would depend on unpack order unless `--finish` rewrote it.
+  const jobs = ciJobs();
+  for (const id of laneJobs(jobs)) {
+    const text = jobs.get(id);
+    const at = text.indexOf(`name: ci-lane-reports-${id}\n`);
+    assert.ok(at > 0, `${id}: no upload named ci-lane-reports-${id}`);
+    const step = text.slice(text.lastIndexOf('- name:', at), text.indexOf('\n      - ', at) >>> 0);
+    assert.match(step, /if:\s*always\(\)/, `${id}: the upload must run on a red job`);
+    assert.match(step, /uses: actions\/upload-artifact@/, `${id}: the step is not an upload`);
+    assert.match(step, new RegExp(`${REPORT_DIR.replace('.', '\\.')}/`), `${id}: does not upload ${REPORT_DIR}/`);
+    assert.match(step, /!\.ci-reports\/summary\.json/, `${id}: must not carry its own summary.json`);
+    assert.match(step, /include-hidden-files:\s*true/, `${id}: a hidden directory uploads nothing without this`);
+    assert.doesNotMatch(text, /run-lanes\.mjs --finish/, `${id}: summarises only its own lanes`);
+  }
+});
+
+test('ci.yml finishes the summary over every lane job, unconditionally, and uploads it', () => {
+  // Without `--finish` under `always()` there is no summary.json on a red
+  // run, which is every run the consumer cares about. It has to wait for
+  // EVERY lane job — one it does not `need` may still be running — and it
+  // has to see `LANE_BASE_SHA` exactly as `build` does, or `proto-breaking`
+  // reports `skip` on every push instead of `filtered`.
+  const jobs = ciJobs();
+  const [id, text] = finishJob(jobs);
+  const needs = /^    needs: \[([^\]]*)\]/m.exec(text)?.[1].split(',').map((s) => s.trim()) ?? [];
+  for (const lane of laneJobs(jobs)) assert.ok(needs.includes(lane), `${id} does not wait for ${lane}`);
+  assert.match(/^    if: (.*)$/m.exec(text)?.[1] ?? '', /\balways\(\)/, `${id} must run when a lane job failed`);
+  const baseSha = /^      LANE_BASE_SHA: (.*)$/m;
+  assert.equal(baseSha.exec(text)?.[1], baseSha.exec(jobs.get('build'))?.[1]);
+  assert.ok(baseSha.exec(text), `${id} has no LANE_BASE_SHA`);
+  // Downloads every lane job's artifact into the reports directory, merged.
+  const download = text.indexOf('actions/download-artifact@');
+  assert.ok(download > 0, `${id} downloads nothing`);
+  assert.ok(download < text.indexOf('run-lanes.mjs --finish'), `${id} must download before it summarises`);
+  assert.match(text, /pattern: ci-lane-reports-\*/);
+  assert.match(text, /merge-multiple: true/);
+  assert.match(text, new RegExp(`path: ${REPORT_DIR.replace('.', '\\.')}/`));
+  // ...and uploads the merged directory, hidden files included.
+  const upload = text.indexOf('actions/upload-artifact@', text.indexOf('run-lanes.mjs --finish'));
+  assert.ok(upload > 0, `${id} does not upload after summarising`);
+  assert.match(text.slice(upload), new RegExp(`path:\\s*${REPORT_DIR.replace('.', '\\.')}/`));
+  assert.match(text.slice(upload), /include-hidden-files:\s*true/);
+});
+
+test('the merged artifact is the one agent-iterate-ci.yml downloads', () => {
+  // The consumer is a shared workflow synced from upstream, and it names the
+  // artifact as a literal. Renaming either side alone leaves the CI-fix loop
+  // diagnosing from the log tail with nothing to say the reports went missing.
+  const [, text] = finishJob(ciJobs());
+  const upload = text.slice(text.indexOf('actions/upload-artifact@', text.indexOf('run-lanes.mjs --finish')));
+  const produced = /^\s+name: (\S+)$/m.exec(upload)?.[1];
+  const consumer = readFileSync(path.join(REPO, '.github', 'workflows', 'agent-iterate-ci.yml'), 'utf8');
+  const step = consumer.slice(consumer.indexOf('- name: Download the CI lane reports'));
+  assert.ok(step.length < consumer.length, 'agent-iterate-ci.yml has no lane-report download step');
+  const consumed = /^\s+name: (\S+)$/m.exec(step.slice(step.indexOf('with:')))?.[1];
+  assert.equal(produced, 'ci-lane-reports');
+  assert.equal(consumed, produced);
 });
 
 test('the reports directory is gitignored, and is not the scratch one', () => {

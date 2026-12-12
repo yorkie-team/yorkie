@@ -31,7 +31,7 @@ against `MAX_ATTEMPTS`, after which a human is paged.
 
 ### Goals
 
-- Every check in `ci.yml`'s `build` job reports itself as a named lane, with a
+- Every check in `ci.yml`'s lane jobs reports itself as a named lane, with a
   machine-readable status.
 - A failing lane is summarised in ONE line that names what failed — for Go,
   the failing test, not the first line containing the word "error".
@@ -51,15 +51,15 @@ against `MAX_ATTEMPTS`, after which a human is paged.
 Three modules under `scripts/ci/`, one artifact, and two workflow edits.
 
 ```
-ci.yml (build job)                      agent-iterate-ci.yml (iterate job)
+ci.yml                                  agent-iterate-ci.yml (iterate job)
 ─────────────────────                   ─────────────────────────────────
-run-lanes.mjs lint         ┐
-run-lanes.mjs license      │ writes     download-artifact (run-id = the
-run-lanes.mjs proto-lint   │ .ci-reports/  run that triggered us)
-…                          │   lane-<name>.json        │
-run-lanes.mjs test         ┘   summary.json            ▼
-run-lanes.mjs --finish     ── always() ──►  summarize-ci.mjs --dir …
-upload-artifact ci-lane-reports              │
+build:    lint … modernize ┐ each writes
+test:     test             │ .ci-reports/lane-<name>.json
+coverage: coverage         ┘ → ci-lane-reports-<job>
+lane-reports (always()):                download-artifact (run-id = the
+  download ci-lane-reports-*, merged      run that triggered us)
+  run-lanes.mjs --finish → summary.json            │
+  upload-artifact ci-lane-reports  ──────►  summarize-ci.mjs --dir …
                                              ├─ a block → the fixer's prompt
                                              └─ empty   → gh run view --log-failed
 ```
@@ -67,7 +67,7 @@ upload-artifact ci-lane-reports              │
 ### The lane manifest
 
 `scripts/ci/run-lanes.mjs` exports `LANES`, one entry per check the `build`
-job already ran, in the same order:
+job already ran, in the same order, with the integration suite split in two:
 
 | lane | kind | command |
 |---|---|---|
@@ -79,7 +79,8 @@ job already ran, in the same order:
 | `build` | `go-build` | `make build` |
 | `vet-tagged` | `go-build` | `go vet -tags rgafuzz ./...` |
 | `modernize` | `generic` | `make verify-modernize` |
-| `test` | `go-test` | `go test -tags integration -race … -v ./...` |
+| `test` | `go-test` | `go test -tags integration -race -v ./...` |
+| `coverage` | `go-test` | `go test -tags integration -coverpkg=./... … -covermode=atomic -v ./...` |
 
 `modernize` is the one lane added after the manifest rather than carried over
 from a step, so it had no earlier string to preserve; its step was written to
@@ -106,6 +107,18 @@ agent; the Actions UI is for people, and collapsing nine named steps into
 from a human to give a machine something it already had. Run with no
 arguments the CLI does execute the whole manifest in order, stopping at the
 first failure, which is what makes it useful locally.
+
+### Three jobs, one artifact
+
+The static lanes (`lint` through `modernize`) run in `build`; `test` and
+`coverage` each run in a job of their own, in parallel with it, against their
+own MongoDB. Each job uploads its lane reports as `ci-lane-reports-<job>`,
+without the `summary.json` its invocation wrote. `lane-reports` waits for all
+three under `always()`, downloads them merged into one `.ci-reports/`, runs
+`--finish` over the whole manifest, and uploads the result as
+`ci-lane-reports` — the name `agent-iterate-ci.yml` has always downloaded, so
+no consumer changed. Report files are named per lane, so the merge cannot
+collide, and `summary.json` comes from `--finish` alone.
 
 ### Four states, and why `skip` is not `filtered`
 
@@ -213,6 +226,8 @@ front of an agent.
 | Risk | Mitigation |
 |------|------------|
 | A lane is added to the manifest and no `ci.yml` step invokes it — a gate that exists and runs nowhere | `run-lanes.test.mjs` asserts set equality between `LANES` and the invocations in `ci.yml`; the CLI exits 2 on an unknown lane name, so a typo in the workflow is a red step |
+| A lane job's reports never reach the merged artifact, so its lanes summarise as `skip` | `run-lanes.test.mjs` asserts every job that runs a lane uploads `ci-lane-reports-<job>` under `always()`, that `lane-reports` needs each of them, and that it uploads the name `agent-iterate-ci.yml` downloads |
+| A flaky integration test now runs twice per CI run, so reds more often | Accepted: either job's failure is a real failure of the same suite. Fix the flake rather than retry it |
 | The artifact uploads nothing, silently | `include-hidden-files: true` (the search root `.ci-reports` is a dot-directory), plus the existing guard in `review-panel.test.mjs` that fails any upload step in this directory globbing a hidden path without it |
 | The reports name a failure the run did not have, or miss one it did | The summary is written from the manifest, never from the files present, so a lane that never ran is stated as `skip`/`filtered` rather than omitted |
 | A fixer is dispatched with an empty diagnosis | The renderer prints nothing rather than a table of skips, and the consumer falls back to the log tail; both halves are tested |
@@ -226,7 +241,8 @@ front of an agent.
 | `.ci-reports/`, not `.harness-reports/` | The upstream name was already taken here by a gitignored scratch directory `novelty.test.mjs` plants **git repositories** under. Sharing it would put a nested `.git` inside the upload's search root and race two writers for one path; renaming the scratch directory instead would edit a test's isolation guarantee to make room for a reports sink |
 | One step per lane in `ci.yml` | Keeps the step name that tells a human which check failed. The reports serve the agent; the UI serves people |
 | Lane commands are the literal former `run:` strings | `MECHANICAL_COVERAGE_NOTE` and §4b stay true with no edit. A rewritten command would be a behaviour change smuggled in beside a reporting change |
-| Stop at the first failing lane | What `ci.yml` does with its steps today. Running on would change what a red branch costs, which is a decision about the pipeline, not one this file gets to make on the way past |
+| Stop at the first failing lane | What a `ci.yml` job does with its steps. Running on would change what a red branch costs, which is a decision about the pipeline, not one this file gets to make on the way past. It holds per job: a red `lint` no longer keeps the test jobs from running |
+| Race and coverage as two parallel jobs, beside the static lanes | The single `build` job ran every lane in series and took 12–19 min, 470–760 s of it the test lane, 580 s of that `pkg/document`. Locally `pkg/document` takes 5 s plain, 6 s with atomic coverage, 39 s with `-race` and 174 s with both: atomic counters under the race detector multiply each other's cost. Split, CI's wall time is the slowest job rather than the sum. The cost is a second MongoDB stack and a second run of the suite, and test jobs that run even when `lint` is red |
 | A separate module for the failure parsing | It is the only part that can be tested exhaustively and cheaply, and the runner must be importable without running a suite |
 | The renderer says nothing rather than something empty | A half-wired chain that hands an agent a table of eight skipped lanes and no cause is worse than no chain at all |
 | `retention-days: 7` | A hand-off to a loop that runs minutes later. A week covers a human reading one while debugging a fixer, on the busiest workflow in the repository |
