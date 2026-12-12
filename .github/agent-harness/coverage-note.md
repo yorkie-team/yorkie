@@ -36,7 +36,7 @@ NOT ENFORCED BY ANYTHING — a real finding here is worth MORE than one the lane
 above would have caught, because nothing else in the pipeline will catch it:
 - `go test -tags complex` (the sharded-cluster suite), `-tags bench`, and the
   k6 load test. All three are path-gated, so most pull requests run none.
-- Everything above, on a documentation-only PR. `ci.yml`'s `build`, `test`
+- Everything above, on a documentation-only PR. `ci.yml`'s `build`, `race`
   and `coverage` jobs are filtered on `**/*.md` (plus api/docs, build/charts,
   design/ and *.txt), so such a PR runs no lint, no build and no tests — only
   `docs.yml`'s link check, which reads no Go behaviour.

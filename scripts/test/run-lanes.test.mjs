@@ -424,7 +424,7 @@ test('the lanes run in more than one job, so the reports have to be merged', () 
   // The premise of the three guards below. If the lanes ever move back into
   // one job, the aggregator is dead weight and these guards should go with it.
   const jobs = laneJobs(ciJobs());
-  assert.deepEqual(jobs.sort(), ['build', 'coverage', 'test']);
+  assert.deepEqual(jobs.sort(), ['build', 'coverage', 'race']);
 });
 
 test('every job that runs a lane uploads its reports, unsummarised, for the merge', () => {
@@ -444,6 +444,7 @@ test('every job that runs a lane uploads its reports, unsummarised, for the merg
     assert.match(step, new RegExp(`${REPORT_DIR.replace('.', '\\.')}/`), `${id}: does not upload ${REPORT_DIR}/`);
     assert.match(step, /!\.ci-reports\/summary\.json/, `${id}: must not carry its own summary.json`);
     assert.match(step, /include-hidden-files:\s*true/, `${id}: a hidden directory uploads nothing without this`);
+    assert.match(step, /overwrite:\s*true/, `${id}: a re-run must replace the earlier attempt's reports`);
     assert.doesNotMatch(text, /run-lanes\.mjs --finish/, `${id}: summarises only its own lanes`);
   }
 });
@@ -474,6 +475,22 @@ test('ci.yml finishes the summary over every lane job, unconditionally, and uplo
   assert.ok(upload > 0, `${id} does not upload after summarising`);
   assert.match(text.slice(upload), new RegExp(`path:\\s*${REPORT_DIR.replace('.', '\\.')}/`));
   assert.match(text.slice(upload), /include-hidden-files:\s*true/);
+  assert.match(text.slice(upload), /overwrite:\s*true/, `${id}: a re-run must replace the earlier attempt's artifact`);
+});
+
+test('Codecov is uploaded from the job that writes coverage.txt, and only there', () => {
+  // Since the split, the profile and its upload can drift apart: the race
+  // job writes no `coverage.txt`, and codecov-action uploads nothing and
+  // stays green when the file is missing — so a swapped lane would end
+  // coverage reporting with no red signal anywhere.
+  const jobs = ciJobs();
+  const codecov = [...jobs].filter(([, text]) => text.includes('codecov/codecov-action@')).map(([id]) => id);
+  const coverage = [...jobs].filter(([, text]) => /run-lanes\.mjs coverage\b/.test(text)).map(([id]) => id);
+  assert.equal(coverage.length, 1, `expected one job running the coverage lane, found ${coverage}`);
+  assert.deepEqual(codecov, coverage, 'the Codecov upload must sit in the job that runs the coverage lane, and nowhere else');
+  const text = jobs.get(coverage[0]);
+  assert.match(text.slice(text.indexOf('codecov/codecov-action@')), /files: \.\/coverage\.txt\b/);
+  assert.ok(laneByName('coverage').run.includes('-coverprofile=coverage.txt'), 'the coverage lane no longer writes coverage.txt');
 });
 
 test('the merged artifact is the one agent-iterate-ci.yml downloads', () => {

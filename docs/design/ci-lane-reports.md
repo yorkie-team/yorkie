@@ -21,7 +21,7 @@ would have downloaded nothing on every run and the fixer would have been
 dispatched with an empty prompt. The log tail was the honest fallback.
 
 It is a poor diagnosis for the lane that fails most expensively. `ci.yml`'s
-`build` job runs `go test -tags integration -race -coverpkg=./... -v ./...`,
+`build` job ran `go test -tags integration -race -coverpkg=./... -v ./...`,
 which prints tens of megabytes. The last 40 KB of that is whichever packages
 happened to finish last; the `--- FAIL:` line, the race report and any panic
 may all be megabytes earlier. The agent is then asked to "converge in ONE
@@ -54,7 +54,7 @@ Three modules under `scripts/ci/`, one artifact, and two workflow edits.
 ci.yml                                  agent-iterate-ci.yml (iterate job)
 ─────────────────────                   ─────────────────────────────────
 build:    lint … modernize ┐ each writes
-test:     test             │ .ci-reports/lane-<name>.json
+race:     test             │ .ci-reports/lane-<name>.json
 coverage: coverage         ┘ → ci-lane-reports-<job>
 lane-reports (always()):                download-artifact (run-id = the
   download ci-lane-reports-*, merged      run that triggered us)
@@ -110,10 +110,13 @@ first failure, which is what makes it useful locally.
 
 ### Three jobs, one artifact
 
-The static lanes (`lint` through `modernize`) run in `build`; `test` and
-`coverage` each run in a job of their own, in parallel with it, against their
-own MongoDB. Each job uploads its lane reports as `ci-lane-reports-<job>`,
-without the `summary.json` its invocation wrote. `lane-reports` waits for all
+The static lanes (`lint` through `modernize`) run in `build`; the `test` and
+`coverage` lanes each run in a job of their own, `race` and `coverage`, in
+parallel with it, against their own MongoDB. (`race`, not `test`, because
+`agent-scripts.yml` already has a job named `test` and `gh pr checks` lists
+checks by job name alone.) Each job uploads its lane reports as
+`ci-lane-reports-<job>`, without the `summary.json` its invocation wrote, and
+with `overwrite: true` so "Re-run failed jobs" replaces the earlier attempt's. `lane-reports` waits for all
 three under `always()`, downloads them merged into one `.ci-reports/`, runs
 `--finish` over the whole manifest, and uploads the result as
 `ci-lane-reports` — the name `agent-iterate-ci.yml` has always downloaded, so
@@ -145,8 +148,8 @@ lane never ran.
 **This is precondition filtering, not path filtering.** No lane is chosen or
 skipped by which files changed. `ci.yml` already does that at the job level
 with `dorny/paths-filter`, and a second script-level filter would be a second
-source of truth that can disagree with the first — while the `build` job's
-own filter is `'**'`, so there is nothing for it to decide.
+source of truth that can disagree with the first — while the lane jobs' own
+filter is `'**'`, so there is nothing for it to decide.
 
 ### Bounding an arbitrarily large stream
 
@@ -228,10 +231,12 @@ front of an agent.
 | A lane is added to the manifest and no `ci.yml` step invokes it — a gate that exists and runs nowhere | `run-lanes.test.mjs` asserts set equality between `LANES` and the invocations in `ci.yml`; the CLI exits 2 on an unknown lane name, so a typo in the workflow is a red step |
 | A lane job's reports never reach the merged artifact, so its lanes summarise as `skip` | `run-lanes.test.mjs` asserts every job that runs a lane uploads `ci-lane-reports-<job>` under `always()`, that `lane-reports` needs each of them, and that it uploads the name `agent-iterate-ci.yml` downloads |
 | A flaky integration test now runs twice per CI run, so reds more often | Accepted: either job's failure is a real failure of the same suite. Fix the flake rather than retry it |
+| Codecov now uploads whenever the coverage lane passes, even when another job is red | Accepted: `codecov.yml` turns the project and patch statuses off, so no gate changes; at most a coverage comment appears on a red PR |
+| The race lane no longer has atomic coverage counters, which the race detector treats as synchronisation, so it may report races they used to hide | Intended: the lane is stricter, not looser. A new race on `main` right after this change is a real race |
 | The artifact uploads nothing, silently | `include-hidden-files: true` (the search root `.ci-reports` is a dot-directory), plus the existing guard in `review-panel.test.mjs` that fails any upload step in this directory globbing a hidden path without it |
 | The reports name a failure the run did not have, or miss one it did | The summary is written from the manifest, never from the files present, so a lane that never ran is stated as `skip`/`filtered` rather than omitted |
 | A fixer is dispatched with an empty diagnosis | The renderer prints nothing rather than a table of skips, and the consumer falls back to the log tail; both halves are tested |
-| Node becomes load-bearing for every lane in the `build` job | It already was for the licence gate; the job now pins Node 22 with `setup-node`, the same version `docs.yml` and `agent-scripts.yml` use |
+| Node becomes load-bearing for every lane job | It already was for the licence gate; each lane job, and `lane-reports`, pins Node 22 with `setup-node`, the same version `docs.yml` and `agent-scripts.yml` use |
 | Test output closes the rendered code fence early and spills into the prompt as instructions | The fence is widened past any run of backticks in the body; asserted in `summarize-ci.test.mjs` |
 
 ### Design Decisions

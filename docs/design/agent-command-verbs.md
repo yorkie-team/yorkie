@@ -406,7 +406,7 @@ that latch — deliberately, because pushing a commit does not.
   paths never started a round — `@claude loop` labelled it and nothing
   happened, and the loop's confirmation comment had to say so.
 
-  That filter now sits on `ci.yml`'s **lane jobs** (`build`, `test`,
+  That filter now sits on `ci.yml`'s **lane jobs** (`build`, `race`,
   `coverage`) instead of on its `pull_request` trigger. The distinction is the whole fix: a trigger-level
   filter files **no run**, and three things here read the run's existence
   rather than its result — this workflow's `workflow_run`,
@@ -797,7 +797,7 @@ fails if `buf generate` dirties `api/`; `make build`; `go vet -tags rgafuzz
 ./...`, which compiles the tag-gated reproductions without running them;
 `make verify-modernize`, which fails while `go fix` has anything to rewrite
 under any build tag; and `go test -tags integration -race ./...` against a
-real MongoDB in its own `test` job, with the same suite under
+real MongoDB in its own `race` job, with the same suite under
 `-coverpkg=./...` and no race detector in a parallel `coverage` job.
 
 *Enforced by nothing* — `complex-test`, `bench` and `load-test` are path-gated and do

@@ -595,11 +595,11 @@ test("the Go test rules match where this repository keeps its tests and runs the
   assert.equal(testRemovals.isTestFile("server/backend/database/testcase.go"), false);
 
   // `tests.go.ciPlatform`: what `go test ./...` skips by file name depends on
-  // the platform CI runs on. The `test` and `coverage` jobs — the ones that
+  // the platform CI runs on. The `race` and `coverage` jobs — the ones that
   // run the suite — are on a GitHub-hosted Ubuntu runner, which is linux/amd64.
   assert.deepEqual({ ...CONFIG.tests.go.ciPlatform }, { goos: "linux", goarch: "amd64" });
   const ci = readFileSync(path.join(ROOT, checks.CI_WORKFLOW_PATH), "utf8");
-  for (const job of ["test", "coverage"]) {
+  for (const job of ["race", "coverage"]) {
     const at = ci.indexOf(`\n    name: ${job}\n`);
     assert.ok(at > 0, `ci.yml has no ${job} job`);
     assert.match(ci.slice(at, at + 600), /^ {4}runs-on: ubuntu-[\d.]+(?:\s.*)?$/m, `ci.yml's ${job} job no longer runs on an Ubuntu runner`);
@@ -701,7 +701,7 @@ test("review.sourceGlobs covers this repository's source, and the path-scoped le
 //     half until the lane landed. Moving it is the same discipline as the
 //     formatting bullet above, in the other direction: a lens told to hunt a
 //     class CI reds in seconds spends turns for nothing.
-//   - `ci.yml`'s `build` job is filtered on documentation paths, so on a
+//   - `ci.yml`'s lane jobs are filtered on documentation paths, so on a
 //     documentation-only PR none of the lanes run at all — only `docs.yml`'s
 //     link check. (The filter used to sit on ci.yml's trigger, which skipped
 //     the whole run; it moved onto the job so the run still exists for the
@@ -710,7 +710,7 @@ test("review.sourceGlobs covers this repository's source, and the path-scoped le
 //     path can hold one.
 //   - `complex-test`, `bench` and `load-test` are path-gated by the
 //     `ci-target-check` job, so most pull requests run none of them. `build`,
-//     `test` and `coverage` are gated only on the documentation filter above,
+//     `race` and `coverage` are gated only on the documentation filter above,
 //     so they run on every pull request that touches anything else.
 //   - `go vet -tags rgafuzz ./...` COMPILES the tag-gated reproductions and
 //     deliberately never runs them; they are expected to fail when run.
@@ -765,7 +765,7 @@ test("the coverage note claims only mechanisms this repo actually runs", () => {
   assert.doesNotMatch(notEnforced, /Apache 2\.0 licence header/);
 
   // The tag-gated suites are path-gated, so most PRs run none of them. Only the
-  // lane jobs (`build`, `test`, `coverage`) are unconditional.
+  // lane jobs (`build`, `race`, `coverage`) are unconditional.
   assert.match(notEnforced, /`go test -tags complex`/);
   assert.match(notEnforced, /path-gated/);
   const suiteLine = N.split("\n").find((l) => l.includes("-tags integration -race"));

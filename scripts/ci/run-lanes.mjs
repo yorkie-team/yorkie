@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Run `ci.yml`'s lane jobs (`build`, `test`, `coverage`) as NAMED LANES, and
+// Run `ci.yml`'s lane jobs (`build`, `race`, `coverage`) as NAMED LANES, and
 // write a machine-readable report for each one.
 //
 // WHY THIS EXISTS. `agent-iterate-ci.yml` dispatches a fixing agent when CI
@@ -95,7 +95,8 @@ export const TAIL_BYTES = 16 * 1024;
 
 /**
  * The lanes. The static ones are in the order `ci.yml`'s `build` job runs
- * them; `test` and `coverage` each have a job of their own.
+ * them; `test` and `coverage` each have a job of their own, `race` and
+ * `coverage`.
  *
  * `run` is a shell script, executed with `bash -e -c`, because that is what a
  * `run:` step is: `codegen-fresh` is multi-command, and re-expressing it as an
@@ -450,7 +451,7 @@ export function writeSummary(options = {}) {
  * steps and therefore what the reports have to describe. Running on would
  * change what CI costs on a red branch, which is a decision about the
  * pipeline and not one this file gets to make on the way past. That holds per
- * invocation, which in CI means per job: `build`, `test` and `coverage` run in
+ * invocation, which in CI means per job: `build`, `race` and `coverage` run in
  * parallel, so a red `lint` no longer keeps the test jobs from running — a
  * cost `ci.yml` accepts deliberately in exchange for wall time.
  */

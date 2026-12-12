@@ -5,8 +5,8 @@ on:
     branches: [main]
   # NO `paths-ignore` HERE, DELIBERATELY, AND IT IS NOT ONLY ABOUT COST.
   #
-  # The documentation filter this used to carry lives on the `build` job below
-  # instead. The two look equivalent and are not: a workflow filtered at this
+  # The documentation filter this used to carry lives on the lane jobs below
+  # (`build`, `race`, `coverage` and `lane-reports`) instead. The two look equivalent and are not: a workflow filtered at this
   # level produces NO RUN AT ALL, and three other things in this repository read
   # the run's existence rather than its result.
   #
@@ -26,7 +26,7 @@ on:
   #
   # What it costs: `ci-target-check` below — one checkout and two path
   # evaluations, on the order of twenty seconds — now runs on every pull
-  # request. `build`, `test` and `coverage` still do not, so no Go lane, no
+  # request. `build`, `race` and `coverage` still do not, so no Go lane, no
   # MongoDB and no `-race` suite is spent on a documentation change. See
   # docs/design/agent-command-verbs.md §2.
   pull_request:
@@ -144,7 +144,7 @@ jobs:
               - 'cluster/**'
               - 'api/converter/**'
 
-  # THE STATIC LANES. The two integration-test lanes run in `test` and
+  # THE STATIC LANES. The two integration-test lanes run in `race` and
   # `coverage` below, in parallel with this job, and `lane-reports` merges the
   # three jobs' reports into the one artifact `agent-iterate-ci.yml` reads.
   build:
@@ -155,7 +155,7 @@ jobs:
     # that image never gets a database. ubuntu-22.04 is on 6.8. Move back once
     # ubuntu-latest carries 7.0.14 or later.
     #
-    # This job no longer starts MongoDB (`test` and `coverage` do); it stays on
+    # This job no longer starts MongoDB (`race` and `coverage` do); it stays on
     # the same image so that moving the test lanes out changed nothing about
     # the environment the static lanes run in.
     runs-on: ubuntu-22.04
@@ -340,9 +340,12 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
-  test:
-    name: test
+  # Runs the `test` lane. Named `race`, not `test`: `agent-scripts.yml` has a
+  # job called `test`, and `gh pr checks` lists checks by job name alone.
+  race:
+    name: race
     # No `make tools` and no buf: the integration suite needs Go and the
     # docker compose stack, nothing the build job installs (no Go file in the
     # tree imports `os/exec`, so no test shells out to a tool).
@@ -398,17 +401,18 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: ci-lane-reports-test
+          name: ci-lane-reports-race
           path: |
             .ci-reports/
             !.ci-reports/summary.json
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
   coverage:
     name: coverage
-    # The same suite as `test`, without the race detector, for the coverage
+    # The same suite as `race`, without the race detector, for the coverage
     # profile Codecov takes. Codecov takes its own secret.
     runs-on: ubuntu-22.04 # MongoDB and the kernel: see the build job
     permissions:
@@ -461,6 +465,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
       - name: Upload coverage to Codecov
         # v3 runs on a Node version current runners no longer provide, which
@@ -485,7 +490,7 @@ jobs:
           files: ./coverage.txt
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # ONE ARTIFACT FROM THREE JOBS. `build`, `test` and `coverage` each upload
+  # ONE ARTIFACT FROM THREE JOBS. `build`, `race` and `coverage` each upload
   # their own lane reports; this job merges them and writes `summary.json`
   # over the whole manifest, so `agent-iterate-ci.yml` downloads
   # `ci-lane-reports` exactly as it did when one job ran every lane. Report
@@ -496,7 +501,7 @@ jobs:
     permissions:
       contents: read
 
-    needs: [ci-target-check, build, test, coverage]
+    needs: [ci-target-check, build, race, coverage]
     # `always()`, because the only run whose summary anyone reads is a red
     # one. The rest is the lane jobs' own condition: on a documentation-only
     # pull request none of them ran, and there is nothing to summarise.
@@ -557,16 +562,22 @@ jobs:
           # this directory that globs a hidden path still has it.
           path: .ci-reports/
           include-hidden-files: true
-          # The finish step above runs `if: always()`, so `summary.json` is
-          # always here. `warn` rather than `error` because the one case that
-          # reaches it — a job that died before any lane, with the step summary
-          # already saying so — is not made better by a second red step.
+          # The finish step above writes `summary.json` whenever this job's own
+          # setup succeeded, lane jobs red or not. `warn` rather than `error`
+          # because the one case that reaches it — that setup failing — is not
+          # made better by a second red step; the consumer falls back to the
+          # log tail.
           if-no-files-found: warn
           # Short: this is a hand-off to the CI-fix loop, which runs minutes
           # after this job finishes. A week is long enough for a human to open
           # one while debugging why a fixer did what it did, and these are
           # written on every run of the busiest workflow in the repository.
           retention-days: 7
+          # "Re-run failed jobs" uploads under the same name again in the same
+          # run. Replace the earlier attempt's artifact rather than conflict
+          # with it, here and in each lane job's upload, so neither the merge
+          # nor the consumer can read a stale report.
+          overwrite: true
 
   fuzz-seeds:
     name: fuzz-seeds
@@ -592,7 +603,7 @@ jobs:
       # Plain `go test` runs each Fuzz target over its `f.Add` seeds and the
       # committed corpus in test/fuzz/testdata/fuzz/ without fuzzing, so a
       # crash that was found and fixed stays fixed. The `fuzz` build tag keeps
-      # these files out of the build job's `go test ./...`. Continuous fuzzing
+      # these files out of the race and coverage jobs' `go test ./...`. Continuous fuzzing
       # runs nightly in fuzz.yml.
       - name: Run the fuzz seed corpus
         run: make fuzz
