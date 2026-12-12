@@ -38,6 +38,54 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// ChangeView selects how ListChanges returns changes. FULL is 0, not an
+// _UNSPECIFIED value, so existing callers keep today's response.
+type ChangeView int32
+
+const (
+	ChangeView_CHANGE_VIEW_FULL   ChangeView = 0
+	ChangeView_CHANGE_VIEW_DIGEST ChangeView = 1
+)
+
+// Enum value maps for ChangeView.
+var (
+	ChangeView_name = map[int32]string{
+		0: "CHANGE_VIEW_FULL",
+		1: "CHANGE_VIEW_DIGEST",
+	}
+	ChangeView_value = map[string]int32{
+		"CHANGE_VIEW_FULL":   0,
+		"CHANGE_VIEW_DIGEST": 1,
+	}
+)
+
+func (x ChangeView) Enum() *ChangeView {
+	p := new(ChangeView)
+	*p = x
+	return p
+}
+
+func (x ChangeView) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ChangeView) Descriptor() protoreflect.EnumDescriptor {
+	return file_yorkie_v1_resources_proto_enumTypes[0].Descriptor()
+}
+
+func (ChangeView) Type() protoreflect.EnumType {
+	return &file_yorkie_v1_resources_proto_enumTypes[0]
+}
+
+func (x ChangeView) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ChangeView.Descriptor instead.
+func (ChangeView) EnumDescriptor() ([]byte, []int) {
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{0}
+}
+
 // RestoreMode selects the identity-preserving path. RESTORE_MODE_UNSPECIFIED
 // means an ordinary edit (no restore semantics), keeping forward edits
 // unchanged on the wire.
@@ -88,11 +136,11 @@ func (x RestoreMode) String() string {
 }
 
 func (RestoreMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[0].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[1].Descriptor()
 }
 
 func (RestoreMode) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[0]
+	return &file_yorkie_v1_resources_proto_enumTypes[1]
 }
 
 func (x RestoreMode) Number() protoreflect.EnumNumber {
@@ -101,7 +149,7 @@ func (x RestoreMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RestoreMode.Descriptor instead.
 func (RestoreMode) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{0}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{1}
 }
 
 type ValueType int32
@@ -173,11 +221,11 @@ func (x ValueType) String() string {
 }
 
 func (ValueType) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[1].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[2].Descriptor()
 }
 
 func (ValueType) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[1]
+	return &file_yorkie_v1_resources_proto_enumTypes[2]
 }
 
 func (x ValueType) Number() protoreflect.EnumNumber {
@@ -186,7 +234,7 @@ func (x ValueType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ValueType.Descriptor instead.
 func (ValueType) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{1}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{2}
 }
 
 type DocEventType int32
@@ -225,11 +273,11 @@ func (x DocEventType) String() string {
 }
 
 func (DocEventType) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[2].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[3].Descriptor()
 }
 
 func (DocEventType) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[2]
+	return &file_yorkie_v1_resources_proto_enumTypes[3]
 }
 
 func (x DocEventType) Number() protoreflect.EnumNumber {
@@ -238,7 +286,7 @@ func (x DocEventType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DocEventType.Descriptor instead.
 func (DocEventType) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{2}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{3}
 }
 
 type PresenceChange_ChangeType int32
@@ -286,11 +334,11 @@ func (x PresenceChange_ChangeType) String() string {
 }
 
 func (PresenceChange_ChangeType) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[3].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[4].Descriptor()
 }
 
 func (PresenceChange_ChangeType) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[3]
+	return &file_yorkie_v1_resources_proto_enumTypes[4]
 }
 
 func (x PresenceChange_ChangeType) Number() protoreflect.EnumNumber {
@@ -299,7 +347,7 @@ func (x PresenceChange_ChangeType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PresenceChange_ChangeType.Descriptor instead.
 func (PresenceChange_ChangeType) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{23, 0}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{25, 0}
 }
 
 type ChannelEvent_Type int32
@@ -335,11 +383,11 @@ func (x ChannelEvent_Type) String() string {
 }
 
 func (ChannelEvent_Type) Descriptor() protoreflect.EnumDescriptor {
-	return file_yorkie_v1_resources_proto_enumTypes[4].Descriptor()
+	return file_yorkie_v1_resources_proto_enumTypes[5].Descriptor()
 }
 
 func (ChannelEvent_Type) Type() protoreflect.EnumType {
-	return &file_yorkie_v1_resources_proto_enumTypes[4]
+	return &file_yorkie_v1_resources_proto_enumTypes[5]
 }
 
 func (x ChannelEvent_Type) Number() protoreflect.EnumNumber {
@@ -348,7 +396,7 @@ func (x ChannelEvent_Type) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChannelEvent_Type.Descriptor instead.
 func (ChannelEvent_Type) EnumDescriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{33, 0}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{35, 0}
 }
 
 // ///////////////////////////////////////
@@ -601,6 +649,193 @@ func (x *Change) GetPresenceChange() *PresenceChange {
 	return nil
 }
 
+// ChangeDigest is the metadata of a stored change without its operations.
+type ChangeDigest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ServerSeq int64                  `protobuf:"varint,1,opt,name=server_seq,json=serverSeq,proto3" json:"server_seq,omitempty"`
+	ClientSeq uint32                 `protobuf:"varint,2,opt,name=client_seq,json=clientSeq,proto3" json:"client_seq,omitempty"`
+	Lamport   int64                  `protobuf:"varint,3,opt,name=lamport,proto3" json:"lamport,omitempty"`
+	ActorId   []byte                 `protobuf:"bytes,4,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
+	// client_key is the key of the client the actor belongs to, or empty when
+	// it is unknown or the change is a system change.
+	ClientKey string `protobuf:"bytes,5,opt,name=client_key,json=clientKey,proto3" json:"client_key,omitempty"`
+	// system is true when the change is stamped with the initial actor: a
+	// server-side write, a revision restore, compaction, or a client that
+	// skipped SetActor.
+	System bool `protobuf:"varint,6,opt,name=system,proto3" json:"system,omitempty"`
+	// compacted_base is true for the change compaction writes at server_seq 1.
+	CompactedBase bool                   `protobuf:"varint,7,opt,name=compacted_base,json=compactedBase,proto3" json:"compacted_base,omitempty"`
+	Message       string                 `protobuf:"bytes,8,opt,name=message,proto3" json:"message,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// operation_counts counts the change's operations by type, e.g. "edit".
+	OperationCounts map[string]int32 `protobuf:"bytes,10,rep,name=operation_counts,json=operationCounts,proto3" json:"operation_counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ChangeDigest) Reset() {
+	*x = ChangeDigest{}
+	mi := &file_yorkie_v1_resources_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeDigest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeDigest) ProtoMessage() {}
+
+func (x *ChangeDigest) ProtoReflect() protoreflect.Message {
+	mi := &file_yorkie_v1_resources_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeDigest.ProtoReflect.Descriptor instead.
+func (*ChangeDigest) Descriptor() ([]byte, []int) {
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ChangeDigest) GetServerSeq() int64 {
+	if x != nil {
+		return x.ServerSeq
+	}
+	return 0
+}
+
+func (x *ChangeDigest) GetClientSeq() uint32 {
+	if x != nil {
+		return x.ClientSeq
+	}
+	return 0
+}
+
+func (x *ChangeDigest) GetLamport() int64 {
+	if x != nil {
+		return x.Lamport
+	}
+	return 0
+}
+
+func (x *ChangeDigest) GetActorId() []byte {
+	if x != nil {
+		return x.ActorId
+	}
+	return nil
+}
+
+func (x *ChangeDigest) GetClientKey() string {
+	if x != nil {
+		return x.ClientKey
+	}
+	return ""
+}
+
+func (x *ChangeDigest) GetSystem() bool {
+	if x != nil {
+		return x.System
+	}
+	return false
+}
+
+func (x *ChangeDigest) GetCompactedBase() bool {
+	if x != nil {
+		return x.CompactedBase
+	}
+	return false
+}
+
+func (x *ChangeDigest) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ChangeDigest) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *ChangeDigest) GetOperationCounts() map[string]int32 {
+	if x != nil {
+		return x.OperationCounts
+	}
+	return nil
+}
+
+// HistoryRange describes which part of a document's change history is
+// available. server_seq is only meaningful within an epoch.
+type HistoryRange struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Epoch   int64                  `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	LastSeq int64                  `protobuf:"varint,2,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
+	// compacted_at is unset when the document has never been compacted.
+	CompactedAt   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=compacted_at,json=compactedAt,proto3" json:"compacted_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HistoryRange) Reset() {
+	*x = HistoryRange{}
+	mi := &file_yorkie_v1_resources_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HistoryRange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HistoryRange) ProtoMessage() {}
+
+func (x *HistoryRange) ProtoReflect() protoreflect.Message {
+	mi := &file_yorkie_v1_resources_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HistoryRange.ProtoReflect.Descriptor instead.
+func (*HistoryRange) Descriptor() ([]byte, []int) {
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *HistoryRange) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *HistoryRange) GetLastSeq() int64 {
+	if x != nil {
+		return x.LastSeq
+	}
+	return 0
+}
+
+func (x *HistoryRange) GetCompactedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompactedAt
+	}
+	return nil
+}
+
 type ChangeID struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ClientSeq     uint32                 `protobuf:"varint,1,opt,name=client_seq,json=clientSeq,proto3" json:"client_seq,omitempty"`
@@ -614,7 +849,7 @@ type ChangeID struct {
 
 func (x *ChangeID) Reset() {
 	*x = ChangeID{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[3]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -626,7 +861,7 @@ func (x *ChangeID) String() string {
 func (*ChangeID) ProtoMessage() {}
 
 func (x *ChangeID) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[3]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -639,7 +874,7 @@ func (x *ChangeID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeID.ProtoReflect.Descriptor instead.
 func (*ChangeID) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{3}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ChangeID) GetClientSeq() uint32 {
@@ -686,7 +921,7 @@ type VersionVector struct {
 
 func (x *VersionVector) Reset() {
 	*x = VersionVector{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[4]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -698,7 +933,7 @@ func (x *VersionVector) String() string {
 func (*VersionVector) ProtoMessage() {}
 
 func (x *VersionVector) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[4]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -711,7 +946,7 @@ func (x *VersionVector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VersionVector.ProtoReflect.Descriptor instead.
 func (*VersionVector) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{4}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *VersionVector) GetVector() map[string]int64 {
@@ -742,7 +977,7 @@ type Operation struct {
 
 func (x *Operation) Reset() {
 	*x = Operation{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[5]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -754,7 +989,7 @@ func (x *Operation) String() string {
 func (*Operation) ProtoMessage() {}
 
 func (x *Operation) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[5]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -767,7 +1002,7 @@ func (x *Operation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation.ProtoReflect.Descriptor instead.
 func (*Operation) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Operation) GetBody() isOperation_Body {
@@ -954,7 +1189,7 @@ type JSONElementSimple struct {
 
 func (x *JSONElementSimple) Reset() {
 	*x = JSONElementSimple{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[6]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -966,7 +1201,7 @@ func (x *JSONElementSimple) String() string {
 func (*JSONElementSimple) ProtoMessage() {}
 
 func (x *JSONElementSimple) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[6]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -979,7 +1214,7 @@ func (x *JSONElementSimple) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElementSimple.ProtoReflect.Descriptor instead.
 func (*JSONElementSimple) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{6}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *JSONElementSimple) GetCreatedAt() *TimeTicket {
@@ -1036,7 +1271,7 @@ type JSONElement struct {
 
 func (x *JSONElement) Reset() {
 	*x = JSONElement{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[7]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1048,7 +1283,7 @@ func (x *JSONElement) String() string {
 func (*JSONElement) ProtoMessage() {}
 
 func (x *JSONElement) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[7]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1061,7 +1296,7 @@ func (x *JSONElement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement.ProtoReflect.Descriptor instead.
 func (*JSONElement) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *JSONElement) GetBody() isJSONElement_Body {
@@ -1175,7 +1410,7 @@ type RHTNode struct {
 
 func (x *RHTNode) Reset() {
 	*x = RHTNode{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[8]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1187,7 +1422,7 @@ func (x *RHTNode) String() string {
 func (*RHTNode) ProtoMessage() {}
 
 func (x *RHTNode) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[8]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1200,7 +1435,7 @@ func (x *RHTNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RHTNode.ProtoReflect.Descriptor instead.
 func (*RHTNode) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{8}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RHTNode) GetKey() string {
@@ -1240,7 +1475,7 @@ type RGANode struct {
 
 func (x *RGANode) Reset() {
 	*x = RGANode{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[9]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1252,7 +1487,7 @@ func (x *RGANode) String() string {
 func (*RGANode) ProtoMessage() {}
 
 func (x *RGANode) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[9]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1265,7 +1500,7 @@ func (x *RGANode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RGANode.ProtoReflect.Descriptor instead.
 func (*RGANode) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{11}
 }
 
 // Deprecated: Marked as deprecated in yorkie/v1/resources.proto.
@@ -1315,7 +1550,7 @@ type NodeAttr struct {
 
 func (x *NodeAttr) Reset() {
 	*x = NodeAttr{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[10]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1562,7 @@ func (x *NodeAttr) String() string {
 func (*NodeAttr) ProtoMessage() {}
 
 func (x *NodeAttr) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[10]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1575,7 @@ func (x *NodeAttr) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeAttr.ProtoReflect.Descriptor instead.
 func (*NodeAttr) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{10}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *NodeAttr) GetValue() string {
@@ -1386,7 +1621,7 @@ type TextNode struct {
 
 func (x *TextNode) Reset() {
 	*x = TextNode{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[11]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1398,7 +1633,7 @@ func (x *TextNode) String() string {
 func (*TextNode) ProtoMessage() {}
 
 func (x *TextNode) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[11]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1411,7 +1646,7 @@ func (x *TextNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TextNode.ProtoReflect.Descriptor instead.
 func (*TextNode) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{11}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TextNode) GetId() *TextNodeID {
@@ -1466,7 +1701,7 @@ type TextNodeID struct {
 
 func (x *TextNodeID) Reset() {
 	*x = TextNodeID{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[12]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1478,7 +1713,7 @@ func (x *TextNodeID) String() string {
 func (*TextNodeID) ProtoMessage() {}
 
 func (x *TextNodeID) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[12]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1491,7 +1726,7 @@ func (x *TextNodeID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TextNodeID.ProtoReflect.Descriptor instead.
 func (*TextNodeID) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{12}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TextNodeID) GetCreatedAt() *TimeTicket {
@@ -1533,7 +1768,7 @@ type TreeNode struct {
 
 func (x *TreeNode) Reset() {
 	*x = TreeNode{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[13]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1545,7 +1780,7 @@ func (x *TreeNode) String() string {
 func (*TreeNode) ProtoMessage() {}
 
 func (x *TreeNode) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[13]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1558,7 +1793,7 @@ func (x *TreeNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeNode.ProtoReflect.Descriptor instead.
 func (*TreeNode) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{13}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TreeNode) GetId() *TreeNodeID {
@@ -1640,7 +1875,7 @@ type TreeNodes struct {
 
 func (x *TreeNodes) Reset() {
 	*x = TreeNodes{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[14]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1652,7 +1887,7 @@ func (x *TreeNodes) String() string {
 func (*TreeNodes) ProtoMessage() {}
 
 func (x *TreeNodes) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[14]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1665,7 +1900,7 @@ func (x *TreeNodes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeNodes.ProtoReflect.Descriptor instead.
 func (*TreeNodes) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{14}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TreeNodes) GetContent() []*TreeNode {
@@ -1685,7 +1920,7 @@ type TreeNodeID struct {
 
 func (x *TreeNodeID) Reset() {
 	*x = TreeNodeID{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[15]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1697,7 +1932,7 @@ func (x *TreeNodeID) String() string {
 func (*TreeNodeID) ProtoMessage() {}
 
 func (x *TreeNodeID) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[15]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1710,7 +1945,7 @@ func (x *TreeNodeID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeNodeID.ProtoReflect.Descriptor instead.
 func (*TreeNodeID) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{15}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TreeNodeID) GetCreatedAt() *TimeTicket {
@@ -1737,7 +1972,7 @@ type TreePos struct {
 
 func (x *TreePos) Reset() {
 	*x = TreePos{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[16]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1749,7 +1984,7 @@ func (x *TreePos) String() string {
 func (*TreePos) ProtoMessage() {}
 
 func (x *TreePos) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[16]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1762,7 +1997,7 @@ func (x *TreePos) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreePos.ProtoReflect.Descriptor instead.
 func (*TreePos) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{16}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TreePos) GetParentId() *TreeNodeID {
@@ -1791,7 +2026,7 @@ type User struct {
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[17]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1803,7 +2038,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[17]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1816,7 +2051,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{17}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *User) GetId() string {
@@ -1861,7 +2096,7 @@ type Member struct {
 
 func (x *Member) Reset() {
 	*x = Member{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[18]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1873,7 +2108,7 @@ func (x *Member) String() string {
 func (*Member) ProtoMessage() {}
 
 func (x *Member) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[18]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1886,7 +2121,7 @@ func (x *Member) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Member.ProtoReflect.Descriptor instead.
 func (*Member) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{18}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Member) GetId() string {
@@ -1974,7 +2209,7 @@ type Project struct {
 
 func (x *Project) Reset() {
 	*x = Project{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[19]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1986,7 +2221,7 @@ func (x *Project) String() string {
 func (*Project) ProtoMessage() {}
 
 func (x *Project) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[19]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1999,7 +2234,7 @@ func (x *Project) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Project.ProtoReflect.Descriptor instead.
 func (*Project) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{19}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Project) GetId() string {
@@ -2222,7 +2457,7 @@ type MetricPoint struct {
 
 func (x *MetricPoint) Reset() {
 	*x = MetricPoint{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[20]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2234,7 +2469,7 @@ func (x *MetricPoint) String() string {
 func (*MetricPoint) ProtoMessage() {}
 
 func (x *MetricPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[20]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2247,7 +2482,7 @@ func (x *MetricPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricPoint.ProtoReflect.Descriptor instead.
 func (*MetricPoint) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{20}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *MetricPoint) GetTimestamp() int64 {
@@ -2296,7 +2531,7 @@ type UpdatableProjectFields struct {
 
 func (x *UpdatableProjectFields) Reset() {
 	*x = UpdatableProjectFields{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[21]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2308,7 +2543,7 @@ func (x *UpdatableProjectFields) String() string {
 func (*UpdatableProjectFields) ProtoMessage() {}
 
 func (x *UpdatableProjectFields) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[21]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2321,7 +2556,7 @@ func (x *UpdatableProjectFields) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatableProjectFields.ProtoReflect.Descriptor instead.
 func (*UpdatableProjectFields) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{21}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UpdatableProjectFields) GetName() *wrapperspb.StringValue {
@@ -2510,7 +2745,7 @@ type DocumentSummary struct {
 
 func (x *DocumentSummary) Reset() {
 	*x = DocumentSummary{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[22]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2522,7 +2757,7 @@ func (x *DocumentSummary) String() string {
 func (*DocumentSummary) ProtoMessage() {}
 
 func (x *DocumentSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[22]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2535,7 +2770,7 @@ func (x *DocumentSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DocumentSummary.ProtoReflect.Descriptor instead.
 func (*DocumentSummary) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{22}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *DocumentSummary) GetId() string {
@@ -2621,7 +2856,7 @@ type PresenceChange struct {
 
 func (x *PresenceChange) Reset() {
 	*x = PresenceChange{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[23]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2633,7 +2868,7 @@ func (x *PresenceChange) String() string {
 func (*PresenceChange) ProtoMessage() {}
 
 func (x *PresenceChange) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[23]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2646,7 +2881,7 @@ func (x *PresenceChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceChange.ProtoReflect.Descriptor instead.
 func (*PresenceChange) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{23}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *PresenceChange) GetType() PresenceChange_ChangeType {
@@ -2679,7 +2914,7 @@ type Presence struct {
 
 func (x *Presence) Reset() {
 	*x = Presence{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[24]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2691,7 +2926,7 @@ func (x *Presence) String() string {
 func (*Presence) ProtoMessage() {}
 
 func (x *Presence) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[24]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2704,7 +2939,7 @@ func (x *Presence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Presence.ProtoReflect.Descriptor instead.
 func (*Presence) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{24}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Presence) GetData() map[string]string {
@@ -2724,7 +2959,7 @@ type ChannelSummary struct {
 
 func (x *ChannelSummary) Reset() {
 	*x = ChannelSummary{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[25]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2736,7 +2971,7 @@ func (x *ChannelSummary) String() string {
 func (*ChannelSummary) ProtoMessage() {}
 
 func (x *ChannelSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[25]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2749,7 +2984,7 @@ func (x *ChannelSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelSummary.ProtoReflect.Descriptor instead.
 func (*ChannelSummary) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{25}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ChannelSummary) GetKey() string {
@@ -2776,7 +3011,7 @@ type Checkpoint struct {
 
 func (x *Checkpoint) Reset() {
 	*x = Checkpoint{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[26]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2788,7 +3023,7 @@ func (x *Checkpoint) String() string {
 func (*Checkpoint) ProtoMessage() {}
 
 func (x *Checkpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[26]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2801,7 +3036,7 @@ func (x *Checkpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Checkpoint.ProtoReflect.Descriptor instead.
 func (*Checkpoint) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{26}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Checkpoint) GetServerSeq() int64 {
@@ -2829,7 +3064,7 @@ type TextNodePos struct {
 
 func (x *TextNodePos) Reset() {
 	*x = TextNodePos{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[27]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2841,7 +3076,7 @@ func (x *TextNodePos) String() string {
 func (*TextNodePos) ProtoMessage() {}
 
 func (x *TextNodePos) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[27]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2854,7 +3089,7 @@ func (x *TextNodePos) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TextNodePos.ProtoReflect.Descriptor instead.
 func (*TextNodePos) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{27}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TextNodePos) GetCreatedAt() *TimeTicket {
@@ -2895,7 +3130,7 @@ type RestoreSpan struct {
 
 func (x *RestoreSpan) Reset() {
 	*x = RestoreSpan{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[28]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2907,7 +3142,7 @@ func (x *RestoreSpan) String() string {
 func (*RestoreSpan) ProtoMessage() {}
 
 func (x *RestoreSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[28]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2920,7 +3155,7 @@ func (x *RestoreSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSpan.ProtoReflect.Descriptor instead.
 func (*RestoreSpan) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{28}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RestoreSpan) GetCreatedAt() *TimeTicket {
@@ -2984,7 +3219,7 @@ type TreeRestoreSpan struct {
 
 func (x *TreeRestoreSpan) Reset() {
 	*x = TreeRestoreSpan{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[29]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2996,7 +3231,7 @@ func (x *TreeRestoreSpan) String() string {
 func (*TreeRestoreSpan) ProtoMessage() {}
 
 func (x *TreeRestoreSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[29]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3009,7 +3244,7 @@ func (x *TreeRestoreSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeRestoreSpan.ProtoReflect.Descriptor instead.
 func (*TreeRestoreSpan) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{29}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *TreeRestoreSpan) GetId() *TreeNodeID {
@@ -3086,7 +3321,7 @@ type TimeTicket struct {
 
 func (x *TimeTicket) Reset() {
 	*x = TimeTicket{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[30]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3098,7 +3333,7 @@ func (x *TimeTicket) String() string {
 func (*TimeTicket) ProtoMessage() {}
 
 func (x *TimeTicket) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[30]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3111,7 +3346,7 @@ func (x *TimeTicket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeTicket.ProtoReflect.Descriptor instead.
 func (*TimeTicket) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{30}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *TimeTicket) GetLamport() int64 {
@@ -3145,7 +3380,7 @@ type DocEventBody struct {
 
 func (x *DocEventBody) Reset() {
 	*x = DocEventBody{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[31]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3157,7 +3392,7 @@ func (x *DocEventBody) String() string {
 func (*DocEventBody) ProtoMessage() {}
 
 func (x *DocEventBody) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[31]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3170,7 +3405,7 @@ func (x *DocEventBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DocEventBody.ProtoReflect.Descriptor instead.
 func (*DocEventBody) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{31}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DocEventBody) GetTopic() string {
@@ -3198,7 +3433,7 @@ type DocEvent struct {
 
 func (x *DocEvent) Reset() {
 	*x = DocEvent{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[32]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3210,7 +3445,7 @@ func (x *DocEvent) String() string {
 func (*DocEvent) ProtoMessage() {}
 
 func (x *DocEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[32]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3223,7 +3458,7 @@ func (x *DocEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DocEvent.ProtoReflect.Descriptor instead.
 func (*DocEvent) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{32}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DocEvent) GetType() DocEventType {
@@ -3261,7 +3496,7 @@ type ChannelEvent struct {
 
 func (x *ChannelEvent) Reset() {
 	*x = ChannelEvent{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[33]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3273,7 +3508,7 @@ func (x *ChannelEvent) String() string {
 func (*ChannelEvent) ProtoMessage() {}
 
 func (x *ChannelEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[33]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3286,7 +3521,7 @@ func (x *ChannelEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelEvent.ProtoReflect.Descriptor instead.
 func (*ChannelEvent) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{33}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ChannelEvent) GetType() ChannelEvent_Type {
@@ -3341,7 +3576,7 @@ type DataSize struct {
 
 func (x *DataSize) Reset() {
 	*x = DataSize{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[34]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3353,7 +3588,7 @@ func (x *DataSize) String() string {
 func (*DataSize) ProtoMessage() {}
 
 func (x *DataSize) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[34]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3366,7 +3601,7 @@ func (x *DataSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataSize.ProtoReflect.Descriptor instead.
 func (*DataSize) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{34}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *DataSize) GetData() int32 {
@@ -3393,7 +3628,7 @@ type DocSize struct {
 
 func (x *DocSize) Reset() {
 	*x = DocSize{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[35]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3405,7 +3640,7 @@ func (x *DocSize) String() string {
 func (*DocSize) ProtoMessage() {}
 
 func (x *DocSize) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[35]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3418,7 +3653,7 @@ func (x *DocSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DocSize.ProtoReflect.Descriptor instead.
 func (*DocSize) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{35}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DocSize) GetLive() *DataSize {
@@ -3449,7 +3684,7 @@ type Schema struct {
 
 func (x *Schema) Reset() {
 	*x = Schema{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[36]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3461,7 +3696,7 @@ func (x *Schema) String() string {
 func (*Schema) ProtoMessage() {}
 
 func (x *Schema) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[36]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3474,7 +3709,7 @@ func (x *Schema) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Schema.ProtoReflect.Descriptor instead.
 func (*Schema) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{36}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Schema) GetId() string {
@@ -3531,7 +3766,7 @@ type TreeNodeRule struct {
 
 func (x *TreeNodeRule) Reset() {
 	*x = TreeNodeRule{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[37]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3543,7 +3778,7 @@ func (x *TreeNodeRule) String() string {
 func (*TreeNodeRule) ProtoMessage() {}
 
 func (x *TreeNodeRule) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[37]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3556,7 +3791,7 @@ func (x *TreeNodeRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeNodeRule.ProtoReflect.Descriptor instead.
 func (*TreeNodeRule) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{37}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *TreeNodeRule) GetNodeType() string {
@@ -3598,7 +3833,7 @@ type Rule struct {
 
 func (x *Rule) Reset() {
 	*x = Rule{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[38]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3610,7 +3845,7 @@ func (x *Rule) String() string {
 func (*Rule) ProtoMessage() {}
 
 func (x *Rule) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[38]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3623,7 +3858,7 @@ func (x *Rule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rule.ProtoReflect.Descriptor instead.
 func (*Rule) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{38}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *Rule) GetPath() string {
@@ -3660,7 +3895,7 @@ type RevisionSummary struct {
 
 func (x *RevisionSummary) Reset() {
 	*x = RevisionSummary{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[39]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3672,7 +3907,7 @@ func (x *RevisionSummary) String() string {
 func (*RevisionSummary) ProtoMessage() {}
 
 func (x *RevisionSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[39]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3685,7 +3920,7 @@ func (x *RevisionSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevisionSummary.ProtoReflect.Descriptor instead.
 func (*RevisionSummary) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{39}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RevisionSummary) GetId() string {
@@ -3736,7 +3971,7 @@ type Operation_Set struct {
 
 func (x *Operation_Set) Reset() {
 	*x = Operation_Set{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[42]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3748,7 +3983,7 @@ func (x *Operation_Set) String() string {
 func (*Operation_Set) ProtoMessage() {}
 
 func (x *Operation_Set) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[42]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3761,7 +3996,7 @@ func (x *Operation_Set) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Set.ProtoReflect.Descriptor instead.
 func (*Operation_Set) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 0}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 0}
 }
 
 func (x *Operation_Set) GetParentCreatedAt() *TimeTicket {
@@ -3812,7 +4047,7 @@ type Operation_Add struct {
 
 func (x *Operation_Add) Reset() {
 	*x = Operation_Add{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[43]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3824,7 +4059,7 @@ func (x *Operation_Add) String() string {
 func (*Operation_Add) ProtoMessage() {}
 
 func (x *Operation_Add) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[43]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3837,7 +4072,7 @@ func (x *Operation_Add) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Add.ProtoReflect.Descriptor instead.
 func (*Operation_Add) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 1}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 1}
 }
 
 func (x *Operation_Add) GetParentCreatedAt() *TimeTicket {
@@ -3887,7 +4122,7 @@ type Operation_Move struct {
 
 func (x *Operation_Move) Reset() {
 	*x = Operation_Move{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[44]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3899,7 +4134,7 @@ func (x *Operation_Move) String() string {
 func (*Operation_Move) ProtoMessage() {}
 
 func (x *Operation_Move) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[44]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3912,7 +4147,7 @@ func (x *Operation_Move) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Move.ProtoReflect.Descriptor instead.
 func (*Operation_Move) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 2}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 2}
 }
 
 func (x *Operation_Move) GetParentCreatedAt() *TimeTicket {
@@ -3954,7 +4189,7 @@ type Operation_Remove struct {
 
 func (x *Operation_Remove) Reset() {
 	*x = Operation_Remove{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[45]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3966,7 +4201,7 @@ func (x *Operation_Remove) String() string {
 func (*Operation_Remove) ProtoMessage() {}
 
 func (x *Operation_Remove) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[45]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3979,7 +4214,7 @@ func (x *Operation_Remove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Remove.ProtoReflect.Descriptor instead.
 func (*Operation_Remove) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 3}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 3}
 }
 
 func (x *Operation_Remove) GetParentCreatedAt() *TimeTicket {
@@ -4031,7 +4266,7 @@ type Operation_Edit struct {
 
 func (x *Operation_Edit) Reset() {
 	*x = Operation_Edit{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[46]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4043,7 +4278,7 @@ func (x *Operation_Edit) String() string {
 func (*Operation_Edit) ProtoMessage() {}
 
 func (x *Operation_Edit) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[46]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4056,7 +4291,7 @@ func (x *Operation_Edit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Edit.ProtoReflect.Descriptor instead.
 func (*Operation_Edit) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 4}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 4}
 }
 
 func (x *Operation_Edit) GetParentCreatedAt() *TimeTicket {
@@ -4148,7 +4383,7 @@ type Operation_Style struct {
 
 func (x *Operation_Style) Reset() {
 	*x = Operation_Style{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[47]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4160,7 +4395,7 @@ func (x *Operation_Style) String() string {
 func (*Operation_Style) ProtoMessage() {}
 
 func (x *Operation_Style) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[47]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4173,7 +4408,7 @@ func (x *Operation_Style) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Style.ProtoReflect.Descriptor instead.
 func (*Operation_Style) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 5}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 5}
 }
 
 func (x *Operation_Style) GetParentCreatedAt() *TimeTicket {
@@ -4238,7 +4473,7 @@ type Operation_Increase struct {
 
 func (x *Operation_Increase) Reset() {
 	*x = Operation_Increase{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[48]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4250,7 +4485,7 @@ func (x *Operation_Increase) String() string {
 func (*Operation_Increase) ProtoMessage() {}
 
 func (x *Operation_Increase) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[48]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4263,7 +4498,7 @@ func (x *Operation_Increase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_Increase.ProtoReflect.Descriptor instead.
 func (*Operation_Increase) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 6}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 6}
 }
 
 func (x *Operation_Increase) GetParentCreatedAt() *TimeTicket {
@@ -4320,7 +4555,7 @@ type Operation_TreeEdit struct {
 
 func (x *Operation_TreeEdit) Reset() {
 	*x = Operation_TreeEdit{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[49]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4332,7 +4567,7 @@ func (x *Operation_TreeEdit) String() string {
 func (*Operation_TreeEdit) ProtoMessage() {}
 
 func (x *Operation_TreeEdit) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[49]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4345,7 +4580,7 @@ func (x *Operation_TreeEdit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_TreeEdit.ProtoReflect.Descriptor instead.
 func (*Operation_TreeEdit) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 7}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 7}
 }
 
 func (x *Operation_TreeEdit) GetParentCreatedAt() *TimeTicket {
@@ -4444,7 +4679,7 @@ type Operation_TreeStyle struct {
 
 func (x *Operation_TreeStyle) Reset() {
 	*x = Operation_TreeStyle{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[50]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4456,7 +4691,7 @@ func (x *Operation_TreeStyle) String() string {
 func (*Operation_TreeStyle) ProtoMessage() {}
 
 func (x *Operation_TreeStyle) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[50]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4469,7 +4704,7 @@ func (x *Operation_TreeStyle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_TreeStyle.ProtoReflect.Descriptor instead.
 func (*Operation_TreeStyle) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 8}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 8}
 }
 
 func (x *Operation_TreeStyle) GetParentCreatedAt() *TimeTicket {
@@ -4535,7 +4770,7 @@ type Operation_ArraySet struct {
 
 func (x *Operation_ArraySet) Reset() {
 	*x = Operation_ArraySet{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[51]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4547,7 +4782,7 @@ func (x *Operation_ArraySet) String() string {
 func (*Operation_ArraySet) ProtoMessage() {}
 
 func (x *Operation_ArraySet) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[51]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4560,7 +4795,7 @@ func (x *Operation_ArraySet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation_ArraySet.ProtoReflect.Descriptor instead.
 func (*Operation_ArraySet) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{5, 9}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 9}
 }
 
 func (x *Operation_ArraySet) GetParentCreatedAt() *TimeTicket {
@@ -4613,7 +4848,7 @@ type JSONElement_JSONObject struct {
 
 func (x *JSONElement_JSONObject) Reset() {
 	*x = JSONElement_JSONObject{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[59]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4625,7 +4860,7 @@ func (x *JSONElement_JSONObject) String() string {
 func (*JSONElement_JSONObject) ProtoMessage() {}
 
 func (x *JSONElement_JSONObject) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[59]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4638,7 +4873,7 @@ func (x *JSONElement_JSONObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement_JSONObject.ProtoReflect.Descriptor instead.
 func (*JSONElement_JSONObject) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 0}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9, 0}
 }
 
 func (x *JSONElement_JSONObject) GetNodes() []*RHTNode {
@@ -4689,7 +4924,7 @@ type JSONElement_JSONArray struct {
 
 func (x *JSONElement_JSONArray) Reset() {
 	*x = JSONElement_JSONArray{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[60]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4701,7 +4936,7 @@ func (x *JSONElement_JSONArray) String() string {
 func (*JSONElement_JSONArray) ProtoMessage() {}
 
 func (x *JSONElement_JSONArray) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[60]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4714,7 +4949,7 @@ func (x *JSONElement_JSONArray) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement_JSONArray.ProtoReflect.Descriptor instead.
 func (*JSONElement_JSONArray) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 1}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9, 1}
 }
 
 func (x *JSONElement_JSONArray) GetNodes() []*RGANode {
@@ -4766,7 +5001,7 @@ type JSONElement_Primitive struct {
 
 func (x *JSONElement_Primitive) Reset() {
 	*x = JSONElement_Primitive{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[61]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4778,7 +5013,7 @@ func (x *JSONElement_Primitive) String() string {
 func (*JSONElement_Primitive) ProtoMessage() {}
 
 func (x *JSONElement_Primitive) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[61]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4791,7 +5026,7 @@ func (x *JSONElement_Primitive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement_Primitive.ProtoReflect.Descriptor instead.
 func (*JSONElement_Primitive) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 2}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9, 2}
 }
 
 func (x *JSONElement_Primitive) GetType() ValueType {
@@ -4849,7 +5084,7 @@ type JSONElement_Text struct {
 
 func (x *JSONElement_Text) Reset() {
 	*x = JSONElement_Text{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[62]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4861,7 +5096,7 @@ func (x *JSONElement_Text) String() string {
 func (*JSONElement_Text) ProtoMessage() {}
 
 func (x *JSONElement_Text) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[62]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4874,7 +5109,7 @@ func (x *JSONElement_Text) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement_Text.ProtoReflect.Descriptor instead.
 func (*JSONElement_Text) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 3}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9, 3}
 }
 
 func (x *JSONElement_Text) GetNodes() []*TextNode {
@@ -4927,7 +5162,7 @@ type JSONElement_Counter struct {
 
 func (x *JSONElement_Counter) Reset() {
 	*x = JSONElement_Counter{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[63]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4939,7 +5174,7 @@ func (x *JSONElement_Counter) String() string {
 func (*JSONElement_Counter) ProtoMessage() {}
 
 func (x *JSONElement_Counter) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[63]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4952,7 +5187,7 @@ func (x *JSONElement_Counter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement_Counter.ProtoReflect.Descriptor instead.
 func (*JSONElement_Counter) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 4}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9, 4}
 }
 
 func (x *JSONElement_Counter) GetType() ValueType {
@@ -5017,7 +5252,7 @@ type JSONElement_Tree struct {
 
 func (x *JSONElement_Tree) Reset() {
 	*x = JSONElement_Tree{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[64]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5029,7 +5264,7 @@ func (x *JSONElement_Tree) String() string {
 func (*JSONElement_Tree) ProtoMessage() {}
 
 func (x *JSONElement_Tree) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[64]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5042,7 +5277,7 @@ func (x *JSONElement_Tree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JSONElement_Tree.ProtoReflect.Descriptor instead.
 func (*JSONElement_Tree) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{7, 5}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{9, 5}
 }
 
 func (x *JSONElement_Tree) GetNodes() []*TreeNode {
@@ -5089,7 +5324,7 @@ type UpdatableProjectFields_AuthWebhookMethods struct {
 
 func (x *UpdatableProjectFields_AuthWebhookMethods) Reset() {
 	*x = UpdatableProjectFields_AuthWebhookMethods{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[67]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5101,7 +5336,7 @@ func (x *UpdatableProjectFields_AuthWebhookMethods) String() string {
 func (*UpdatableProjectFields_AuthWebhookMethods) ProtoMessage() {}
 
 func (x *UpdatableProjectFields_AuthWebhookMethods) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[67]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5114,7 +5349,7 @@ func (x *UpdatableProjectFields_AuthWebhookMethods) ProtoReflect() protoreflect.
 
 // Deprecated: Use UpdatableProjectFields_AuthWebhookMethods.ProtoReflect.Descriptor instead.
 func (*UpdatableProjectFields_AuthWebhookMethods) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{21, 0}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{23, 0}
 }
 
 func (x *UpdatableProjectFields_AuthWebhookMethods) GetMethods() []string {
@@ -5133,7 +5368,7 @@ type UpdatableProjectFields_EventWebhookEvents struct {
 
 func (x *UpdatableProjectFields_EventWebhookEvents) Reset() {
 	*x = UpdatableProjectFields_EventWebhookEvents{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[68]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5145,7 +5380,7 @@ func (x *UpdatableProjectFields_EventWebhookEvents) String() string {
 func (*UpdatableProjectFields_EventWebhookEvents) ProtoMessage() {}
 
 func (x *UpdatableProjectFields_EventWebhookEvents) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[68]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5158,7 +5393,7 @@ func (x *UpdatableProjectFields_EventWebhookEvents) ProtoReflect() protoreflect.
 
 // Deprecated: Use UpdatableProjectFields_EventWebhookEvents.ProtoReflect.Descriptor instead.
 func (*UpdatableProjectFields_EventWebhookEvents) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{21, 1}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{23, 1}
 }
 
 func (x *UpdatableProjectFields_EventWebhookEvents) GetEvents() []string {
@@ -5177,7 +5412,7 @@ type UpdatableProjectFields_AllowedOrigins struct {
 
 func (x *UpdatableProjectFields_AllowedOrigins) Reset() {
 	*x = UpdatableProjectFields_AllowedOrigins{}
-	mi := &file_yorkie_v1_resources_proto_msgTypes[69]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5189,7 +5424,7 @@ func (x *UpdatableProjectFields_AllowedOrigins) String() string {
 func (*UpdatableProjectFields_AllowedOrigins) ProtoMessage() {}
 
 func (x *UpdatableProjectFields_AllowedOrigins) ProtoReflect() protoreflect.Message {
-	mi := &file_yorkie_v1_resources_proto_msgTypes[69]
+	mi := &file_yorkie_v1_resources_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5202,7 +5437,7 @@ func (x *UpdatableProjectFields_AllowedOrigins) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use UpdatableProjectFields_AllowedOrigins.ProtoReflect.Descriptor instead.
 func (*UpdatableProjectFields_AllowedOrigins) Descriptor() ([]byte, []int) {
-	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{21, 2}
+	return file_yorkie_v1_resources_proto_rawDescGZIP(), []int{23, 2}
 }
 
 func (x *UpdatableProjectFields_AllowedOrigins) GetOrigins() []string {
@@ -5243,7 +5478,30 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x03 \x03(\v2\x14.yorkie.v1.OperationR\n" +
 	"operations\x12B\n" +
-	"\x0fpresence_change\x18\x04 \x01(\v2\x19.yorkie.v1.PresenceChangeR\x0epresenceChange\"\xbe\x01\n" +
+	"\x0fpresence_change\x18\x04 \x01(\v2\x19.yorkie.v1.PresenceChangeR\x0epresenceChange\"\xd1\x03\n" +
+	"\fChangeDigest\x12\x1d\n" +
+	"\n" +
+	"server_seq\x18\x01 \x01(\x03R\tserverSeq\x12\x1d\n" +
+	"\n" +
+	"client_seq\x18\x02 \x01(\rR\tclientSeq\x12\x18\n" +
+	"\alamport\x18\x03 \x01(\x03R\alamport\x12\x19\n" +
+	"\bactor_id\x18\x04 \x01(\fR\aactorId\x12\x1d\n" +
+	"\n" +
+	"client_key\x18\x05 \x01(\tR\tclientKey\x12\x16\n" +
+	"\x06system\x18\x06 \x01(\bR\x06system\x12%\n" +
+	"\x0ecompacted_base\x18\a \x01(\bR\rcompactedBase\x12\x18\n" +
+	"\amessage\x18\b \x01(\tR\amessage\x129\n" +
+	"\n" +
+	"created_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12W\n" +
+	"\x10operation_counts\x18\n" +
+	" \x03(\v2,.yorkie.v1.ChangeDigest.OperationCountsEntryR\x0foperationCounts\x1aB\n" +
+	"\x14OperationCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"~\n" +
+	"\fHistoryRange\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x03R\x05epoch\x12\x19\n" +
+	"\blast_seq\x18\x02 \x01(\x03R\alastSeq\x12=\n" +
+	"\fcompacted_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vcompactedAt\"\xbe\x01\n" +
 	"\bChangeID\x12\x1d\n" +
 	"\n" +
 	"client_seq\x18\x01 \x01(\rR\tclientSeq\x12\x1d\n" +
@@ -5738,7 +5996,11 @@ const file_yorkie_v1_resources_proto_rawDesc = "" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1a\n" +
 	"\bsnapshot\x18\x04 \x01(\tR\bsnapshot\x129\n" +
 	"\n" +
-	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt*c\n" +
+	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt*:\n" +
+	"\n" +
+	"ChangeView\x12\x14\n" +
+	"\x10CHANGE_VIEW_FULL\x10\x00\x12\x16\n" +
+	"\x12CHANGE_VIEW_DIGEST\x10\x01*c\n" +
 	"\vRestoreMode\x12\x1c\n" +
 	"\x18RESTORE_MODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RESTORE_MODE_RESTORE\x10\x01\x12\x1c\n" +
@@ -5779,303 +6041,310 @@ func file_yorkie_v1_resources_proto_rawDescGZIP() []byte {
 	return file_yorkie_v1_resources_proto_rawDescData
 }
 
-var file_yorkie_v1_resources_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_yorkie_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
+var file_yorkie_v1_resources_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_yorkie_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_yorkie_v1_resources_proto_goTypes = []any{
-	(RestoreMode)(0),               // 0: yorkie.v1.RestoreMode
-	(ValueType)(0),                 // 1: yorkie.v1.ValueType
-	(DocEventType)(0),              // 2: yorkie.v1.DocEventType
-	(PresenceChange_ChangeType)(0), // 3: yorkie.v1.PresenceChange.ChangeType
-	(ChannelEvent_Type)(0),         // 4: yorkie.v1.ChannelEvent.Type
-	(*Snapshot)(nil),               // 5: yorkie.v1.Snapshot
-	(*ChangePack)(nil),             // 6: yorkie.v1.ChangePack
-	(*Change)(nil),                 // 7: yorkie.v1.Change
-	(*ChangeID)(nil),               // 8: yorkie.v1.ChangeID
-	(*VersionVector)(nil),          // 9: yorkie.v1.VersionVector
-	(*Operation)(nil),              // 10: yorkie.v1.Operation
-	(*JSONElementSimple)(nil),      // 11: yorkie.v1.JSONElementSimple
-	(*JSONElement)(nil),            // 12: yorkie.v1.JSONElement
-	(*RHTNode)(nil),                // 13: yorkie.v1.RHTNode
-	(*RGANode)(nil),                // 14: yorkie.v1.RGANode
-	(*NodeAttr)(nil),               // 15: yorkie.v1.NodeAttr
-	(*TextNode)(nil),               // 16: yorkie.v1.TextNode
-	(*TextNodeID)(nil),             // 17: yorkie.v1.TextNodeID
-	(*TreeNode)(nil),               // 18: yorkie.v1.TreeNode
-	(*TreeNodes)(nil),              // 19: yorkie.v1.TreeNodes
-	(*TreeNodeID)(nil),             // 20: yorkie.v1.TreeNodeID
-	(*TreePos)(nil),                // 21: yorkie.v1.TreePos
-	(*User)(nil),                   // 22: yorkie.v1.User
-	(*Member)(nil),                 // 23: yorkie.v1.Member
-	(*Project)(nil),                // 24: yorkie.v1.Project
-	(*MetricPoint)(nil),            // 25: yorkie.v1.MetricPoint
-	(*UpdatableProjectFields)(nil), // 26: yorkie.v1.UpdatableProjectFields
-	(*DocumentSummary)(nil),        // 27: yorkie.v1.DocumentSummary
-	(*PresenceChange)(nil),         // 28: yorkie.v1.PresenceChange
-	(*Presence)(nil),               // 29: yorkie.v1.Presence
-	(*ChannelSummary)(nil),         // 30: yorkie.v1.ChannelSummary
-	(*Checkpoint)(nil),             // 31: yorkie.v1.Checkpoint
-	(*TextNodePos)(nil),            // 32: yorkie.v1.TextNodePos
-	(*RestoreSpan)(nil),            // 33: yorkie.v1.RestoreSpan
-	(*TreeRestoreSpan)(nil),        // 34: yorkie.v1.TreeRestoreSpan
-	(*TimeTicket)(nil),             // 35: yorkie.v1.TimeTicket
-	(*DocEventBody)(nil),           // 36: yorkie.v1.DocEventBody
-	(*DocEvent)(nil),               // 37: yorkie.v1.DocEvent
-	(*ChannelEvent)(nil),           // 38: yorkie.v1.ChannelEvent
-	(*DataSize)(nil),               // 39: yorkie.v1.DataSize
-	(*DocSize)(nil),                // 40: yorkie.v1.DocSize
-	(*Schema)(nil),                 // 41: yorkie.v1.Schema
-	(*TreeNodeRule)(nil),           // 42: yorkie.v1.TreeNodeRule
-	(*Rule)(nil),                   // 43: yorkie.v1.Rule
-	(*RevisionSummary)(nil),        // 44: yorkie.v1.RevisionSummary
-	nil,                            // 45: yorkie.v1.Snapshot.PresencesEntry
-	nil,                            // 46: yorkie.v1.VersionVector.VectorEntry
-	(*Operation_Set)(nil),          // 47: yorkie.v1.Operation.Set
-	(*Operation_Add)(nil),          // 48: yorkie.v1.Operation.Add
-	(*Operation_Move)(nil),         // 49: yorkie.v1.Operation.Move
-	(*Operation_Remove)(nil),       // 50: yorkie.v1.Operation.Remove
-	(*Operation_Edit)(nil),         // 51: yorkie.v1.Operation.Edit
-	(*Operation_Style)(nil),        // 52: yorkie.v1.Operation.Style
-	(*Operation_Increase)(nil),     // 53: yorkie.v1.Operation.Increase
-	(*Operation_TreeEdit)(nil),     // 54: yorkie.v1.Operation.TreeEdit
-	(*Operation_TreeStyle)(nil),    // 55: yorkie.v1.Operation.TreeStyle
-	(*Operation_ArraySet)(nil),     // 56: yorkie.v1.Operation.ArraySet
-	nil,                            // 57: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
-	nil,                            // 58: yorkie.v1.Operation.Edit.AttributesEntry
-	nil,                            // 59: yorkie.v1.Operation.Style.AttributesEntry
-	nil,                            // 60: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
-	nil,                            // 61: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
-	nil,                            // 62: yorkie.v1.Operation.TreeStyle.AttributesEntry
-	nil,                            // 63: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
-	(*JSONElement_JSONObject)(nil), // 64: yorkie.v1.JSONElement.JSONObject
-	(*JSONElement_JSONArray)(nil),  // 65: yorkie.v1.JSONElement.JSONArray
-	(*JSONElement_Primitive)(nil),  // 66: yorkie.v1.JSONElement.Primitive
-	(*JSONElement_Text)(nil),       // 67: yorkie.v1.JSONElement.Text
-	(*JSONElement_Counter)(nil),    // 68: yorkie.v1.JSONElement.Counter
-	(*JSONElement_Tree)(nil),       // 69: yorkie.v1.JSONElement.Tree
-	nil,                            // 70: yorkie.v1.TextNode.AttributesEntry
-	nil,                            // 71: yorkie.v1.TreeNode.AttributesEntry
-	(*UpdatableProjectFields_AuthWebhookMethods)(nil), // 72: yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
-	(*UpdatableProjectFields_EventWebhookEvents)(nil), // 73: yorkie.v1.UpdatableProjectFields.EventWebhookEvents
-	(*UpdatableProjectFields_AllowedOrigins)(nil),     // 74: yorkie.v1.UpdatableProjectFields.AllowedOrigins
-	nil,                            // 75: yorkie.v1.DocumentSummary.PresencesEntry
-	nil,                            // 76: yorkie.v1.Presence.DataEntry
-	nil,                            // 77: yorkie.v1.RestoreSpan.AttributesEntry
-	nil,                            // 78: yorkie.v1.TreeRestoreSpan.AttributesEntry
-	(*timestamppb.Timestamp)(nil),  // 79: google.protobuf.Timestamp
-	(*wrapperspb.StringValue)(nil), // 80: google.protobuf.StringValue
-	(*wrapperspb.UInt64Value)(nil), // 81: google.protobuf.UInt64Value
-	(*wrapperspb.Int64Value)(nil),  // 82: google.protobuf.Int64Value
-	(*wrapperspb.Int32Value)(nil),  // 83: google.protobuf.Int32Value
-	(*wrapperspb.BoolValue)(nil),   // 84: google.protobuf.BoolValue
+	(ChangeView)(0),                // 0: yorkie.v1.ChangeView
+	(RestoreMode)(0),               // 1: yorkie.v1.RestoreMode
+	(ValueType)(0),                 // 2: yorkie.v1.ValueType
+	(DocEventType)(0),              // 3: yorkie.v1.DocEventType
+	(PresenceChange_ChangeType)(0), // 4: yorkie.v1.PresenceChange.ChangeType
+	(ChannelEvent_Type)(0),         // 5: yorkie.v1.ChannelEvent.Type
+	(*Snapshot)(nil),               // 6: yorkie.v1.Snapshot
+	(*ChangePack)(nil),             // 7: yorkie.v1.ChangePack
+	(*Change)(nil),                 // 8: yorkie.v1.Change
+	(*ChangeDigest)(nil),           // 9: yorkie.v1.ChangeDigest
+	(*HistoryRange)(nil),           // 10: yorkie.v1.HistoryRange
+	(*ChangeID)(nil),               // 11: yorkie.v1.ChangeID
+	(*VersionVector)(nil),          // 12: yorkie.v1.VersionVector
+	(*Operation)(nil),              // 13: yorkie.v1.Operation
+	(*JSONElementSimple)(nil),      // 14: yorkie.v1.JSONElementSimple
+	(*JSONElement)(nil),            // 15: yorkie.v1.JSONElement
+	(*RHTNode)(nil),                // 16: yorkie.v1.RHTNode
+	(*RGANode)(nil),                // 17: yorkie.v1.RGANode
+	(*NodeAttr)(nil),               // 18: yorkie.v1.NodeAttr
+	(*TextNode)(nil),               // 19: yorkie.v1.TextNode
+	(*TextNodeID)(nil),             // 20: yorkie.v1.TextNodeID
+	(*TreeNode)(nil),               // 21: yorkie.v1.TreeNode
+	(*TreeNodes)(nil),              // 22: yorkie.v1.TreeNodes
+	(*TreeNodeID)(nil),             // 23: yorkie.v1.TreeNodeID
+	(*TreePos)(nil),                // 24: yorkie.v1.TreePos
+	(*User)(nil),                   // 25: yorkie.v1.User
+	(*Member)(nil),                 // 26: yorkie.v1.Member
+	(*Project)(nil),                // 27: yorkie.v1.Project
+	(*MetricPoint)(nil),            // 28: yorkie.v1.MetricPoint
+	(*UpdatableProjectFields)(nil), // 29: yorkie.v1.UpdatableProjectFields
+	(*DocumentSummary)(nil),        // 30: yorkie.v1.DocumentSummary
+	(*PresenceChange)(nil),         // 31: yorkie.v1.PresenceChange
+	(*Presence)(nil),               // 32: yorkie.v1.Presence
+	(*ChannelSummary)(nil),         // 33: yorkie.v1.ChannelSummary
+	(*Checkpoint)(nil),             // 34: yorkie.v1.Checkpoint
+	(*TextNodePos)(nil),            // 35: yorkie.v1.TextNodePos
+	(*RestoreSpan)(nil),            // 36: yorkie.v1.RestoreSpan
+	(*TreeRestoreSpan)(nil),        // 37: yorkie.v1.TreeRestoreSpan
+	(*TimeTicket)(nil),             // 38: yorkie.v1.TimeTicket
+	(*DocEventBody)(nil),           // 39: yorkie.v1.DocEventBody
+	(*DocEvent)(nil),               // 40: yorkie.v1.DocEvent
+	(*ChannelEvent)(nil),           // 41: yorkie.v1.ChannelEvent
+	(*DataSize)(nil),               // 42: yorkie.v1.DataSize
+	(*DocSize)(nil),                // 43: yorkie.v1.DocSize
+	(*Schema)(nil),                 // 44: yorkie.v1.Schema
+	(*TreeNodeRule)(nil),           // 45: yorkie.v1.TreeNodeRule
+	(*Rule)(nil),                   // 46: yorkie.v1.Rule
+	(*RevisionSummary)(nil),        // 47: yorkie.v1.RevisionSummary
+	nil,                            // 48: yorkie.v1.Snapshot.PresencesEntry
+	nil,                            // 49: yorkie.v1.ChangeDigest.OperationCountsEntry
+	nil,                            // 50: yorkie.v1.VersionVector.VectorEntry
+	(*Operation_Set)(nil),          // 51: yorkie.v1.Operation.Set
+	(*Operation_Add)(nil),          // 52: yorkie.v1.Operation.Add
+	(*Operation_Move)(nil),         // 53: yorkie.v1.Operation.Move
+	(*Operation_Remove)(nil),       // 54: yorkie.v1.Operation.Remove
+	(*Operation_Edit)(nil),         // 55: yorkie.v1.Operation.Edit
+	(*Operation_Style)(nil),        // 56: yorkie.v1.Operation.Style
+	(*Operation_Increase)(nil),     // 57: yorkie.v1.Operation.Increase
+	(*Operation_TreeEdit)(nil),     // 58: yorkie.v1.Operation.TreeEdit
+	(*Operation_TreeStyle)(nil),    // 59: yorkie.v1.Operation.TreeStyle
+	(*Operation_ArraySet)(nil),     // 60: yorkie.v1.Operation.ArraySet
+	nil,                            // 61: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
+	nil,                            // 62: yorkie.v1.Operation.Edit.AttributesEntry
+	nil,                            // 63: yorkie.v1.Operation.Style.AttributesEntry
+	nil,                            // 64: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
+	nil,                            // 65: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
+	nil,                            // 66: yorkie.v1.Operation.TreeStyle.AttributesEntry
+	nil,                            // 67: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
+	(*JSONElement_JSONObject)(nil), // 68: yorkie.v1.JSONElement.JSONObject
+	(*JSONElement_JSONArray)(nil),  // 69: yorkie.v1.JSONElement.JSONArray
+	(*JSONElement_Primitive)(nil),  // 70: yorkie.v1.JSONElement.Primitive
+	(*JSONElement_Text)(nil),       // 71: yorkie.v1.JSONElement.Text
+	(*JSONElement_Counter)(nil),    // 72: yorkie.v1.JSONElement.Counter
+	(*JSONElement_Tree)(nil),       // 73: yorkie.v1.JSONElement.Tree
+	nil,                            // 74: yorkie.v1.TextNode.AttributesEntry
+	nil,                            // 75: yorkie.v1.TreeNode.AttributesEntry
+	(*UpdatableProjectFields_AuthWebhookMethods)(nil), // 76: yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
+	(*UpdatableProjectFields_EventWebhookEvents)(nil), // 77: yorkie.v1.UpdatableProjectFields.EventWebhookEvents
+	(*UpdatableProjectFields_AllowedOrigins)(nil),     // 78: yorkie.v1.UpdatableProjectFields.AllowedOrigins
+	nil,                            // 79: yorkie.v1.DocumentSummary.PresencesEntry
+	nil,                            // 80: yorkie.v1.Presence.DataEntry
+	nil,                            // 81: yorkie.v1.RestoreSpan.AttributesEntry
+	nil,                            // 82: yorkie.v1.TreeRestoreSpan.AttributesEntry
+	(*timestamppb.Timestamp)(nil),  // 83: google.protobuf.Timestamp
+	(*wrapperspb.StringValue)(nil), // 84: google.protobuf.StringValue
+	(*wrapperspb.UInt64Value)(nil), // 85: google.protobuf.UInt64Value
+	(*wrapperspb.Int64Value)(nil),  // 86: google.protobuf.Int64Value
+	(*wrapperspb.Int32Value)(nil),  // 87: google.protobuf.Int32Value
+	(*wrapperspb.BoolValue)(nil),   // 88: google.protobuf.BoolValue
 }
 var file_yorkie_v1_resources_proto_depIdxs = []int32{
-	12,  // 0: yorkie.v1.Snapshot.root:type_name -> yorkie.v1.JSONElement
-	45,  // 1: yorkie.v1.Snapshot.presences:type_name -> yorkie.v1.Snapshot.PresencesEntry
-	31,  // 2: yorkie.v1.ChangePack.checkpoint:type_name -> yorkie.v1.Checkpoint
-	7,   // 3: yorkie.v1.ChangePack.changes:type_name -> yorkie.v1.Change
-	35,  // 4: yorkie.v1.ChangePack.min_synced_ticket:type_name -> yorkie.v1.TimeTicket
-	9,   // 5: yorkie.v1.ChangePack.version_vector:type_name -> yorkie.v1.VersionVector
-	8,   // 6: yorkie.v1.Change.id:type_name -> yorkie.v1.ChangeID
-	10,  // 7: yorkie.v1.Change.operations:type_name -> yorkie.v1.Operation
-	28,  // 8: yorkie.v1.Change.presence_change:type_name -> yorkie.v1.PresenceChange
-	9,   // 9: yorkie.v1.ChangeID.version_vector:type_name -> yorkie.v1.VersionVector
-	46,  // 10: yorkie.v1.VersionVector.vector:type_name -> yorkie.v1.VersionVector.VectorEntry
-	47,  // 11: yorkie.v1.Operation.set:type_name -> yorkie.v1.Operation.Set
-	48,  // 12: yorkie.v1.Operation.add:type_name -> yorkie.v1.Operation.Add
-	49,  // 13: yorkie.v1.Operation.move:type_name -> yorkie.v1.Operation.Move
-	50,  // 14: yorkie.v1.Operation.remove:type_name -> yorkie.v1.Operation.Remove
-	51,  // 15: yorkie.v1.Operation.edit:type_name -> yorkie.v1.Operation.Edit
-	52,  // 16: yorkie.v1.Operation.style:type_name -> yorkie.v1.Operation.Style
-	53,  // 17: yorkie.v1.Operation.increase:type_name -> yorkie.v1.Operation.Increase
-	54,  // 18: yorkie.v1.Operation.tree_edit:type_name -> yorkie.v1.Operation.TreeEdit
-	55,  // 19: yorkie.v1.Operation.tree_style:type_name -> yorkie.v1.Operation.TreeStyle
-	56,  // 20: yorkie.v1.Operation.array_set:type_name -> yorkie.v1.Operation.ArraySet
-	35,  // 21: yorkie.v1.JSONElementSimple.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 22: yorkie.v1.JSONElementSimple.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 23: yorkie.v1.JSONElementSimple.removed_at:type_name -> yorkie.v1.TimeTicket
-	1,   // 24: yorkie.v1.JSONElementSimple.type:type_name -> yorkie.v1.ValueType
-	64,  // 25: yorkie.v1.JSONElement.json_object:type_name -> yorkie.v1.JSONElement.JSONObject
-	65,  // 26: yorkie.v1.JSONElement.json_array:type_name -> yorkie.v1.JSONElement.JSONArray
-	66,  // 27: yorkie.v1.JSONElement.primitive:type_name -> yorkie.v1.JSONElement.Primitive
-	67,  // 28: yorkie.v1.JSONElement.text:type_name -> yorkie.v1.JSONElement.Text
-	68,  // 29: yorkie.v1.JSONElement.counter:type_name -> yorkie.v1.JSONElement.Counter
-	69,  // 30: yorkie.v1.JSONElement.tree:type_name -> yorkie.v1.JSONElement.Tree
-	12,  // 31: yorkie.v1.RHTNode.element:type_name -> yorkie.v1.JSONElement
-	14,  // 32: yorkie.v1.RGANode.next:type_name -> yorkie.v1.RGANode
-	12,  // 33: yorkie.v1.RGANode.element:type_name -> yorkie.v1.JSONElement
-	35,  // 34: yorkie.v1.RGANode.position_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 35: yorkie.v1.RGANode.position_moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 36: yorkie.v1.RGANode.position_removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 37: yorkie.v1.NodeAttr.updated_at:type_name -> yorkie.v1.TimeTicket
-	17,  // 38: yorkie.v1.TextNode.id:type_name -> yorkie.v1.TextNodeID
-	35,  // 39: yorkie.v1.TextNode.removed_at:type_name -> yorkie.v1.TimeTicket
-	17,  // 40: yorkie.v1.TextNode.ins_prev_id:type_name -> yorkie.v1.TextNodeID
-	70,  // 41: yorkie.v1.TextNode.attributes:type_name -> yorkie.v1.TextNode.AttributesEntry
-	35,  // 42: yorkie.v1.TextNode.removal_events:type_name -> yorkie.v1.TimeTicket
-	35,  // 43: yorkie.v1.TextNodeID.created_at:type_name -> yorkie.v1.TimeTicket
-	20,  // 44: yorkie.v1.TreeNode.id:type_name -> yorkie.v1.TreeNodeID
-	35,  // 45: yorkie.v1.TreeNode.removed_at:type_name -> yorkie.v1.TimeTicket
-	20,  // 46: yorkie.v1.TreeNode.ins_prev_id:type_name -> yorkie.v1.TreeNodeID
-	20,  // 47: yorkie.v1.TreeNode.ins_next_id:type_name -> yorkie.v1.TreeNodeID
-	71,  // 48: yorkie.v1.TreeNode.attributes:type_name -> yorkie.v1.TreeNode.AttributesEntry
-	20,  // 49: yorkie.v1.TreeNode.merged_from:type_name -> yorkie.v1.TreeNodeID
-	35,  // 50: yorkie.v1.TreeNode.merged_at:type_name -> yorkie.v1.TimeTicket
-	18,  // 51: yorkie.v1.TreeNodes.content:type_name -> yorkie.v1.TreeNode
-	35,  // 52: yorkie.v1.TreeNodeID.created_at:type_name -> yorkie.v1.TimeTicket
-	20,  // 53: yorkie.v1.TreePos.parent_id:type_name -> yorkie.v1.TreeNodeID
-	20,  // 54: yorkie.v1.TreePos.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
-	79,  // 55: yorkie.v1.User.created_at:type_name -> google.protobuf.Timestamp
-	79,  // 56: yorkie.v1.Member.invited_at:type_name -> google.protobuf.Timestamp
-	79,  // 57: yorkie.v1.Project.created_at:type_name -> google.protobuf.Timestamp
-	79,  // 58: yorkie.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
-	80,  // 59: yorkie.v1.UpdatableProjectFields.name:type_name -> google.protobuf.StringValue
-	80,  // 60: yorkie.v1.UpdatableProjectFields.auth_webhook_url:type_name -> google.protobuf.StringValue
-	72,  // 61: yorkie.v1.UpdatableProjectFields.auth_webhook_methods:type_name -> yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
-	81,  // 62: yorkie.v1.UpdatableProjectFields.auth_webhook_max_retries:type_name -> google.protobuf.UInt64Value
-	80,  // 63: yorkie.v1.UpdatableProjectFields.auth_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
-	80,  // 64: yorkie.v1.UpdatableProjectFields.auth_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
-	80,  // 65: yorkie.v1.UpdatableProjectFields.auth_webhook_request_timeout:type_name -> google.protobuf.StringValue
-	80,  // 66: yorkie.v1.UpdatableProjectFields.event_webhook_url:type_name -> google.protobuf.StringValue
-	73,  // 67: yorkie.v1.UpdatableProjectFields.event_webhook_events:type_name -> yorkie.v1.UpdatableProjectFields.EventWebhookEvents
-	81,  // 68: yorkie.v1.UpdatableProjectFields.event_webhook_max_retries:type_name -> google.protobuf.UInt64Value
-	80,  // 69: yorkie.v1.UpdatableProjectFields.event_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
-	80,  // 70: yorkie.v1.UpdatableProjectFields.event_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
-	80,  // 71: yorkie.v1.UpdatableProjectFields.event_webhook_request_timeout:type_name -> google.protobuf.StringValue
-	82,  // 72: yorkie.v1.UpdatableProjectFields.snapshot_threshold:type_name -> google.protobuf.Int64Value
-	82,  // 73: yorkie.v1.UpdatableProjectFields.snapshot_interval:type_name -> google.protobuf.Int64Value
-	80,  // 74: yorkie.v1.UpdatableProjectFields.client_deactivate_threshold:type_name -> google.protobuf.StringValue
-	83,  // 75: yorkie.v1.UpdatableProjectFields.max_subscribers_per_document:type_name -> google.protobuf.Int32Value
-	83,  // 76: yorkie.v1.UpdatableProjectFields.max_attachments_per_document:type_name -> google.protobuf.Int32Value
-	83,  // 77: yorkie.v1.UpdatableProjectFields.max_size_per_document:type_name -> google.protobuf.Int32Value
-	84,  // 78: yorkie.v1.UpdatableProjectFields.remove_on_detach:type_name -> google.protobuf.BoolValue
-	84,  // 79: yorkie.v1.UpdatableProjectFields.auto_revision_enabled:type_name -> google.protobuf.BoolValue
-	80,  // 80: yorkie.v1.UpdatableProjectFields.channel_session_ttl:type_name -> google.protobuf.StringValue
-	80,  // 81: yorkie.v1.UpdatableProjectFields.channel_batch_window:type_name -> google.protobuf.StringValue
-	74,  // 82: yorkie.v1.UpdatableProjectFields.allowed_origins:type_name -> yorkie.v1.UpdatableProjectFields.AllowedOrigins
-	40,  // 83: yorkie.v1.DocumentSummary.document_size:type_name -> yorkie.v1.DocSize
-	75,  // 84: yorkie.v1.DocumentSummary.presences:type_name -> yorkie.v1.DocumentSummary.PresencesEntry
-	79,  // 85: yorkie.v1.DocumentSummary.created_at:type_name -> google.protobuf.Timestamp
-	79,  // 86: yorkie.v1.DocumentSummary.accessed_at:type_name -> google.protobuf.Timestamp
-	79,  // 87: yorkie.v1.DocumentSummary.updated_at:type_name -> google.protobuf.Timestamp
-	3,   // 88: yorkie.v1.PresenceChange.type:type_name -> yorkie.v1.PresenceChange.ChangeType
-	29,  // 89: yorkie.v1.PresenceChange.presence:type_name -> yorkie.v1.Presence
-	76,  // 90: yorkie.v1.Presence.data:type_name -> yorkie.v1.Presence.DataEntry
-	35,  // 91: yorkie.v1.TextNodePos.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 92: yorkie.v1.RestoreSpan.created_at:type_name -> yorkie.v1.TimeTicket
-	77,  // 93: yorkie.v1.RestoreSpan.attributes:type_name -> yorkie.v1.RestoreSpan.AttributesEntry
-	20,  // 94: yorkie.v1.TreeRestoreSpan.id:type_name -> yorkie.v1.TreeNodeID
-	78,  // 95: yorkie.v1.TreeRestoreSpan.attributes:type_name -> yorkie.v1.TreeRestoreSpan.AttributesEntry
-	20,  // 96: yorkie.v1.TreeRestoreSpan.parent_id:type_name -> yorkie.v1.TreeNodeID
-	20,  // 97: yorkie.v1.TreeRestoreSpan.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
-	20,  // 98: yorkie.v1.TreeRestoreSpan.right_sibling_id:type_name -> yorkie.v1.TreeNodeID
-	2,   // 99: yorkie.v1.DocEvent.type:type_name -> yorkie.v1.DocEventType
-	36,  // 100: yorkie.v1.DocEvent.body:type_name -> yorkie.v1.DocEventBody
-	4,   // 101: yorkie.v1.ChannelEvent.type:type_name -> yorkie.v1.ChannelEvent.Type
-	39,  // 102: yorkie.v1.DocSize.live:type_name -> yorkie.v1.DataSize
-	39,  // 103: yorkie.v1.DocSize.gc:type_name -> yorkie.v1.DataSize
-	43,  // 104: yorkie.v1.Schema.rules:type_name -> yorkie.v1.Rule
-	79,  // 105: yorkie.v1.Schema.created_at:type_name -> google.protobuf.Timestamp
-	42,  // 106: yorkie.v1.Rule.tree_nodes:type_name -> yorkie.v1.TreeNodeRule
-	79,  // 107: yorkie.v1.RevisionSummary.created_at:type_name -> google.protobuf.Timestamp
-	29,  // 108: yorkie.v1.Snapshot.PresencesEntry.value:type_name -> yorkie.v1.Presence
-	35,  // 109: yorkie.v1.Operation.Set.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	11,  // 110: yorkie.v1.Operation.Set.value:type_name -> yorkie.v1.JSONElementSimple
-	35,  // 111: yorkie.v1.Operation.Set.executed_at:type_name -> yorkie.v1.TimeTicket
-	0,   // 112: yorkie.v1.Operation.Set.restore_mode:type_name -> yorkie.v1.RestoreMode
-	35,  // 113: yorkie.v1.Operation.Add.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 114: yorkie.v1.Operation.Add.prev_created_at:type_name -> yorkie.v1.TimeTicket
-	11,  // 115: yorkie.v1.Operation.Add.value:type_name -> yorkie.v1.JSONElementSimple
-	35,  // 116: yorkie.v1.Operation.Add.executed_at:type_name -> yorkie.v1.TimeTicket
-	0,   // 117: yorkie.v1.Operation.Add.restore_mode:type_name -> yorkie.v1.RestoreMode
-	35,  // 118: yorkie.v1.Operation.Move.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 119: yorkie.v1.Operation.Move.prev_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 120: yorkie.v1.Operation.Move.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 121: yorkie.v1.Operation.Move.executed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 122: yorkie.v1.Operation.Remove.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 123: yorkie.v1.Operation.Remove.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 124: yorkie.v1.Operation.Remove.executed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 125: yorkie.v1.Operation.Edit.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	32,  // 126: yorkie.v1.Operation.Edit.from:type_name -> yorkie.v1.TextNodePos
-	32,  // 127: yorkie.v1.Operation.Edit.to:type_name -> yorkie.v1.TextNodePos
-	57,  // 128: yorkie.v1.Operation.Edit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
-	35,  // 129: yorkie.v1.Operation.Edit.executed_at:type_name -> yorkie.v1.TimeTicket
-	58,  // 130: yorkie.v1.Operation.Edit.attributes:type_name -> yorkie.v1.Operation.Edit.AttributesEntry
-	33,  // 131: yorkie.v1.Operation.Edit.restore_spans:type_name -> yorkie.v1.RestoreSpan
-	0,   // 132: yorkie.v1.Operation.Edit.restore_mode:type_name -> yorkie.v1.RestoreMode
-	33,  // 133: yorkie.v1.Operation.Edit.retombstone_spans:type_name -> yorkie.v1.RestoreSpan
-	35,  // 134: yorkie.v1.Operation.Style.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	32,  // 135: yorkie.v1.Operation.Style.from:type_name -> yorkie.v1.TextNodePos
-	32,  // 136: yorkie.v1.Operation.Style.to:type_name -> yorkie.v1.TextNodePos
-	59,  // 137: yorkie.v1.Operation.Style.attributes:type_name -> yorkie.v1.Operation.Style.AttributesEntry
-	35,  // 138: yorkie.v1.Operation.Style.executed_at:type_name -> yorkie.v1.TimeTicket
-	60,  // 139: yorkie.v1.Operation.Style.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
-	35,  // 140: yorkie.v1.Operation.Increase.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	11,  // 141: yorkie.v1.Operation.Increase.value:type_name -> yorkie.v1.JSONElementSimple
-	35,  // 142: yorkie.v1.Operation.Increase.executed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 143: yorkie.v1.Operation.TreeEdit.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	21,  // 144: yorkie.v1.Operation.TreeEdit.from:type_name -> yorkie.v1.TreePos
-	21,  // 145: yorkie.v1.Operation.TreeEdit.to:type_name -> yorkie.v1.TreePos
-	61,  // 146: yorkie.v1.Operation.TreeEdit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
-	19,  // 147: yorkie.v1.Operation.TreeEdit.contents:type_name -> yorkie.v1.TreeNodes
-	35,  // 148: yorkie.v1.Operation.TreeEdit.executed_at:type_name -> yorkie.v1.TimeTicket
-	34,  // 149: yorkie.v1.Operation.TreeEdit.restore_spans:type_name -> yorkie.v1.TreeRestoreSpan
-	0,   // 150: yorkie.v1.Operation.TreeEdit.restore_mode:type_name -> yorkie.v1.RestoreMode
-	34,  // 151: yorkie.v1.Operation.TreeEdit.retombstone_spans:type_name -> yorkie.v1.TreeRestoreSpan
-	35,  // 152: yorkie.v1.Operation.TreeEdit.split_tickets:type_name -> yorkie.v1.TimeTicket
-	35,  // 153: yorkie.v1.Operation.TreeStyle.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	21,  // 154: yorkie.v1.Operation.TreeStyle.from:type_name -> yorkie.v1.TreePos
-	21,  // 155: yorkie.v1.Operation.TreeStyle.to:type_name -> yorkie.v1.TreePos
-	62,  // 156: yorkie.v1.Operation.TreeStyle.attributes:type_name -> yorkie.v1.Operation.TreeStyle.AttributesEntry
-	35,  // 157: yorkie.v1.Operation.TreeStyle.executed_at:type_name -> yorkie.v1.TimeTicket
-	63,  // 158: yorkie.v1.Operation.TreeStyle.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
-	35,  // 159: yorkie.v1.Operation.ArraySet.parent_created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 160: yorkie.v1.Operation.ArraySet.created_at:type_name -> yorkie.v1.TimeTicket
-	11,  // 161: yorkie.v1.Operation.ArraySet.value:type_name -> yorkie.v1.JSONElementSimple
-	35,  // 162: yorkie.v1.Operation.ArraySet.executed_at:type_name -> yorkie.v1.TimeTicket
-	0,   // 163: yorkie.v1.Operation.ArraySet.restore_mode:type_name -> yorkie.v1.RestoreMode
-	35,  // 164: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	35,  // 165: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	35,  // 166: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	35,  // 167: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
-	13,  // 168: yorkie.v1.JSONElement.JSONObject.nodes:type_name -> yorkie.v1.RHTNode
-	35,  // 169: yorkie.v1.JSONElement.JSONObject.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 170: yorkie.v1.JSONElement.JSONObject.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 171: yorkie.v1.JSONElement.JSONObject.removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 172: yorkie.v1.JSONElement.JSONObject.revived_at:type_name -> yorkie.v1.TimeTicket
-	14,  // 173: yorkie.v1.JSONElement.JSONArray.nodes:type_name -> yorkie.v1.RGANode
-	35,  // 174: yorkie.v1.JSONElement.JSONArray.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 175: yorkie.v1.JSONElement.JSONArray.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 176: yorkie.v1.JSONElement.JSONArray.removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 177: yorkie.v1.JSONElement.JSONArray.revived_at:type_name -> yorkie.v1.TimeTicket
-	1,   // 178: yorkie.v1.JSONElement.Primitive.type:type_name -> yorkie.v1.ValueType
-	35,  // 179: yorkie.v1.JSONElement.Primitive.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 180: yorkie.v1.JSONElement.Primitive.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 181: yorkie.v1.JSONElement.Primitive.removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 182: yorkie.v1.JSONElement.Primitive.revived_at:type_name -> yorkie.v1.TimeTicket
-	16,  // 183: yorkie.v1.JSONElement.Text.nodes:type_name -> yorkie.v1.TextNode
-	35,  // 184: yorkie.v1.JSONElement.Text.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 185: yorkie.v1.JSONElement.Text.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 186: yorkie.v1.JSONElement.Text.removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 187: yorkie.v1.JSONElement.Text.revived_at:type_name -> yorkie.v1.TimeTicket
-	1,   // 188: yorkie.v1.JSONElement.Counter.type:type_name -> yorkie.v1.ValueType
-	35,  // 189: yorkie.v1.JSONElement.Counter.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 190: yorkie.v1.JSONElement.Counter.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 191: yorkie.v1.JSONElement.Counter.removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 192: yorkie.v1.JSONElement.Counter.revived_at:type_name -> yorkie.v1.TimeTicket
-	18,  // 193: yorkie.v1.JSONElement.Tree.nodes:type_name -> yorkie.v1.TreeNode
-	35,  // 194: yorkie.v1.JSONElement.Tree.created_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 195: yorkie.v1.JSONElement.Tree.moved_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 196: yorkie.v1.JSONElement.Tree.removed_at:type_name -> yorkie.v1.TimeTicket
-	35,  // 197: yorkie.v1.JSONElement.Tree.revived_at:type_name -> yorkie.v1.TimeTicket
-	15,  // 198: yorkie.v1.TextNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	15,  // 199: yorkie.v1.TreeNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	29,  // 200: yorkie.v1.DocumentSummary.PresencesEntry.value:type_name -> yorkie.v1.Presence
-	15,  // 201: yorkie.v1.TreeRestoreSpan.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
-	202, // [202:202] is the sub-list for method output_type
-	202, // [202:202] is the sub-list for method input_type
-	202, // [202:202] is the sub-list for extension type_name
-	202, // [202:202] is the sub-list for extension extendee
-	0,   // [0:202] is the sub-list for field type_name
+	15,  // 0: yorkie.v1.Snapshot.root:type_name -> yorkie.v1.JSONElement
+	48,  // 1: yorkie.v1.Snapshot.presences:type_name -> yorkie.v1.Snapshot.PresencesEntry
+	34,  // 2: yorkie.v1.ChangePack.checkpoint:type_name -> yorkie.v1.Checkpoint
+	8,   // 3: yorkie.v1.ChangePack.changes:type_name -> yorkie.v1.Change
+	38,  // 4: yorkie.v1.ChangePack.min_synced_ticket:type_name -> yorkie.v1.TimeTicket
+	12,  // 5: yorkie.v1.ChangePack.version_vector:type_name -> yorkie.v1.VersionVector
+	11,  // 6: yorkie.v1.Change.id:type_name -> yorkie.v1.ChangeID
+	13,  // 7: yorkie.v1.Change.operations:type_name -> yorkie.v1.Operation
+	31,  // 8: yorkie.v1.Change.presence_change:type_name -> yorkie.v1.PresenceChange
+	83,  // 9: yorkie.v1.ChangeDigest.created_at:type_name -> google.protobuf.Timestamp
+	49,  // 10: yorkie.v1.ChangeDigest.operation_counts:type_name -> yorkie.v1.ChangeDigest.OperationCountsEntry
+	83,  // 11: yorkie.v1.HistoryRange.compacted_at:type_name -> google.protobuf.Timestamp
+	12,  // 12: yorkie.v1.ChangeID.version_vector:type_name -> yorkie.v1.VersionVector
+	50,  // 13: yorkie.v1.VersionVector.vector:type_name -> yorkie.v1.VersionVector.VectorEntry
+	51,  // 14: yorkie.v1.Operation.set:type_name -> yorkie.v1.Operation.Set
+	52,  // 15: yorkie.v1.Operation.add:type_name -> yorkie.v1.Operation.Add
+	53,  // 16: yorkie.v1.Operation.move:type_name -> yorkie.v1.Operation.Move
+	54,  // 17: yorkie.v1.Operation.remove:type_name -> yorkie.v1.Operation.Remove
+	55,  // 18: yorkie.v1.Operation.edit:type_name -> yorkie.v1.Operation.Edit
+	56,  // 19: yorkie.v1.Operation.style:type_name -> yorkie.v1.Operation.Style
+	57,  // 20: yorkie.v1.Operation.increase:type_name -> yorkie.v1.Operation.Increase
+	58,  // 21: yorkie.v1.Operation.tree_edit:type_name -> yorkie.v1.Operation.TreeEdit
+	59,  // 22: yorkie.v1.Operation.tree_style:type_name -> yorkie.v1.Operation.TreeStyle
+	60,  // 23: yorkie.v1.Operation.array_set:type_name -> yorkie.v1.Operation.ArraySet
+	38,  // 24: yorkie.v1.JSONElementSimple.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 25: yorkie.v1.JSONElementSimple.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 26: yorkie.v1.JSONElementSimple.removed_at:type_name -> yorkie.v1.TimeTicket
+	2,   // 27: yorkie.v1.JSONElementSimple.type:type_name -> yorkie.v1.ValueType
+	68,  // 28: yorkie.v1.JSONElement.json_object:type_name -> yorkie.v1.JSONElement.JSONObject
+	69,  // 29: yorkie.v1.JSONElement.json_array:type_name -> yorkie.v1.JSONElement.JSONArray
+	70,  // 30: yorkie.v1.JSONElement.primitive:type_name -> yorkie.v1.JSONElement.Primitive
+	71,  // 31: yorkie.v1.JSONElement.text:type_name -> yorkie.v1.JSONElement.Text
+	72,  // 32: yorkie.v1.JSONElement.counter:type_name -> yorkie.v1.JSONElement.Counter
+	73,  // 33: yorkie.v1.JSONElement.tree:type_name -> yorkie.v1.JSONElement.Tree
+	15,  // 34: yorkie.v1.RHTNode.element:type_name -> yorkie.v1.JSONElement
+	17,  // 35: yorkie.v1.RGANode.next:type_name -> yorkie.v1.RGANode
+	15,  // 36: yorkie.v1.RGANode.element:type_name -> yorkie.v1.JSONElement
+	38,  // 37: yorkie.v1.RGANode.position_created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 38: yorkie.v1.RGANode.position_moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 39: yorkie.v1.RGANode.position_removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 40: yorkie.v1.NodeAttr.updated_at:type_name -> yorkie.v1.TimeTicket
+	20,  // 41: yorkie.v1.TextNode.id:type_name -> yorkie.v1.TextNodeID
+	38,  // 42: yorkie.v1.TextNode.removed_at:type_name -> yorkie.v1.TimeTicket
+	20,  // 43: yorkie.v1.TextNode.ins_prev_id:type_name -> yorkie.v1.TextNodeID
+	74,  // 44: yorkie.v1.TextNode.attributes:type_name -> yorkie.v1.TextNode.AttributesEntry
+	38,  // 45: yorkie.v1.TextNode.removal_events:type_name -> yorkie.v1.TimeTicket
+	38,  // 46: yorkie.v1.TextNodeID.created_at:type_name -> yorkie.v1.TimeTicket
+	23,  // 47: yorkie.v1.TreeNode.id:type_name -> yorkie.v1.TreeNodeID
+	38,  // 48: yorkie.v1.TreeNode.removed_at:type_name -> yorkie.v1.TimeTicket
+	23,  // 49: yorkie.v1.TreeNode.ins_prev_id:type_name -> yorkie.v1.TreeNodeID
+	23,  // 50: yorkie.v1.TreeNode.ins_next_id:type_name -> yorkie.v1.TreeNodeID
+	75,  // 51: yorkie.v1.TreeNode.attributes:type_name -> yorkie.v1.TreeNode.AttributesEntry
+	23,  // 52: yorkie.v1.TreeNode.merged_from:type_name -> yorkie.v1.TreeNodeID
+	38,  // 53: yorkie.v1.TreeNode.merged_at:type_name -> yorkie.v1.TimeTicket
+	21,  // 54: yorkie.v1.TreeNodes.content:type_name -> yorkie.v1.TreeNode
+	38,  // 55: yorkie.v1.TreeNodeID.created_at:type_name -> yorkie.v1.TimeTicket
+	23,  // 56: yorkie.v1.TreePos.parent_id:type_name -> yorkie.v1.TreeNodeID
+	23,  // 57: yorkie.v1.TreePos.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
+	83,  // 58: yorkie.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	83,  // 59: yorkie.v1.Member.invited_at:type_name -> google.protobuf.Timestamp
+	83,  // 60: yorkie.v1.Project.created_at:type_name -> google.protobuf.Timestamp
+	83,  // 61: yorkie.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
+	84,  // 62: yorkie.v1.UpdatableProjectFields.name:type_name -> google.protobuf.StringValue
+	84,  // 63: yorkie.v1.UpdatableProjectFields.auth_webhook_url:type_name -> google.protobuf.StringValue
+	76,  // 64: yorkie.v1.UpdatableProjectFields.auth_webhook_methods:type_name -> yorkie.v1.UpdatableProjectFields.AuthWebhookMethods
+	85,  // 65: yorkie.v1.UpdatableProjectFields.auth_webhook_max_retries:type_name -> google.protobuf.UInt64Value
+	84,  // 66: yorkie.v1.UpdatableProjectFields.auth_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
+	84,  // 67: yorkie.v1.UpdatableProjectFields.auth_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
+	84,  // 68: yorkie.v1.UpdatableProjectFields.auth_webhook_request_timeout:type_name -> google.protobuf.StringValue
+	84,  // 69: yorkie.v1.UpdatableProjectFields.event_webhook_url:type_name -> google.protobuf.StringValue
+	77,  // 70: yorkie.v1.UpdatableProjectFields.event_webhook_events:type_name -> yorkie.v1.UpdatableProjectFields.EventWebhookEvents
+	85,  // 71: yorkie.v1.UpdatableProjectFields.event_webhook_max_retries:type_name -> google.protobuf.UInt64Value
+	84,  // 72: yorkie.v1.UpdatableProjectFields.event_webhook_min_wait_interval:type_name -> google.protobuf.StringValue
+	84,  // 73: yorkie.v1.UpdatableProjectFields.event_webhook_max_wait_interval:type_name -> google.protobuf.StringValue
+	84,  // 74: yorkie.v1.UpdatableProjectFields.event_webhook_request_timeout:type_name -> google.protobuf.StringValue
+	86,  // 75: yorkie.v1.UpdatableProjectFields.snapshot_threshold:type_name -> google.protobuf.Int64Value
+	86,  // 76: yorkie.v1.UpdatableProjectFields.snapshot_interval:type_name -> google.protobuf.Int64Value
+	84,  // 77: yorkie.v1.UpdatableProjectFields.client_deactivate_threshold:type_name -> google.protobuf.StringValue
+	87,  // 78: yorkie.v1.UpdatableProjectFields.max_subscribers_per_document:type_name -> google.protobuf.Int32Value
+	87,  // 79: yorkie.v1.UpdatableProjectFields.max_attachments_per_document:type_name -> google.protobuf.Int32Value
+	87,  // 80: yorkie.v1.UpdatableProjectFields.max_size_per_document:type_name -> google.protobuf.Int32Value
+	88,  // 81: yorkie.v1.UpdatableProjectFields.remove_on_detach:type_name -> google.protobuf.BoolValue
+	88,  // 82: yorkie.v1.UpdatableProjectFields.auto_revision_enabled:type_name -> google.protobuf.BoolValue
+	84,  // 83: yorkie.v1.UpdatableProjectFields.channel_session_ttl:type_name -> google.protobuf.StringValue
+	84,  // 84: yorkie.v1.UpdatableProjectFields.channel_batch_window:type_name -> google.protobuf.StringValue
+	78,  // 85: yorkie.v1.UpdatableProjectFields.allowed_origins:type_name -> yorkie.v1.UpdatableProjectFields.AllowedOrigins
+	43,  // 86: yorkie.v1.DocumentSummary.document_size:type_name -> yorkie.v1.DocSize
+	79,  // 87: yorkie.v1.DocumentSummary.presences:type_name -> yorkie.v1.DocumentSummary.PresencesEntry
+	83,  // 88: yorkie.v1.DocumentSummary.created_at:type_name -> google.protobuf.Timestamp
+	83,  // 89: yorkie.v1.DocumentSummary.accessed_at:type_name -> google.protobuf.Timestamp
+	83,  // 90: yorkie.v1.DocumentSummary.updated_at:type_name -> google.protobuf.Timestamp
+	4,   // 91: yorkie.v1.PresenceChange.type:type_name -> yorkie.v1.PresenceChange.ChangeType
+	32,  // 92: yorkie.v1.PresenceChange.presence:type_name -> yorkie.v1.Presence
+	80,  // 93: yorkie.v1.Presence.data:type_name -> yorkie.v1.Presence.DataEntry
+	38,  // 94: yorkie.v1.TextNodePos.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 95: yorkie.v1.RestoreSpan.created_at:type_name -> yorkie.v1.TimeTicket
+	81,  // 96: yorkie.v1.RestoreSpan.attributes:type_name -> yorkie.v1.RestoreSpan.AttributesEntry
+	23,  // 97: yorkie.v1.TreeRestoreSpan.id:type_name -> yorkie.v1.TreeNodeID
+	82,  // 98: yorkie.v1.TreeRestoreSpan.attributes:type_name -> yorkie.v1.TreeRestoreSpan.AttributesEntry
+	23,  // 99: yorkie.v1.TreeRestoreSpan.parent_id:type_name -> yorkie.v1.TreeNodeID
+	23,  // 100: yorkie.v1.TreeRestoreSpan.left_sibling_id:type_name -> yorkie.v1.TreeNodeID
+	23,  // 101: yorkie.v1.TreeRestoreSpan.right_sibling_id:type_name -> yorkie.v1.TreeNodeID
+	3,   // 102: yorkie.v1.DocEvent.type:type_name -> yorkie.v1.DocEventType
+	39,  // 103: yorkie.v1.DocEvent.body:type_name -> yorkie.v1.DocEventBody
+	5,   // 104: yorkie.v1.ChannelEvent.type:type_name -> yorkie.v1.ChannelEvent.Type
+	42,  // 105: yorkie.v1.DocSize.live:type_name -> yorkie.v1.DataSize
+	42,  // 106: yorkie.v1.DocSize.gc:type_name -> yorkie.v1.DataSize
+	46,  // 107: yorkie.v1.Schema.rules:type_name -> yorkie.v1.Rule
+	83,  // 108: yorkie.v1.Schema.created_at:type_name -> google.protobuf.Timestamp
+	45,  // 109: yorkie.v1.Rule.tree_nodes:type_name -> yorkie.v1.TreeNodeRule
+	83,  // 110: yorkie.v1.RevisionSummary.created_at:type_name -> google.protobuf.Timestamp
+	32,  // 111: yorkie.v1.Snapshot.PresencesEntry.value:type_name -> yorkie.v1.Presence
+	38,  // 112: yorkie.v1.Operation.Set.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	14,  // 113: yorkie.v1.Operation.Set.value:type_name -> yorkie.v1.JSONElementSimple
+	38,  // 114: yorkie.v1.Operation.Set.executed_at:type_name -> yorkie.v1.TimeTicket
+	1,   // 115: yorkie.v1.Operation.Set.restore_mode:type_name -> yorkie.v1.RestoreMode
+	38,  // 116: yorkie.v1.Operation.Add.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 117: yorkie.v1.Operation.Add.prev_created_at:type_name -> yorkie.v1.TimeTicket
+	14,  // 118: yorkie.v1.Operation.Add.value:type_name -> yorkie.v1.JSONElementSimple
+	38,  // 119: yorkie.v1.Operation.Add.executed_at:type_name -> yorkie.v1.TimeTicket
+	1,   // 120: yorkie.v1.Operation.Add.restore_mode:type_name -> yorkie.v1.RestoreMode
+	38,  // 121: yorkie.v1.Operation.Move.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 122: yorkie.v1.Operation.Move.prev_created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 123: yorkie.v1.Operation.Move.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 124: yorkie.v1.Operation.Move.executed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 125: yorkie.v1.Operation.Remove.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 126: yorkie.v1.Operation.Remove.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 127: yorkie.v1.Operation.Remove.executed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 128: yorkie.v1.Operation.Edit.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	35,  // 129: yorkie.v1.Operation.Edit.from:type_name -> yorkie.v1.TextNodePos
+	35,  // 130: yorkie.v1.Operation.Edit.to:type_name -> yorkie.v1.TextNodePos
+	61,  // 131: yorkie.v1.Operation.Edit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry
+	38,  // 132: yorkie.v1.Operation.Edit.executed_at:type_name -> yorkie.v1.TimeTicket
+	62,  // 133: yorkie.v1.Operation.Edit.attributes:type_name -> yorkie.v1.Operation.Edit.AttributesEntry
+	36,  // 134: yorkie.v1.Operation.Edit.restore_spans:type_name -> yorkie.v1.RestoreSpan
+	1,   // 135: yorkie.v1.Operation.Edit.restore_mode:type_name -> yorkie.v1.RestoreMode
+	36,  // 136: yorkie.v1.Operation.Edit.retombstone_spans:type_name -> yorkie.v1.RestoreSpan
+	38,  // 137: yorkie.v1.Operation.Style.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	35,  // 138: yorkie.v1.Operation.Style.from:type_name -> yorkie.v1.TextNodePos
+	35,  // 139: yorkie.v1.Operation.Style.to:type_name -> yorkie.v1.TextNodePos
+	63,  // 140: yorkie.v1.Operation.Style.attributes:type_name -> yorkie.v1.Operation.Style.AttributesEntry
+	38,  // 141: yorkie.v1.Operation.Style.executed_at:type_name -> yorkie.v1.TimeTicket
+	64,  // 142: yorkie.v1.Operation.Style.created_at_map_by_actor:type_name -> yorkie.v1.Operation.Style.CreatedAtMapByActorEntry
+	38,  // 143: yorkie.v1.Operation.Increase.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	14,  // 144: yorkie.v1.Operation.Increase.value:type_name -> yorkie.v1.JSONElementSimple
+	38,  // 145: yorkie.v1.Operation.Increase.executed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 146: yorkie.v1.Operation.TreeEdit.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	24,  // 147: yorkie.v1.Operation.TreeEdit.from:type_name -> yorkie.v1.TreePos
+	24,  // 148: yorkie.v1.Operation.TreeEdit.to:type_name -> yorkie.v1.TreePos
+	65,  // 149: yorkie.v1.Operation.TreeEdit.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry
+	22,  // 150: yorkie.v1.Operation.TreeEdit.contents:type_name -> yorkie.v1.TreeNodes
+	38,  // 151: yorkie.v1.Operation.TreeEdit.executed_at:type_name -> yorkie.v1.TimeTicket
+	37,  // 152: yorkie.v1.Operation.TreeEdit.restore_spans:type_name -> yorkie.v1.TreeRestoreSpan
+	1,   // 153: yorkie.v1.Operation.TreeEdit.restore_mode:type_name -> yorkie.v1.RestoreMode
+	37,  // 154: yorkie.v1.Operation.TreeEdit.retombstone_spans:type_name -> yorkie.v1.TreeRestoreSpan
+	38,  // 155: yorkie.v1.Operation.TreeEdit.split_tickets:type_name -> yorkie.v1.TimeTicket
+	38,  // 156: yorkie.v1.Operation.TreeStyle.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	24,  // 157: yorkie.v1.Operation.TreeStyle.from:type_name -> yorkie.v1.TreePos
+	24,  // 158: yorkie.v1.Operation.TreeStyle.to:type_name -> yorkie.v1.TreePos
+	66,  // 159: yorkie.v1.Operation.TreeStyle.attributes:type_name -> yorkie.v1.Operation.TreeStyle.AttributesEntry
+	38,  // 160: yorkie.v1.Operation.TreeStyle.executed_at:type_name -> yorkie.v1.TimeTicket
+	67,  // 161: yorkie.v1.Operation.TreeStyle.created_at_map_by_actor:type_name -> yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry
+	38,  // 162: yorkie.v1.Operation.ArraySet.parent_created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 163: yorkie.v1.Operation.ArraySet.created_at:type_name -> yorkie.v1.TimeTicket
+	14,  // 164: yorkie.v1.Operation.ArraySet.value:type_name -> yorkie.v1.JSONElementSimple
+	38,  // 165: yorkie.v1.Operation.ArraySet.executed_at:type_name -> yorkie.v1.TimeTicket
+	1,   // 166: yorkie.v1.Operation.ArraySet.restore_mode:type_name -> yorkie.v1.RestoreMode
+	38,  // 167: yorkie.v1.Operation.Edit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	38,  // 168: yorkie.v1.Operation.Style.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	38,  // 169: yorkie.v1.Operation.TreeEdit.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	38,  // 170: yorkie.v1.Operation.TreeStyle.CreatedAtMapByActorEntry.value:type_name -> yorkie.v1.TimeTicket
+	16,  // 171: yorkie.v1.JSONElement.JSONObject.nodes:type_name -> yorkie.v1.RHTNode
+	38,  // 172: yorkie.v1.JSONElement.JSONObject.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 173: yorkie.v1.JSONElement.JSONObject.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 174: yorkie.v1.JSONElement.JSONObject.removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 175: yorkie.v1.JSONElement.JSONObject.revived_at:type_name -> yorkie.v1.TimeTicket
+	17,  // 176: yorkie.v1.JSONElement.JSONArray.nodes:type_name -> yorkie.v1.RGANode
+	38,  // 177: yorkie.v1.JSONElement.JSONArray.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 178: yorkie.v1.JSONElement.JSONArray.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 179: yorkie.v1.JSONElement.JSONArray.removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 180: yorkie.v1.JSONElement.JSONArray.revived_at:type_name -> yorkie.v1.TimeTicket
+	2,   // 181: yorkie.v1.JSONElement.Primitive.type:type_name -> yorkie.v1.ValueType
+	38,  // 182: yorkie.v1.JSONElement.Primitive.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 183: yorkie.v1.JSONElement.Primitive.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 184: yorkie.v1.JSONElement.Primitive.removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 185: yorkie.v1.JSONElement.Primitive.revived_at:type_name -> yorkie.v1.TimeTicket
+	19,  // 186: yorkie.v1.JSONElement.Text.nodes:type_name -> yorkie.v1.TextNode
+	38,  // 187: yorkie.v1.JSONElement.Text.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 188: yorkie.v1.JSONElement.Text.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 189: yorkie.v1.JSONElement.Text.removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 190: yorkie.v1.JSONElement.Text.revived_at:type_name -> yorkie.v1.TimeTicket
+	2,   // 191: yorkie.v1.JSONElement.Counter.type:type_name -> yorkie.v1.ValueType
+	38,  // 192: yorkie.v1.JSONElement.Counter.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 193: yorkie.v1.JSONElement.Counter.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 194: yorkie.v1.JSONElement.Counter.removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 195: yorkie.v1.JSONElement.Counter.revived_at:type_name -> yorkie.v1.TimeTicket
+	21,  // 196: yorkie.v1.JSONElement.Tree.nodes:type_name -> yorkie.v1.TreeNode
+	38,  // 197: yorkie.v1.JSONElement.Tree.created_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 198: yorkie.v1.JSONElement.Tree.moved_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 199: yorkie.v1.JSONElement.Tree.removed_at:type_name -> yorkie.v1.TimeTicket
+	38,  // 200: yorkie.v1.JSONElement.Tree.revived_at:type_name -> yorkie.v1.TimeTicket
+	18,  // 201: yorkie.v1.TextNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	18,  // 202: yorkie.v1.TreeNode.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	32,  // 203: yorkie.v1.DocumentSummary.PresencesEntry.value:type_name -> yorkie.v1.Presence
+	18,  // 204: yorkie.v1.TreeRestoreSpan.AttributesEntry.value:type_name -> yorkie.v1.NodeAttr
+	205, // [205:205] is the sub-list for method output_type
+	205, // [205:205] is the sub-list for method input_type
+	205, // [205:205] is the sub-list for extension type_name
+	205, // [205:205] is the sub-list for extension extendee
+	0,   // [0:205] is the sub-list for field type_name
 }
 
 func init() { file_yorkie_v1_resources_proto_init() }
@@ -6083,7 +6352,7 @@ func file_yorkie_v1_resources_proto_init() {
 	if File_yorkie_v1_resources_proto != nil {
 		return
 	}
-	file_yorkie_v1_resources_proto_msgTypes[5].OneofWrappers = []any{
+	file_yorkie_v1_resources_proto_msgTypes[7].OneofWrappers = []any{
 		(*Operation_Set_)(nil),
 		(*Operation_Add_)(nil),
 		(*Operation_Move_)(nil),
@@ -6095,7 +6364,7 @@ func file_yorkie_v1_resources_proto_init() {
 		(*Operation_TreeStyle_)(nil),
 		(*Operation_ArraySet_)(nil),
 	}
-	file_yorkie_v1_resources_proto_msgTypes[7].OneofWrappers = []any{
+	file_yorkie_v1_resources_proto_msgTypes[9].OneofWrappers = []any{
 		(*JSONElement_JsonObject)(nil),
 		(*JSONElement_JsonArray)(nil),
 		(*JSONElement_Primitive_)(nil),
@@ -6108,8 +6377,8 @@ func file_yorkie_v1_resources_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_yorkie_v1_resources_proto_rawDesc), len(file_yorkie_v1_resources_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   74,
+			NumEnums:      6,
+			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

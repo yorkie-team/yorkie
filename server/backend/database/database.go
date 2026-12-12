@@ -400,6 +400,21 @@ type Database interface {
 		serverSeq int64,
 	) (*ChangeInfo, error)
 
+	// FindChangeInfosByQuery returns the stored changes of the document that
+	// match the query, sorted by server_seq ascending.
+	FindChangeInfosByQuery(
+		ctx context.Context,
+		docRefKey types.DocRefKey,
+		query ChangeInfoQuery,
+	) ([]*ChangeInfo, error)
+
+	// FindDistinctActorIDsOfDoc returns the distinct actor IDs of the stored
+	// changes of the document, in no particular order.
+	FindDistinctActorIDsOfDoc(
+		ctx context.Context,
+		docRefKey types.DocRefKey,
+	) ([]types.ID, error)
+
 	// FindChangesBetweenServerSeqs returns the changes between two server sequences.
 	FindChangesBetweenServerSeqs(
 		ctx context.Context,

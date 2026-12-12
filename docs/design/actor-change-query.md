@@ -84,13 +84,13 @@ reviewer backend ──(secret key)──▶ AdminService.ListChanges
                          changes: (doc, project, actor, server_seq) index
                                      │  limit page_size + 1
                                      ▼
-                         ChangeSummary[] + HistoryRange + next_seq
+                         ChangeDigest[] + HistoryRange + next_seq
 ```
 
-Phase 1 adds filters and a summary view to the existing `ListChanges`. Phase 2
+Phase 1 adds filters and a digest view to the existing `ListChanges`. Phase 2
 adds a diff call that replays the document on the server.
 
-### Phase 1: Filtered change summaries
+### Phase 1: Filtered change digests
 
 Extend the existing RPC. All new fields are optional, and a request that sets
 none of them behaves exactly as today.
@@ -111,17 +111,17 @@ message ListChangesRequest {
 // FULL is 0, not _UNSPECIFIED, so existing callers keep today's response.
 enum ChangeView {
   CHANGE_VIEW_FULL = 0;
-  CHANGE_VIEW_SUMMARY = 1;
+  CHANGE_VIEW_DIGEST = 1;
 }
 
 message ListChangesResponse {
   repeated Change changes = 1;            // filled only for CHANGE_VIEW_FULL
-  repeated ChangeSummary summaries = 2;   // filled only for CHANGE_VIEW_SUMMARY
+  repeated ChangeDigest digests = 2;      // filled only for CHANGE_VIEW_DIGEST
   HistoryRange history = 3;
   int64 next_seq = 4;                     // anchor for the next page, 0 = no more
 }
 
-message ChangeSummary {
+message ChangeDigest {
   int64 server_seq = 1;
   uint32 client_seq = 2;
   int64 lamport = 3;
@@ -150,7 +150,7 @@ carries the document's current `history.epoch` and `last_seq`. When
 the first page with every later page, so a compaction between pages fails
 instead of mixing two numberings.
 
-**Paging.** With filters or the summary view, a page is a limit query, not a
+**Paging.** With filters or the digest view, a page is a limit query, not a
 seq range: changes after (or before) `previous_seq`, sorted by `server_seq`,
 `limit page_size + 1`. `next_seq` is the last returned `server_seq`, or 0 when
 the extra row did not come back. `page_size` defaults to 100 and is capped at
@@ -167,7 +167,7 @@ behavior is kept.
   document's changes (a distinct scan on the actor index), looks each one up
   in `clients` by `(project_id, _id)`, which is the shard key, and keeps those
   whose `key` matches. IDs with no row are stable actors or deleted clients.
-- Presence-only changes are skipped in the summary view on both backends.
+- Presence-only changes are skipped in the digest view on both backends.
 
 **Client keys in results.** For the actors in a page (at most `page_size`
 distinct values) the server fills `client_key` from a per-request cache:
@@ -186,12 +186,12 @@ Admin.
 ### Agent review flow
 
 1. Before the agent runs, the reviewer backend calls `ListChanges(document_key,
-   page_size = 1, view = SUMMARY)` and stores the anchor
+   page_size = 1, view = DIGEST)` and stores the anchor
    `(history.epoch, history.last_seq)`.
 2. The agent edits with its own client key, e.g. `agent:summarizer`.
 3. Afterwards the backend calls `ListChanges(document_key, previous_seq =
    anchor.seq, is_forward = true, expected_epoch = anchor.epoch, client_keys =
-   ["agent:summarizer"], view = SUMMARY)` and pages with `next_seq`.
+   ["agent:summarizer"], view = DIGEST)` and pages with `next_seq`.
 4. To see what else happened in the window, it repeats step 3 without
    `client_keys`. Changes with `system = true` inside the window were made by
    the server or by a client without an actor; they are unreviewed, not
@@ -206,8 +206,8 @@ Admin.
 - Go admin client: `ListChanges` options for actors, client keys, expected
   epoch and view.
 - CLI: `yorkie document changes <doc> --client-key agent:summarizer --after
-  120 --epoch 3 --summary`.
-- Dashboard: an actor filter on the document history view, using the summary
+  120 --epoch 3 --digest`.
+- Dashboard: an actor filter on the document history view, using the digest
   view so large documents stay cheap.
 - Docs: recommend `agent:<name>` and `user:<id>` client-key prefixes, and state
   that a key identifies whoever activated with it.
@@ -232,7 +232,7 @@ message GetChangeDiffResponse {
 }
 
 message ChangeDiff {
-  ChangeSummary summary = 1;
+  ChangeDigest digest = 1;
   repeated PathChange paths = 2;
 }
 
@@ -265,9 +265,9 @@ as unknown instead of failing.
 | Compaction renumbers `server_seq` and erases per-actor history | Anchors carry an epoch; `ErrHistoryCompacted` on mismatch, including between pages |
 | #2295 removes `FindLatestChangeInfoByActor` and the actor index looks unused | Make `ListChanges` the index's reader before #2295 lands, and note in #2295 that the index must stay |
 | Many session rows per key for agents that reactivate on every run | Resolve keys from the document's distinct actors and look clients up by shard key, so cost follows actors on the document, not sessions in the project |
-| Documents that stay attached are never compacted, so ranges can be long | Limit-based paging with a capped `page_size`; the summary view decodes operations only to count them; the diff range is capped |
+| Documents that stay attached are never compacted, so ranges can be long | Limit-based paging with a capped `page_size`; the digest view decodes operations only to count them; the diff range is capped |
 | Replaying large documents for diffs is expensive | Diff is a separate call with a range cap; cache builds by `server_seq` later if needed |
-| Presence-only changes differ between backends | Skip them in the summary view |
+| Presence-only changes differ between backends | Skip them in the digest view |
 
 ### Design Decisions
 

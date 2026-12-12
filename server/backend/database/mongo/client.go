@@ -3648,3 +3648,22 @@ func (c *Client) DeleteRevisionInfo(
 
 	return nil
 }
+
+// FindChangeInfosByQuery returns the stored changes of the document that
+// match the query, sorted by server_seq ascending.
+func (c *Client) FindChangeInfosByQuery(
+	_ context.Context,
+	_ types.DocRefKey,
+	_ database.ChangeInfoQuery,
+) ([]*database.ChangeInfo, error) {
+	panic("not implemented")
+}
+
+// FindDistinctActorIDsOfDoc returns the distinct actor IDs of the stored
+// changes of the document.
+func (c *Client) FindDistinctActorIDsOfDoc(
+	_ context.Context,
+	_ types.DocRefKey,
+) ([]types.ID, error) {
+	panic("not implemented")
+}
