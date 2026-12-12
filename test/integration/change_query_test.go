@@ -35,6 +35,7 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
+	"github.com/yorkie-team/yorkie/server/revisions"
 	"github.com/yorkie-team/yorkie/test/helper"
 )
 
@@ -463,6 +464,68 @@ func TestChangeQuery(t *testing.T) {
 			}
 		}
 		assert.True(t, found)
+	})
+
+	t.Run("revision anchor lists the changes made after the revision", func(t *testing.T) {
+		ctx := context.Background()
+		dAgent, dAlice := writeInterleaved(t, ctx)
+		defer func() {
+			assert.NoError(t, agent.Detach(ctx, dAgent))
+			assert.NoError(t, alice.Detach(ctx, dAlice))
+		}()
+
+		// 1. Take a revision before the agent runs.
+		be := defaultServer.Backend()
+		project, err := defaultServer.DefaultProject(ctx)
+		require.NoError(t, err)
+		docInfo, err := be.DB.FindDocInfoByKey(ctx, project.ID, dAgent.Key())
+		require.NoError(t, err)
+		rev, err := revisions.Create(ctx, be, docInfo.RefKey(), "before agent", "")
+		require.NoError(t, err)
+		require.Positive(t, rev.ServerSeq)
+
+		before, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
+			IsForward: true,
+		})
+		require.NoError(t, err)
+
+		// 2. The agent edits twice, alice once.
+		require.NoError(t, agent.Sync(ctx))
+		require.NoError(t, dAgent.Update(func(r *json.Object, p *presence.Presence) error {
+			r.GetText("text").Edit(0, 0, "1")
+			return nil
+		}))
+		require.NoError(t, dAgent.Update(func(r *json.Object, p *presence.Presence) error {
+			r.GetText("text").Edit(0, 0, "2")
+			return nil
+		}))
+		require.NoError(t, agent.Sync(ctx))
+		require.NoError(t, dAlice.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetString("title", "final")
+			return nil
+		}))
+		require.NoError(t, alice.Sync(ctx))
+
+		// 3. The revision is the anchor: exactly the three new changes.
+		page, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
+			PreviousSeq:   rev.ServerSeq,
+			IsForward:     true,
+			ExpectedEpoch: &rev.Epoch,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Digests, 3)
+		for _, d := range page.Digests {
+			assert.Greater(t, d.ServerSeq, rev.ServerSeq)
+		}
+		assert.Equal(t, changeQueryAgentKey, page.Digests[0].ClientKey)
+		assert.Equal(t, changeQueryAgentKey, page.Digests[1].ClientKey)
+		assert.Equal(t, changeQueryUserKey, page.Digests[2].ClientKey)
+		assert.Equal(t, rev.Epoch, page.History.Epoch)
+
+		// 4. Every change listed before the revision is at or below its seq.
+		for _, d := range before.Digests {
+			assert.LessOrEqual(t, d.ServerSeq, rev.ServerSeq)
+		}
 	})
 }
 

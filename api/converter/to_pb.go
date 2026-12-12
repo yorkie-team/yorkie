@@ -877,6 +877,8 @@ func ToRevisionSummary(revision *types.RevisionSummary) *api.RevisionSummary {
 		Description: revision.Description,
 		Snapshot:    revision.Snapshot,
 		CreatedAt:   timestamppb.New(revision.CreatedAt),
+		ServerSeq:   revision.ServerSeq,
+		Epoch:       revision.Epoch,
 	}
 }
 

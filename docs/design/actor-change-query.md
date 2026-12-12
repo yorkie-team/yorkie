@@ -49,8 +49,9 @@ The server already holds most of what this needs, but nothing exposes it:
 
 - List a document's changes filtered by one or more actors or client keys,
   forward or backward from an anchor, paginated, with cheap metadata only.
-- Resolve each actor to the client key it belongs to, so an app that uses keys
-  such as `agent:summarizer` or `user:42` can map changes to agents and people.
+- Resolve each actor to the client key it belongs to, so an app that gives
+  each agent a fixed key such as `agent:summarizer` and each person an opaque
+  key it maps to the user can map changes to agents and people.
 - Never return a silently shorter history: anchors carry an epoch, and a
   request whose epoch is gone fails.
 - Later phase: per-change touched paths with before/after values, computed on
@@ -210,14 +211,21 @@ flagged too.
 
 **Auth.** Unchanged: the Member role, or a project secret key, which counts as
 Admin. This is the first admin RPC that returns client keys, so Members can
-now see which keys edited a document. Keys are identifiers, not secrets, but
-apps that put personal data in keys (`user:<email>`) should prefer opaque IDs.
+now see which keys edited a document. Keys for people should be opaque
+random values the app maps to users, never derived from user IDs or emails:
+anyone who can guess a key can activate a client with it and be counted as
+that user, and Members would otherwise read personal data from the keys.
 
 ### Agent review flow
 
 1. Before the agent runs, the reviewer backend calls `ListChanges(document_key,
    page_size = 1, view = DIGEST)` and stores the anchor
-   `(history.epoch, history.last_seq)`.
+   `(history.epoch, history.last_seq)`. A revision taken before the run works
+   as the anchor too: `(RevisionSummary.epoch, RevisionSummary.server_seq)`,
+   but only when it was taken right before this run (an older revision would
+   also pull in the agent's earlier edits) and `server_seq > 0`. Revisions created before v0.7.32 read
+   `(0, 0)`, which on a never-compacted document would list the whole
+   history; use the backend anchor for them instead.
 2. The agent edits with its own client key, e.g. `agent:summarizer`.
 3. Afterwards the backend calls `ListChanges(document_key, previous_seq =
    anchor.seq, is_forward = true, expected_epoch = anchor.epoch, client_keys =
@@ -240,8 +248,10 @@ apps that put personal data in keys (`user:<email>`) should prefer opaque IDs.
   digest view.
 - Dashboard: an actor filter on the document history view, using the digest
   view so large documents stay cheap.
-- Docs: recommend `agent:<name>` and `user:<id>` client-key prefixes, and state
-  that a key identifies whoever activated with it.
+- Docs: agents that run server-side may use a fixed, app-controlled key per
+  agent, such as `agent:<name>`. Keys for people must be opaque random values
+  the app maps to users; the JS SDK docs warn against deriving keys from user
+  IDs. State that a key identifies whoever activated with it.
 
 ### Phase 2: Change diff
 
@@ -312,7 +322,7 @@ as unknown instead of failing.
 | Actor IDs as `bytes` | Matches `ChangeID.actor_id`; the CLI converts hex |
 | `ChangeView` with `UNSPECIFIED = 0` treated as full | Follows the `_UNSPECIFIED` convention of newer enums while keeping old callers on the full view; changing the zero value later would break the wire format |
 | Time from the ObjectID instead of a new `created_at` | No schema change or backfill; second precision is enough for review |
-| Backend anchor from `ListChanges` instead of a revision | Works with only a secret key; revisions have no `server_seq` today and admins cannot create them |
+| Backend anchor from `ListChanges` as the default | Works with only a secret key, which cannot create revisions; a revision is the alternative anchor when one already marks the start |
 | Diff computed on the server by replay | Only the server has the full log and builds at any `server_seq`; a client only sees state since it attached |
 | Diff per change from before/after values | Avoids porting `OpInfo` exactly and keeps concurrent edits by others out of the actor's diff |
 
@@ -339,8 +349,10 @@ as unknown instead of failing.
   move) and Text, report conflicting paths instead of overwriting later edits,
   and keep Tree out until yorkie-js-sdk#1418, #1420 and #1429 are closed. Never
   apply part of one actor's changes out of order.
-- **Revision anchors.** Record `(epoch, server_seq)` on revisions so apps can
-  ask "since revision R" without a backend anchor.
+- **Revision anchors (implemented).** Each revision records the
+  `(epoch, server_seq)` its snapshot was taken at as
+  `RevisionSummary.epoch/server_seq`, so `ListChanges` from that anchor lists
+  the changes since revision R; revisions created before v0.7.32 carry 0.
 - **Browser access.** A webhook-gated read for in-editor attribution, after
   per-document permissions are designed.
 

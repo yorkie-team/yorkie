@@ -2875,6 +2875,8 @@ func (d *DB) CreateRevisionInfo(
 	label string,
 	description string,
 	snapshot []byte,
+	serverSeq int64,
+	epoch int64,
 ) (*database.RevisionInfo, error) {
 	txn := d.db.Txn(true)
 	defer txn.Abort()
@@ -2888,6 +2890,8 @@ func (d *DB) CreateRevisionInfo(
 		Description: description,
 		Snapshot:    snapshot,
 		CreatedAt:   now,
+		ServerSeq:   serverSeq,
+		Epoch:       epoch,
 	}
 
 	if err := txn.Insert(tblRevisions, revisionInfo); err != nil {

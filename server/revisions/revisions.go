@@ -71,6 +71,8 @@ func Create(
 		label,
 		description,
 		[]byte(snapshot),
+		docInfo.ServerSeq,
+		docInfo.Epoch,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create revision: %w", err)

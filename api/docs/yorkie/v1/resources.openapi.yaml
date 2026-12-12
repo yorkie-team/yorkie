@@ -2152,6 +2152,13 @@ components:
           description: ""
           title: description
           type: string
+        epoch:
+          additionalProperties: false
+          description: ""
+          oneOf:
+          - type: string
+          - type: number
+          title: epoch
         id:
           additionalProperties: false
           description: ""
@@ -2162,6 +2169,18 @@ components:
           description: ""
           title: label
           type: string
+        serverSeq:
+          additionalProperties: false
+          description: |-
+            server_seq and epoch locate the document state this revision was taken
+             at. Pass them to ListChanges as previous_seq and expected_epoch, with
+             is_forward set, to list the changes made since. Both are 0 for revisions
+             created before v0.7.32; a server_seq of 0 means the revision has no
+             anchor.
+          oneOf:
+          - type: string
+          - type: number
+          title: server_seq
         snapshot:
           additionalProperties: false
           description: ""
