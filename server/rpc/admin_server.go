@@ -31,6 +31,7 @@ import (
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
 	"github.com/yorkie-team/yorkie/internal/version"
 	pkgchannel "github.com/yorkie-team/yorkie/pkg/channel"
+	"github.com/yorkie-team/yorkie/pkg/document/change"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
 	"github.com/yorkie-team/yorkie/pkg/errors"
@@ -1018,33 +1019,91 @@ func (s *adminServer) ListChanges(
 	if err != nil {
 		return nil, err
 	}
-	lastSeq := docInfo.ServerSeq
 
-	from, to := types.GetChangesRange(types.Paging[int64]{
-		Offset:    req.Msg.PreviousSeq,
-		PageSize:  int(req.Msg.PageSize),
-		IsForward: req.Msg.IsForward,
-	}, lastSeq)
+	// Refuse oversized filters before converting them. QueryChanges checks
+	// the same cap for other callers.
+	if n := len(req.Msg.ActorIds) + len(req.Msg.ClientKeys); n > types.MaxChangeQueryFilters {
+		return nil, fmt.Errorf(
+			"list changes: %d filters, at most %d: %w",
+			n, types.MaxChangeQueryFilters, packs.ErrTooManyChangeFilters,
+		)
+	}
 
-	changes, err := packs.FindChanges(
-		ctx,
-		s.backend,
-		docInfo,
-		from,
-		to,
-	)
+	actorIDs, err := converter.FromActorIDs(req.Msg.ActorIds)
+	if err != nil {
+		return nil, err
+	}
+	query := types.ChangeQuery{
+		PreviousSeq: req.Msg.PreviousSeq,
+		PageSize:    int(req.Msg.PageSize),
+		IsForward:   req.Msg.IsForward,
+		ActorIDs:    actorIDs,
+		ClientKeys:  req.Msg.ClientKeys,
+		View:        converter.FromChangeView(req.Msg.View),
+	}
+	if req.Msg.ExpectedEpoch != nil {
+		epoch := req.Msg.ExpectedEpoch.GetValue()
+		query.ExpectedEpoch = &epoch
+	}
+
+	if !query.UsesQueryPath() {
+		lastSeq := docInfo.ServerSeq
+
+		from, to := types.GetChangesRange(types.Paging[int64]{
+			Offset:    req.Msg.PreviousSeq,
+			PageSize:  int(req.Msg.PageSize),
+			IsForward: req.Msg.IsForward,
+		}, lastSeq)
+
+		changes, err := packs.FindChanges(
+			ctx,
+			s.backend,
+			docInfo,
+			from,
+			to,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		pbChanges, err := converter.ToChanges(changes)
+		if err != nil {
+			return nil, err
+		}
+
+		return connect.NewResponse(&api.ListChangesResponse{
+			Changes: pbChanges,
+			History: converter.ToHistoryRange(packs.HistoryRangeOf(docInfo)),
+		}), nil
+	}
+
+	result, err := packs.QueryChanges(ctx, s.backend, project, docInfo, query)
 	if err != nil {
 		return nil, err
 	}
 
-	pbChanges, err := converter.ToChanges(changes)
-	if err != nil {
+	resp := &api.ListChangesResponse{
+		History: converter.ToHistoryRange(result.History),
+		NextSeq: result.NextSeq,
+	}
+	if query.View == types.ChangeViewDigest {
+		resp.Digests = converter.ToChangeDigests(result.Digests)
+		return connect.NewResponse(resp), nil
+	}
+
+	changes := make([]*change.Change, 0, len(result.Infos))
+	for _, info := range result.Infos {
+		c, err := info.ToChange()
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c)
+	}
+	if resp.Changes, err = converter.ToChanges(changes); err != nil {
 		return nil, err
 	}
 
-	return connect.NewResponse(&api.ListChangesResponse{
-		Changes: pbChanges,
-	}), nil
+	return connect.NewResponse(resp), nil
 }
 
 // CreateSchema creates a new schema.

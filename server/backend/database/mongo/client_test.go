@@ -116,6 +116,14 @@ func TestClient(t *testing.T) {
 		testcases.RunFindChangeInfosBetweenServerSeqsTest(t, cli, dummyProjectID)
 	})
 
+	t.Run("RunFindChangeInfosByQueryTest test", func(t *testing.T) {
+		testcases.RunFindChangeInfosByQueryTest(t, cli, dummyProjectID)
+	})
+
+	t.Run("RunFindActorIDsByDocRefKeyTest test", func(t *testing.T) {
+		testcases.RunFindActorIDsByDocRefKeyTest(t, cli, dummyProjectID)
+	})
+
 	t.Run("RunFindLatestChangeInfoTest test", func(t *testing.T) {
 		testcases.RunFindLatestChangeInfoTest(t, cli, dummyProjectID)
 	})

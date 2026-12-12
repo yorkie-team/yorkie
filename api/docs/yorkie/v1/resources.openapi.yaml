@@ -249,6 +249,95 @@ components:
           type: object
       title: Change
       type: object
+    yorkie.v1.ChangeDigest:
+      additionalProperties: false
+      description: ChangeDigest is the metadata of a stored change without its operations.
+      properties:
+        actorId:
+          additionalProperties: false
+          description: ""
+          format: byte
+          title: actor_id
+          type: string
+        clientKey:
+          additionalProperties: false
+          description: |-
+            client_key is the key of the client the actor belongs to, or empty when
+             it is unknown or the change is a system change. A client key identifies
+             whoever activated a client with it, not an authenticated person.
+          title: client_key
+          type: string
+        clientSeq:
+          additionalProperties: false
+          description: ""
+          title: client_seq
+          type: integer
+        compactedBase:
+          additionalProperties: false
+          description: |-
+            compacted_base is true for a system change at server_seq 1 of a
+             compacted document, which is normally the change compaction writes.
+          title: compacted_base
+          type: boolean
+        createdAt:
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+          additionalProperties: false
+          description: ""
+          title: created_at
+          type: object
+        lamport:
+          additionalProperties: false
+          description: ""
+          oneOf:
+          - type: string
+          - type: number
+          title: lamport
+        message:
+          additionalProperties: false
+          description: ""
+          title: message
+          type: string
+        operationCounts:
+          additionalProperties: false
+          description: |-
+            operation_counts counts the change's operations by type. Keys are the
+             Operation body names: set, add, move, remove, edit, style, increase,
+             tree_edit, tree_style and array_set.
+          title: operation_counts
+          type: object
+        serverSeq:
+          additionalProperties: false
+          description: ""
+          oneOf:
+          - type: string
+          - type: number
+          title: server_seq
+        system:
+          additionalProperties: false
+          description: |-
+            system is true when the change is stamped with the initial actor: a
+             server-side write, a revision restore, compaction, or a client that
+             skipped SetActor.
+          title: system
+          type: boolean
+      title: ChangeDigest
+      type: object
+    yorkie.v1.ChangeDigest.OperationCountsEntry:
+      additionalProperties: false
+      description: ""
+      properties:
+        key:
+          additionalProperties: false
+          description: ""
+          title: key
+          type: string
+        value:
+          additionalProperties: false
+          description: ""
+          title: value
+          type: integer
+      title: OperationCountsEntry
+      type: object
     yorkie.v1.ChangeID:
       additionalProperties: false
       description: ""
@@ -612,6 +701,34 @@ components:
           title: value
           type: object
       title: PresencesEntry
+      type: object
+    yorkie.v1.HistoryRange:
+      additionalProperties: false
+      description: |-
+        HistoryRange describes which part of a document's change history is
+         available. server_seq is only meaningful within an epoch.
+      properties:
+        compactedAt:
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+          additionalProperties: false
+          description: compacted_at is unset when the document has never been compacted.
+          title: compacted_at
+          type: object
+        epoch:
+          additionalProperties: false
+          description: ""
+          oneOf:
+          - type: string
+          - type: number
+          title: epoch
+        lastSeq:
+          additionalProperties: false
+          description: ""
+          oneOf:
+          - type: string
+          - type: number
+          title: last_seq
+      title: HistoryRange
       type: object
     yorkie.v1.JSONElement:
       additionalProperties: false

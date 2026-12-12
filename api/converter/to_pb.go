@@ -888,3 +888,38 @@ func ToRevisionSummaries(revisions []*types.RevisionSummary) []*api.RevisionSumm
 	}
 	return pbRevisions
 }
+
+// ToChangeDigests converts the given model to Protobuf format.
+func ToChangeDigests(digests []*types.ChangeDigest) []*api.ChangeDigest {
+	pbDigests := make([]*api.ChangeDigest, 0, len(digests))
+	for _, d := range digests {
+		pbDigest := &api.ChangeDigest{
+			ServerSeq:       d.ServerSeq,
+			ClientSeq:       d.ClientSeq,
+			Lamport:         d.Lamport,
+			ActorId:         d.ActorID.Bytes(),
+			ClientKey:       d.ClientKey,
+			System:          d.System,
+			CompactedBase:   d.CompactedBase,
+			Message:         d.Message,
+			OperationCounts: d.OperationCounts,
+		}
+		if !d.CreatedAt.IsZero() {
+			pbDigest.CreatedAt = timestamppb.New(d.CreatedAt)
+		}
+		pbDigests = append(pbDigests, pbDigest)
+	}
+	return pbDigests
+}
+
+// ToHistoryRange converts the given model to Protobuf format.
+func ToHistoryRange(history types.HistoryRange) *api.HistoryRange {
+	pbHistory := &api.HistoryRange{
+		Epoch:   history.Epoch,
+		LastSeq: history.LastSeq,
+	}
+	if !history.CompactedAt.IsZero() {
+		pbHistory.CompactedAt = timestamppb.New(history.CompactedAt)
+	}
+	return pbHistory
+}

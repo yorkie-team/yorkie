@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-08
+updated: 2026-12-12
 ---
 
 # Tasks Archive
@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 136
+Total archived tasks: 137
 
-## 2026/12 (3 tasks)
+## 2026/12 (4 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Actor change query: filtered change digests on admin ListChanges (2026-12-12) | [20261212-actor-change-query-todo.md](./2026/12/20261212-actor-change-query-todo.md) | [20261212-actor-change-query-lessons.md](./2026/12/20261212-actor-change-query-lessons.md) |
 | Send a failed provider login back to the dashboard (2026-12-07) | [20261207-login-error-redirect-todo.md](./2026/12/20261207-login-error-redirect-todo.md) | [20261207-login-error-redirect-lessons.md](./2026/12/20261207-login-error-redirect-lessons.md) |
 | Sign webhooks with a per-project key (#2216) (2026-12-06) | [20261206-webhook-signing-key-todo.md](./2026/12/20261206-webhook-signing-key-todo.md) | [20261206-webhook-signing-key-lessons.md](./2026/12/20261206-webhook-signing-key-lessons.md) |
 | Name the project, document and client in server logs (2026-12-06) | [20261206-log-request-context-todo.md](./2026/12/20261206-log-request-context-todo.md) | [20261206-log-request-context-lessons.md](./2026/12/20261206-log-request-context-lessons.md) |

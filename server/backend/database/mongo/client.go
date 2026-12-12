@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	gotime "time"
 
@@ -3647,4 +3648,101 @@ func (c *Client) DeleteRevisionInfo(
 	}
 
 	return nil
+}
+
+// FindChangeInfosByQuery returns the stored changes of the document that
+// match the query, sorted by server_seq ascending.
+func (c *Client) FindChangeInfosByQuery(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	query database.ChangeInfoQuery,
+) ([]*database.ChangeInfo, error) {
+	if query.Limit <= 0 {
+		return nil, fmt.Errorf("find changes of %s: limit must be positive: %d", docRefKey, query.Limit)
+	}
+
+	// NOTE: The equality on doc_id and project_id, the optional $in on
+	// actor_id and the range on server_seq are served by the unique indexes
+	// (doc_id, project_id, server_seq) and (doc_id, project_id, actor_id,
+	// server_seq).
+	filter := bson.M{
+		"project_id": docRefKey.ProjectID,
+		"doc_id":     docRefKey.DocID,
+	}
+	if len(query.ActorIDs) > 0 {
+		filter["actor_id"] = bson.M{"$in": query.ActorIDs}
+	}
+
+	sortOrder := 1
+	serverSeq := bson.M{}
+	if query.IsForward {
+		serverSeq["$gt"] = query.PreviousSeq
+	} else {
+		sortOrder = -1
+		if query.PreviousSeq > 0 {
+			serverSeq["$lt"] = query.PreviousSeq
+		}
+	}
+	if query.MaxServerSeq > 0 {
+		serverSeq["$lte"] = query.MaxServerSeq
+	}
+	if len(serverSeq) > 0 {
+		filter["server_seq"] = serverSeq
+	}
+
+	// NOTE: Presence-only changes are never stored in MongoDB. The filter
+	// keeps the semantics identical to the memory backend anyway.
+	if query.SkipPresenceOnly {
+		filter["$or"] = notPresenceOnlyFilter()
+	}
+
+	opts := options.Find().
+		SetSort(bson.D{{Key: "server_seq", Value: sortOrder}}).
+		SetLimit(int64(query.Limit))
+	cursor, err := c.collection(ColChanges).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("find changes of %s: %w", docRefKey, err)
+	}
+
+	var infos []*database.ChangeInfo
+	if err := cursor.All(ctx, &infos); err != nil {
+		return nil, fmt.Errorf("fetch changes of %s: %w", docRefKey, err)
+	}
+
+	if !query.IsForward {
+		slices.Reverse(infos)
+	}
+
+	return infos, nil
+}
+
+// notPresenceOnlyFilter returns the `$or` clause that excludes changes that
+// carry a presence change and no operations.
+func notPresenceOnlyFilter() bson.A {
+	return bson.A{
+		bson.M{"operations.0": bson.M{"$exists": true}},
+		bson.M{"presence_change": nil},
+	}
+}
+
+// FindActorIDsByDocRefKey returns the distinct actor IDs of the stored
+// changes of the document, excluding presence-only changes.
+func (c *Client) FindActorIDsByDocRefKey(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+) ([]types.ID, error) {
+	// NOTE: Presence-only changes are never stored in MongoDB. The filter
+	// keeps the semantics identical to the memory backend anyway.
+	result := c.collection(ColChanges).Distinct(ctx, "actor_id", bson.M{
+		"project_id": docRefKey.ProjectID,
+		"doc_id":     docRefKey.DocID,
+		"$or":        notPresenceOnlyFilter(),
+	})
+
+	var actorIDs []types.ID
+	if err := result.Decode(&actorIDs); err != nil {
+		return nil, fmt.Errorf("find actors of %s: %w", docRefKey, err)
+	}
+
+	return actorIDs, nil
 }

@@ -2009,3 +2009,69 @@ func FromCacheType(pbCacheType api.CacheType) types.CacheType {
 		return types.CacheTypeUnknown
 	}
 }
+
+// FromChangeView converts the given Protobuf formats to model format.
+// CHANGE_VIEW_UNSPECIFIED maps to the full view, as before the view existed.
+func FromChangeView(view api.ChangeView) types.ChangeView {
+	if view == api.ChangeView_CHANGE_VIEW_DIGEST {
+		return types.ChangeViewDigest
+	}
+	return types.ChangeViewFull
+}
+
+// FromChangeDigests converts the given Protobuf formats to model format.
+func FromChangeDigests(pbDigests []*api.ChangeDigest) ([]*types.ChangeDigest, error) {
+	digests := make([]*types.ChangeDigest, 0, len(pbDigests))
+	for _, pbDigest := range pbDigests {
+		actorID, err := time.ActorIDFromBytes(pbDigest.ActorId)
+		if err != nil {
+			return nil, err
+		}
+
+		digest := &types.ChangeDigest{
+			ServerSeq:       pbDigest.ServerSeq,
+			ClientSeq:       pbDigest.ClientSeq,
+			Lamport:         pbDigest.Lamport,
+			ActorID:         actorID,
+			ClientKey:       pbDigest.ClientKey,
+			System:          pbDigest.System,
+			CompactedBase:   pbDigest.CompactedBase,
+			Message:         pbDigest.Message,
+			OperationCounts: pbDigest.OperationCounts,
+		}
+		if pbDigest.CreatedAt != nil {
+			digest.CreatedAt = pbDigest.CreatedAt.AsTime()
+		}
+		digests = append(digests, digest)
+	}
+	return digests, nil
+}
+
+// FromHistoryRange converts the given Protobuf formats to model format.
+func FromHistoryRange(pbHistory *api.HistoryRange) types.HistoryRange {
+	if pbHistory == nil {
+		return types.HistoryRange{}
+	}
+
+	history := types.HistoryRange{
+		Epoch:   pbHistory.Epoch,
+		LastSeq: pbHistory.LastSeq,
+	}
+	if pbHistory.CompactedAt != nil {
+		history.CompactedAt = pbHistory.CompactedAt.AsTime()
+	}
+	return history
+}
+
+// FromActorIDs converts the given Protobuf formats to model format.
+func FromActorIDs(pbActorIDs [][]byte) ([]time.ActorID, error) {
+	actorIDs := make([]time.ActorID, 0, len(pbActorIDs))
+	for _, pbActorID := range pbActorIDs {
+		actorID, err := time.ActorIDFromBytes(pbActorID)
+		if err != nil {
+			return nil, err
+		}
+		actorIDs = append(actorIDs, actorID)
+	}
+	return actorIDs, nil
+}

@@ -27,12 +27,14 @@ import (
 	"connectrpc.com/connect"
 	"go.uber.org/zap"
 	"golang.org/x/net/http2"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/api/types"
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
 	"github.com/yorkie-team/yorkie/api/yorkie/v1/v1connect"
 	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
 	"github.com/yorkie-team/yorkie/pkg/key"
 	"github.com/yorkie-team/yorkie/server/projects"
@@ -459,6 +461,87 @@ func (c *Client) RemoveDocument(
 		}), apiKey, documentKey),
 	)
 	return err
+}
+
+// ListChangeDigestsOptions filters and pages ListChangeDigests.
+type ListChangeDigestsOptions struct {
+	// PreviousSeq is the exclusive anchor of the page. 0 means the first
+	// change when IsForward is true, and the latest change otherwise.
+	PreviousSeq int64
+
+	// PageSize is the maximum number of changes in the page. 0 uses the
+	// server default.
+	PageSize int32
+
+	// IsForward selects the direction of the page.
+	IsForward bool
+
+	// ActorIDs and ClientKeys filter changes by who made them.
+	ActorIDs   []time.ActorID
+	ClientKeys []string
+
+	// ExpectedEpoch, when set, makes the call fail with ErrHistoryCompacted
+	// if the document has been compacted since.
+	ExpectedEpoch *int64
+}
+
+// ChangeDigestPage is one page of ListChangeDigests.
+type ChangeDigestPage struct {
+	// Digests are the matching changes, sorted by server_seq ascending.
+	Digests []*types.ChangeDigest
+
+	// History describes the document's available history.
+	History types.HistoryRange
+
+	// NextSeq is the anchor of the next page in the same direction, or 0
+	// when there are no more changes.
+	NextSeq int64
+}
+
+// ListChangeDigests lists the metadata of a document's changes, filtered by
+// actor or client key. See docs/design/actor-change-query.md.
+func (c *Client) ListChangeDigests(
+	ctx context.Context,
+	projectName string,
+	docKey key.Key,
+	opts ListChangeDigestsOptions,
+) (*ChangeDigestPage, error) {
+	project, err := c.GetProject(ctx, projectName)
+	if err != nil {
+		return nil, err
+	}
+	ctx = projects.With(ctx, project)
+
+	req := &api.ListChangesRequest{
+		DocumentKey: docKey.String(),
+		PreviousSeq: opts.PreviousSeq,
+		PageSize:    opts.PageSize,
+		IsForward:   opts.IsForward,
+		ClientKeys:  opts.ClientKeys,
+		View:        api.ChangeView_CHANGE_VIEW_DIGEST,
+	}
+	for _, actorID := range opts.ActorIDs {
+		req.ActorIds = append(req.ActorIds, actorID.Bytes())
+	}
+	if opts.ExpectedEpoch != nil {
+		req.ExpectedEpoch = wrapperspb.Int64(*opts.ExpectedEpoch)
+	}
+
+	resp, err := c.client.ListChanges(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+
+	digests, err := converter.FromChangeDigests(resp.Msg.Digests)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ChangeDigestPage{
+		Digests: digests,
+		History: converter.FromHistoryRange(resp.Msg.History),
+		NextSeq: resp.Msg.NextSeq,
+	}, nil
 }
 
 // ListChangeSummaries returns the change summaries of the given document.
