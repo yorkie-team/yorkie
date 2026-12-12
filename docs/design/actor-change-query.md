@@ -167,7 +167,8 @@ behavior is kept.
   document's changes (a distinct scan on the actor index), looks each one up
   in `clients` by `(project_id, _id)`, which is the shard key, and keeps those
   whose `key` matches. IDs with no row are stable actors or deleted clients.
-- Presence-only changes are skipped in the digest view on both backends.
+- Presence-only changes are skipped on the query path, in both views, so both
+  backends return the same pages (MongoDB never stores them).
 
 **Client keys in results.** For the actors in a page (at most `page_size`
 distinct values) the server fills `client_key` from a per-request cache:
@@ -205,8 +206,9 @@ Admin.
 
 - Go admin client: `ListChanges` options for actors, client keys, expected
   epoch and view.
-- CLI: `yorkie document changes <doc> --client-key agent:summarizer --after
-  120 --epoch 3 --digest`.
+- CLI: `yorkie document changes <project> <doc> --client-key
+  agent:summarizer --previous-seq 120 --forward --epoch 3`, always in the
+  digest view.
 - Dashboard: an actor filter on the document history view, using the digest
   view so large documents stay cheap.
 - Docs: recommend `agent:<name>` and `user:<id>` client-key prefixes, and state
@@ -267,7 +269,7 @@ as unknown instead of failing.
 | Many session rows per key for agents that reactivate on every run | Resolve keys from the document's distinct actors and look clients up by shard key, so cost follows actors on the document, not sessions in the project |
 | Documents that stay attached are never compacted, so ranges can be long | Limit-based paging with a capped `page_size`; the digest view decodes operations only to count them; the diff range is capped |
 | Replaying large documents for diffs is expensive | Diff is a separate call with a range cap; cache builds by `server_seq` later if needed |
-| Presence-only changes differ between backends | Skip them in the digest view |
+| Presence-only changes differ between backends | Skip them on the query path |
 
 ### Design Decisions
 
