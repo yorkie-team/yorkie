@@ -22,7 +22,7 @@ silently.
 - [x] Integration tests: filters, paging both ways, digests, epoch mismatch
       after compaction, legacy requests unchanged
 - [x] `make verify`, `make test` (MongoDB), self review (max 3 rounds)
-- [ ] PR
+- [x] PR
 
 ## Out of scope
 

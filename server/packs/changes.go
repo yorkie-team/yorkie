@@ -156,9 +156,9 @@ func QueryChanges(
 	if err != nil {
 		return nil, err
 	}
-	if latest.Epoch != docInfo.Epoch {
+	if latest.ID != docInfo.ID || latest.Epoch != docInfo.Epoch {
 		return nil, fmt.Errorf(
-			"query changes of %s: compacted during the query, epoch %d to %d: %w",
+			"query changes of %s: compacted or recreated during the query, epoch %d to %d: %w",
 			docInfo.Key, docInfo.Epoch, latest.Epoch, ErrHistoryCompacted,
 		)
 	}

@@ -357,7 +357,8 @@ message ListChangesResponse {
   // digests is filled only for CHANGE_VIEW_DIGEST.
   repeated ChangeDigest digests = 2;
 
-  // history is set on every response, including unfiltered ones.
+  // history is set on every response, including unfiltered ones, where it
+  // is best-effort: it is not re-checked after the changes are read.
   HistoryRange history = 3;
 
   // next_seq is the anchor for the next page in the same direction: the

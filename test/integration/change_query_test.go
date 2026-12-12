@@ -20,6 +20,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -204,6 +205,26 @@ func TestChangeQuery(t *testing.T) {
 			assert.Zero(t, page.NextSeq)
 			assert.Positive(t, page.History.LastSeq)
 		}
+	})
+
+	t.Run("too many filters are refused", func(t *testing.T) {
+		ctx := context.Background()
+		dAgent, dAlice := writeInterleaved(t, ctx)
+		defer func() {
+			assert.NoError(t, agent.Detach(ctx, dAgent))
+			assert.NoError(t, alice.Detach(ctx, dAlice))
+		}()
+
+		keys := make([]string, types.MaxChangeQueryFilters+1)
+		for i := range keys {
+			keys[i] = fmt.Sprintf("user:%d", i)
+		}
+		_, err := adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
+			IsForward:  true,
+			ClientKeys: keys,
+		})
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+		assert.Equal(t, "ErrTooManyChangeFilters", converter.ErrorCodeOf(err))
 	})
 
 	t.Run("paging forward and backward", func(t *testing.T) {

@@ -151,10 +151,12 @@ carries the document's current `history.epoch` and `last_seq`. When
 `ErrEpochMismatch`). The caller learns the new epoch from a request without
 `expected_epoch`. The same check protects paging: a client passes the epoch of
 the first page with every later page, so a compaction between pages fails
-instead of mixing two numberings. The server also re-reads the epoch after
-the query, bypassing the per-node document cache, and fails the same way if
-a compaction landed in between, so a response never labels new-epoch rows
-with the old epoch.
+instead of mixing two numberings. On the query path the server also
+re-reads the document after the query, bypassing the per-node document
+cache, and fails the same way if a compaction (or a remove and recreate
+under the same key) landed in between, so a query-path response never labels
+new-epoch rows with the old epoch. On the legacy unfiltered path `history`
+is best-effort.
 
 **Paging.** With filters, `expected_epoch` or the digest view, a page is a
 limit query, not a seq range: changes after (or before) `previous_seq`, sorted

@@ -2718,7 +2718,8 @@ type ListChangesResponse struct {
 	Changes []*Change `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
 	// digests is filled only for CHANGE_VIEW_DIGEST.
 	Digests []*ChangeDigest `protobuf:"bytes,2,rep,name=digests,proto3" json:"digests,omitempty"`
-	// history is set on every response, including unfiltered ones.
+	// history is set on every response, including unfiltered ones, where it
+	// is best-effort: it is not re-checked after the changes are read.
 	History *HistoryRange `protobuf:"bytes,3,opt,name=history,proto3" json:"history,omitempty"`
 	// next_seq is the anchor for the next page in the same direction: the
 	// returned server_seq farthest from previous_seq, or 0 when there are no

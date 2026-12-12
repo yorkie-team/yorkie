@@ -176,7 +176,7 @@ func TestQueryChanges(t *testing.T) {
 			ExpectedEpoch: &epoch,
 		})
 		assert.ErrorIs(t, err, packs.ErrHistoryCompacted)
-		assert.Contains(t, err.Error(), "compacted during the query")
+		assert.Contains(t, err.Error(), "compacted or recreated during the query")
 	})
 
 	t.Run("too many filters test", func(t *testing.T) {

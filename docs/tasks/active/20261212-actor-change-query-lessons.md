@@ -52,3 +52,16 @@ Round 2 (one reviewer over the fixes and the full diff):
 - Known limitation, not fixed: `FindActorIDsByDocRefKey` runs the full
   distinct before the 1000-actor cap and can hit MongoDB's 16 MB distinct
   limit on huge documents (an error, not wrong results).
+
+Round 3 (security, operability, docs): no blocking findings; the loop
+stops here.
+
+- Fixed: the post-query re-read also fails when the document was removed
+  and recreated under the same key; `history` on the legacy path is
+  documented as best-effort; the handler's filter cap has an integration
+  test.
+- Known limitation, not fixed: an anchor carries no document identity, so
+  after a remove and recreate with the same key, `expected_epoch = 0` can
+  match the new document and a forward page from an old seq comes back
+  empty. Adding a document ID to `HistoryRange` and the request is the
+  fix if this matters.

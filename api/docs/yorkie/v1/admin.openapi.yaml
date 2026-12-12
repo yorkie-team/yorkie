@@ -2507,7 +2507,9 @@ components:
         history:
           $ref: '#/components/schemas/yorkie.v1.HistoryRange'
           additionalProperties: false
-          description: history is set on every response, including unfiltered ones.
+          description: |-
+            history is set on every response, including unfiltered ones, where it
+             is best-effort: it is not re-checked after the changes are read.
           title: history
           type: object
         nextSeq:
