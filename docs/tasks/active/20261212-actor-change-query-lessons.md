@@ -80,3 +80,8 @@ stops here.
   the old record at seq 1 for the instant between the claim and the
   replacement write; closing it needs a compaction-in-progress marker that
   survives a partial failure, which is out of scope here.
+- Second CodeRabbit pass: the early empty-page return added for the
+  `last_seq` bound skipped the post-query epoch recheck, so a compaction
+  between the read and that return was reported as success. Both paths now
+  call `checkDocUnchanged`. A fix that adds an early return needs the same
+  invariants as the path it short-circuits.

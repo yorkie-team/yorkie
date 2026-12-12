@@ -223,6 +223,35 @@ func TestQueryChanges(t *testing.T) {
 		assert.Empty(t, seqsOf(past))
 	})
 
+	t.Run("compaction before an empty page test", func(t *testing.T) {
+		f := newChangeQueryFixture(t)
+		read := f.docInfo
+		require.NoError(t, f.be.DB.CompactChangeInfos(
+			context.Background(), read, read.ServerSeq, changesBy(t, read, time.InitialActorID, 1),
+		))
+
+		// The anchor is at last_seq, so no rows are read, but the page would
+		// still claim the pre-compaction epoch.
+		_, err := packs.QueryChanges(context.Background(), f.be, f.project, read, types.ChangeQuery{
+			IsForward:     true,
+			PreviousSeq:   read.ServerSeq,
+			ExpectedEpoch: &read.Epoch,
+		})
+		assert.ErrorIs(t, err, packs.ErrHistoryCompacted)
+
+		// Without a compaction the same request is an empty page.
+		latest, err := f.be.DB.FindDocInfoByRefKey(context.Background(), read.RefKey())
+		require.NoError(t, err)
+		result, err := packs.QueryChanges(context.Background(), f.be, f.project, latest, types.ChangeQuery{
+			IsForward:     true,
+			PreviousSeq:   latest.ServerSeq,
+			ExpectedEpoch: &latest.Epoch,
+		})
+		require.NoError(t, err)
+		assert.Empty(t, seqsOf(result))
+		assert.Zero(t, result.NextSeq)
+	})
+
 	t.Run("too many filters test", func(t *testing.T) {
 		f := newChangeQueryFixture(t)
 		keys := make([]string, types.MaxChangeQueryFilters)

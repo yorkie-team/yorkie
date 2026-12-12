@@ -145,6 +145,11 @@ func QueryChanges(
 	// last_seq, and rows a running compaction has not purged yet keep their
 	// larger, old server_seq and fall outside the bound.
 	if docInfo.ServerSeq == 0 || (query.IsForward && query.PreviousSeq >= docInfo.ServerSeq) {
+		// An empty page still claims the reported epoch, so it is rechecked
+		// like any other page.
+		if err := checkDocUnchanged(ctx, be, docInfo); err != nil {
+			return nil, err
+		}
 		return result, nil
 	}
 	resolver := newActorResolver(be, project, query.ClientKeys)
@@ -166,21 +171,8 @@ func QueryChanges(
 		return nil, err
 	}
 
-	// A compaction between reading docInfo and the query renumbers
-	// server_seq, so the rows may belong to a newer epoch than the one this
-	// response reports. Re-read the epoch and fail instead of mislabeling.
-	// FindDocInfoByKey reads MongoDB directly; FindDocInfoByRefKey goes
-	// through the per-node document cache, which can still hold the old
-	// epoch when another node compacted.
-	latest, err := be.DB.FindDocInfoByKey(ctx, docInfo.ProjectID, docInfo.Key)
-	if err != nil {
+	if err := checkDocUnchanged(ctx, be, docInfo); err != nil {
 		return nil, err
-	}
-	if latest.ID != docInfo.ID || latest.Epoch != docInfo.Epoch {
-		return nil, fmt.Errorf(
-			"query changes of %s: compacted or recreated during the query, epoch %d to %d: %w",
-			docInfo.Key, docInfo.Epoch, latest.Epoch, ErrHistoryCompacted,
-		)
 	}
 
 	// The extra row tells whether another page exists. Results are sorted
@@ -212,6 +204,27 @@ func QueryChanges(
 	}
 
 	return result, nil
+}
+
+// checkDocUnchanged fails with ErrHistoryCompacted when the document was
+// compacted, or removed and recreated under the same key, since docInfo was
+// read. A compaction renumbers server_seq, so a page read in between may
+// belong to a newer epoch than the one the response reports.
+// FindDocInfoByKey reads MongoDB directly; FindDocInfoByRefKey goes through
+// the per-node document cache, which can still hold the old epoch when
+// another node compacted.
+func checkDocUnchanged(ctx context.Context, be *backend.Backend, docInfo *database.DocInfo) error {
+	latest, err := be.DB.FindDocInfoByKey(ctx, docInfo.ProjectID, docInfo.Key)
+	if err != nil {
+		return err
+	}
+	if latest.ID != docInfo.ID || latest.Epoch != docInfo.Epoch {
+		return fmt.Errorf(
+			"query changes of %s: compacted or recreated during the query, epoch %d to %d: %w",
+			docInfo.Key, docInfo.Epoch, latest.Epoch, ErrHistoryCompacted,
+		)
+	}
+	return nil
 }
 
 // systemActorID is the actor of changes made without a client actor.
