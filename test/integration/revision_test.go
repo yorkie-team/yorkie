@@ -72,6 +72,8 @@ func TestRevision(t *testing.T) {
 		assert.NotNil(t, revision)
 		assert.Equal(t, "v1.0", revision.Label)
 		assert.Equal(t, "First revision", revision.Description)
+		assert.Equal(t, docInfo.ServerSeq, revision.ServerSeq)
+		assert.Equal(t, docInfo.Epoch, revision.Epoch)
 
 		// 03. Make more changes
 		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
@@ -90,6 +92,10 @@ func TestRevision(t *testing.T) {
 		)
 		assert.NoError(t, err)
 		assert.NotNil(t, revision2)
+		docInfo, err = be.DB.FindDocInfoByKey(ctx, project.ID, doc.Key())
+		assert.NoError(t, err)
+		assert.Equal(t, docInfo.ServerSeq, revision2.ServerSeq)
+		assert.Greater(t, revision2.ServerSeq, revision.ServerSeq)
 
 		// 05. List all revs
 		revs, err := revisions.List(
@@ -113,8 +119,54 @@ func TestRevision(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, revision.ID, foundRev.ID)
 		assert.Equal(t, "v1.0", foundRev.Label)
+		assert.Equal(t, revision.ServerSeq, foundRev.ServerSeq)
+		assert.Equal(t, revision.Epoch, foundRev.Epoch)
 
 		// 07. Clean up
+		assert.NoError(t, c1.Detach(ctx, doc))
+	})
+
+	t.Run("revision records the epoch after compaction test", func(t *testing.T) {
+		ctx := context.Background()
+		doc := document.New(helper.TestKey(t))
+
+		// 01. Edit, detach and compact, so the document moves to epoch 1.
+		assert.NoError(t, c1.Attach(ctx, doc))
+		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetString("k1", "v1")
+			return nil
+		}, "add k1"))
+		assert.NoError(t, c1.Sync(ctx))
+		assert.NoError(t, c1.Detach(ctx, doc))
+		assert.NoError(t, defaultServer.CompactDocument(ctx, doc.Key(), false))
+
+		docInfo, err := be.DB.FindDocInfoByKey(ctx, project.ID, doc.Key())
+		assert.NoError(t, err)
+		assert.Equal(t, int64(1), docInfo.Epoch)
+
+		// 02. Edit again in the new epoch, then take a revision.
+		doc = document.New(doc.Key())
+		assert.NoError(t, c1.Attach(ctx, doc))
+		assert.NoError(t, doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetString("k2", "v2")
+			return nil
+		}, "add k2"))
+		assert.NoError(t, c1.Sync(ctx))
+
+		docInfo, err = be.DB.FindDocInfoByKey(ctx, project.ID, doc.Key())
+		assert.NoError(t, err)
+		revision, err := revisions.Create(
+			ctx,
+			be,
+			types.DocRefKey{ProjectID: project.ID, DocID: docInfo.ID},
+			"after compaction",
+			"",
+		)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(1), revision.Epoch)
+		assert.Equal(t, docInfo.ServerSeq, revision.ServerSeq)
+		assert.Greater(t, revision.ServerSeq, int64(1))
+
 		assert.NoError(t, c1.Detach(ctx, doc))
 	})
 
@@ -325,6 +377,11 @@ func TestRevision(t *testing.T) {
 			if strings.HasPrefix(rev.Label, "snapshot-") {
 				foundAutoRevision = true
 				assert.Contains(t, rev.Description, "Auto created revision")
+				// The revision records the seq its snapshot was taken at.
+				assert.Equal(t, fmt.Sprintf("snapshot-%d", rev.ServerSeq), rev.Label)
+				assert.Positive(t, rev.ServerSeq)
+				assert.LessOrEqual(t, rev.ServerSeq, docInfo.ServerSeq)
+				assert.Equal(t, docInfo.Epoch, rev.Epoch)
 				break
 			}
 		}

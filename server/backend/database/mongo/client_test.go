@@ -232,6 +232,10 @@ func TestClient(t *testing.T) {
 		testcases.RunSnapshotLiveSizeTest(t, cli, dummyProjectID)
 	})
 
+	t.Run("RevisionInfo test", func(t *testing.T) {
+		testcases.RunRevisionInfoTest(t, cli, dummyProjectID)
+	})
+
 	t.Run("UpdateClientInfoAfterPushPull test", func(t *testing.T) {
 		testcases.RunUpdateClientInfoAfterPushPullTest(t, cli, dummyProjectID)
 	})

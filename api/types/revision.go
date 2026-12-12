@@ -40,4 +40,12 @@ type RevisionSummary struct {
 
 	// CreatedAt is the time when this revision was created.
 	CreatedAt time.Time
+
+	// ServerSeq is the server sequence of the document state this revision
+	// was taken at. It is 0 for revisions created before it was recorded.
+	ServerSeq int64
+
+	// Epoch is the document's epoch when this revision was taken. Pass it with
+	// ServerSeq to ListChanges to list the changes made since this revision.
+	Epoch int64
 }

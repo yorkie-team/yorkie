@@ -48,6 +48,14 @@ type RevisionInfo struct {
 
 	// CreatedAt is the time when this revision was created.
 	CreatedAt time.Time `bson:"created_at"`
+
+	// ServerSeq is the server sequence of the document state this revision
+	// was taken at. It is 0 for revisions created before it was recorded.
+	ServerSeq int64 `bson:"server_seq"`
+
+	// Epoch is the document's epoch when this revision was taken. Together
+	// with ServerSeq it anchors a change query "since this revision".
+	Epoch int64 `bson:"epoch"`
 }
 
 // ToTypesRevisionSummary converts database.RevisionSummary to types.RevisionSummary.
@@ -58,6 +66,8 @@ func (r *RevisionInfo) ToTypesRevisionSummary() *types.RevisionSummary {
 		Description: r.Description,
 		Snapshot:    string(r.Snapshot),
 		CreatedAt:   r.CreatedAt,
+		ServerSeq:   r.ServerSeq,
+		Epoch:       r.Epoch,
 	}
 }
 
@@ -75,5 +85,7 @@ func (r *RevisionInfo) DeepCopy() *RevisionInfo {
 		Description: r.Description,
 		Snapshot:    slices.Clone(r.Snapshot),
 		CreatedAt:   r.CreatedAt,
+		ServerSeq:   r.ServerSeq,
+		Epoch:       r.Epoch,
 	}
 }

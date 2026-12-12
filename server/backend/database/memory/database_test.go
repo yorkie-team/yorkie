@@ -188,6 +188,10 @@ func TestDB(t *testing.T) {
 		testcases.RunSnapshotLiveSizeTest(t, db, projectID)
 	})
 
+	t.Run("RevisionInfo test", func(t *testing.T) {
+		testcases.RunRevisionInfoTest(t, db, projectID)
+	})
+
 	t.Run("UpdateClientInfoAfterPushPull test", func(t *testing.T) {
 		testcases.RunUpdateClientInfoAfterPushPullTest(t, db, projectID)
 	})
@@ -461,7 +465,7 @@ func TestFindRevisionInfosByPagingOrder(t *testing.T) {
 	docRefKey := types.DocRefKey{ProjectID: projectID, DocID: types.ID("000000000000000000000abc")}
 	var created []types.ID
 	for i := range 3 {
-		info, err := db.CreateRevisionInfo(ctx, docRefKey, fmt.Sprintf("r%d", i), "", nil)
+		info, err := db.CreateRevisionInfo(ctx, docRefKey, fmt.Sprintf("r%d", i), "", nil, 0, 0)
 		assert.NoError(t, err)
 		created = append(created, info.ID)
 	}

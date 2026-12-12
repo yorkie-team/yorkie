@@ -544,13 +544,16 @@ type Database interface {
 		schema string,
 	) (bool, error)
 
-	// CreateRevisionInfo creates a new revision for the given document.
+	// CreateRevisionInfo creates a new revision for the given document,
+	// taken at serverSeq in the given epoch.
 	CreateRevisionInfo(
 		ctx context.Context,
 		docRefKey types.DocRefKey,
 		label string,
 		description string,
 		snapshot []byte,
+		serverSeq int64,
+		epoch int64,
 	) (*RevisionInfo, error)
 
 	// FindRevisionInfosByPaging returns all revisions for the given document.

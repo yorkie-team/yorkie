@@ -3539,6 +3539,8 @@ func (c *Client) CreateRevisionInfo(
 	label string,
 	description string,
 	snapshot []byte,
+	serverSeq int64,
+	epoch int64,
 ) (*database.RevisionInfo, error) {
 	now := gotime.Now()
 	info := &database.RevisionInfo{
@@ -3549,6 +3551,8 @@ func (c *Client) CreateRevisionInfo(
 		Description: description,
 		Snapshot:    snapshot,
 		CreatedAt:   now,
+		ServerSeq:   serverSeq,
+		Epoch:       epoch,
 	}
 
 	result, err := c.collection(ColRevisions).InsertOne(ctx, bson.M{
@@ -3559,6 +3563,8 @@ func (c *Client) CreateRevisionInfo(
 		"description": info.Description,
 		"snapshot":    info.Snapshot,
 		"created_at":  info.CreatedAt,
+		"server_seq":  info.ServerSeq,
+		"epoch":       info.Epoch,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("insert revision: %w", err)

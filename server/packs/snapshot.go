@@ -458,6 +458,8 @@ func storeRevision(
 		label,
 		description,
 		[]byte(snapshot),
+		doc.Checkpoint().ServerSeq,
+		docInfo.Epoch,
 	); err != nil {
 		return fmt.Errorf("store revision of %s: %w", docRefKey, err)
 	}

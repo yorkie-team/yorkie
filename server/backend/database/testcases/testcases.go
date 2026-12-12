@@ -3780,3 +3780,39 @@ func RunSnapshotLiveSizeTest(t *testing.T, db database.Database, projectID types
 		assert.Equal(t, int64(0), info.LiveSize)
 	})
 }
+
+// RunRevisionInfoTest runs the revision info tests for the given db.
+func RunRevisionInfoTest(t *testing.T, db database.Database, projectID types.ID) {
+	t.Run("revision records its server seq and epoch test", func(t *testing.T) {
+		ctx := context.Background()
+		docRefKey := types.DocRefKey{ProjectID: projectID, DocID: types.NewID()}
+
+		created, err := db.CreateRevisionInfo(ctx, docRefKey, "v1", "desc", []byte(`{}`), 7, 2)
+		require.NoError(t, err)
+		assert.Equal(t, int64(7), created.ServerSeq)
+		assert.Equal(t, int64(2), created.Epoch)
+
+		found, err := db.FindRevisionInfoByID(ctx, created.ID)
+		require.NoError(t, err)
+		assert.Equal(t, int64(7), found.ServerSeq)
+		assert.Equal(t, int64(2), found.Epoch)
+		assert.Equal(t, []byte(`{}`), found.Snapshot)
+
+		summary := found.ToTypesRevisionSummary()
+		assert.Equal(t, int64(7), summary.ServerSeq)
+		assert.Equal(t, int64(2), summary.Epoch)
+
+		for _, includeSnapshot := range []bool{false, true} {
+			infos, err := db.FindRevisionInfosByPaging(
+				ctx,
+				docRefKey,
+				types.Paging[int]{PageSize: 10},
+				includeSnapshot,
+			)
+			require.NoError(t, err)
+			require.Len(t, infos, 1)
+			assert.Equal(t, int64(7), infos[0].ServerSeq)
+			assert.Equal(t, int64(2), infos[0].Epoch)
+		}
+	})
+}
