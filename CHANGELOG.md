@@ -7,6 +7,26 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [v0.7.32] - 2026-12-13
+
+### Added
+
+- List a document's changes by who made them through the admin `ListChanges`
+  by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2448. The
+  request takes `actor_ids`, `client_keys` (resolved to stable and session
+  actors), `expected_epoch` and a digest view that returns each change's
+  sequence, actor, client key, time and operation counts without the
+  operations. Compaction renumbers `server_seq`, so a page is anchored on
+  `(epoch, server_seq)` and fails with `ErrHistoryCompacted` instead of
+  returning a shorter history. A request with none of the new fields is
+  answered as before, plus the document's `history` range. The Go admin
+  client gains `ListChangeDigests` and the CLI `yorkie document changes`.
+- Record the `server_seq` and `epoch` each revision was taken at by
+  @hackerwins in https://github.com/yorkie-team/yorkie/pull/2450, for manual
+  and automatic revisions, and return them on `RevisionSummary` so a revision
+  can anchor a `ListChanges` request. Revisions created earlier read `(0, 0)`,
+  which means no anchor.
+
 ## [v0.7.31] - 2026-12-11
 
 ### Fixed
