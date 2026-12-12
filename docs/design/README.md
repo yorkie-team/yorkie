@@ -13,6 +13,7 @@ New design documents should be based on [TEMPLATE.md](TEMPLATE.md).
 - [Presence](presence.md): Dedicated presence for real-time user tracking
 - [Presenceless Document Option](disable-presence.md): Document-scoped `disable_presence` that permanently turns off presence storage and propagation for documents that never use it
 - [Presence Patch](presence-patch.md): Clients send only the changed top-level presence keys; the server folds them into a full put before storing, so every pulled presence change stays a put
+- [Actor Change Query](actor-change-query.md): Admin `ListChanges` filters by actor or client key, anchored on `(epoch, server_seq)`, with a summary view and a later server-side per-change diff
 
 ### CRDT
 
