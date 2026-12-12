@@ -18,9 +18,16 @@ package packs
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/yorkie-team/yorkie/api/types"
+	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/errors"
 	"github.com/yorkie-team/yorkie/server/backend"
 	"github.com/yorkie-team/yorkie/server/backend/database"
@@ -86,5 +93,267 @@ func QueryChanges(
 	docInfo *database.DocInfo,
 	query types.ChangeQuery,
 ) (*ChangeQueryResult, error) {
-	panic("not implemented")
+	if query.ExpectedEpoch != nil && *query.ExpectedEpoch != docInfo.Epoch {
+		return nil, fmt.Errorf(
+			"query changes of %s: expected epoch %d, current epoch %d: %w",
+			docInfo.Key, *query.ExpectedEpoch, docInfo.Epoch, ErrHistoryCompacted,
+		)
+	}
+
+	pageSize := query.PageSize
+	if pageSize <= 0 {
+		pageSize = types.DefaultChangeQueryPageSize
+	}
+	if pageSize > types.MaxChangeQueryPageSize {
+		pageSize = types.MaxChangeQueryPageSize
+	}
+
+	result := &ChangeQueryResult{History: HistoryRangeOf(docInfo)}
+	resolver := newActorResolver(be, project, query.ClientKeys)
+
+	actorIDs, err := resolver.resolveFilter(ctx, docInfo.RefKey(), query)
+	if err != nil {
+		return nil, err
+	}
+	if len(query.ActorIDs) > 0 || len(query.ClientKeys) > 0 {
+		// Filters were given: an empty actor set matches nothing, not any
+		// actor.
+		if len(actorIDs) == 0 {
+			return result, nil
+		}
+	}
+
+	infos, err := be.DB.FindChangeInfosByQuery(ctx, docInfo.RefKey(), database.ChangeInfoQuery{
+		ActorIDs:         actorIDs,
+		PreviousSeq:      query.PreviousSeq,
+		IsForward:        query.IsForward,
+		Limit:            pageSize + 1,
+		SkipPresenceOnly: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// The extra row tells whether another page exists. Results are sorted
+	// by server_seq ascending, so a backward page drops its first row, the
+	// one farthest from the anchor.
+	hasMore := len(infos) > pageSize
+	if hasMore {
+		if query.IsForward {
+			infos = infos[:pageSize]
+			result.NextSeq = infos[len(infos)-1].ServerSeq
+		} else {
+			infos = infos[len(infos)-pageSize:]
+			result.NextSeq = infos[0].ServerSeq
+		}
+	}
+
+	if query.View != types.ChangeViewDigest {
+		result.Infos = infos
+		return result, nil
+	}
+
+	result.Digests = make([]*types.ChangeDigest, 0, len(infos))
+	for _, info := range infos {
+		digest, err := resolver.digestOf(ctx, docInfo, info)
+		if err != nil {
+			return nil, err
+		}
+		result.Digests = append(result.Digests, digest)
+	}
+
+	return result, nil
+}
+
+// systemActorID is the actor of changes made without a client actor.
+var systemActorID = types.IDFromActorID(time.InitialActorID)
+
+// actorResolver maps actors to client keys within one change query. It
+// caches every lookup, including misses, so each actor is resolved once.
+type actorResolver struct {
+	be        *backend.Backend
+	projectID types.ID
+
+	// keys are the requested client keys.
+	keys map[string]bool
+
+	// clientKeys caches actor -> client key. An empty key means the actor
+	// has no client row and is not the stable actor of a requested key.
+	clientKeys map[types.ID]string
+}
+
+func newActorResolver(
+	be *backend.Backend,
+	project *types.Project,
+	clientKeys []string,
+) *actorResolver {
+	r := &actorResolver{
+		be:         be,
+		projectID:  project.ID,
+		keys:       make(map[string]bool, len(clientKeys)),
+		clientKeys: make(map[types.ID]string),
+	}
+
+	// Stable actors are derived from the key, so requested keys resolve
+	// without a lookup. Unrequested stable actors cannot be reversed.
+	for _, key := range clientKeys {
+		r.keys[key] = true
+		r.clientKeys[types.DeriveActorID(project.ID, key)] = key
+	}
+
+	return r
+}
+
+// resolveFilter returns the actor set of the query's filters: the given
+// actors, the stable actors of the client keys, and the session actors of
+// the document whose client has one of the client keys.
+func (r *actorResolver) resolveFilter(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	query types.ChangeQuery,
+) ([]types.ID, error) {
+	seen := make(map[types.ID]bool)
+	var actorIDs []types.ID
+	add := func(id types.ID) {
+		if !seen[id] {
+			seen[id] = true
+			actorIDs = append(actorIDs, id)
+		}
+	}
+
+	for _, actorID := range query.ActorIDs {
+		add(types.IDFromActorID(actorID))
+	}
+	if len(query.ClientKeys) == 0 {
+		return actorIDs, nil
+	}
+
+	for _, key := range query.ClientKeys {
+		add(types.DeriveActorID(r.projectID, key))
+	}
+
+	docActors, err := r.be.DB.FindDistinctActorIDsOfDoc(ctx, docRefKey)
+	if err != nil {
+		return nil, err
+	}
+	for _, actor := range docActors {
+		if actor == systemActorID {
+			continue
+		}
+		key, err := r.clientKeyOf(ctx, actor)
+		if err != nil {
+			return nil, err
+		}
+		if r.keys[key] {
+			add(actor)
+		}
+	}
+
+	return actorIDs, nil
+}
+
+// clientKeyOf returns the client key of the given actor, or "" when the
+// actor has no client row and is not a requested stable actor.
+func (r *actorResolver) clientKeyOf(ctx context.Context, actor types.ID) (string, error) {
+	if key, ok := r.clientKeys[actor]; ok {
+		return key, nil
+	}
+
+	key := ""
+	clientInfo, err := r.be.DB.FindClientInfoByRefKey(ctx, types.ClientRefKey{
+		ProjectID: r.projectID,
+		ClientID:  actor,
+	})
+	if err == nil {
+		key = clientInfo.Key
+	} else if !stderrors.Is(err, database.ErrClientNotFound) {
+		return "", err
+	}
+
+	r.clientKeys[actor] = key
+	return key, nil
+}
+
+// digestOf builds the digest of the given change.
+func (r *actorResolver) digestOf(
+	ctx context.Context,
+	docInfo *database.DocInfo,
+	info *database.ChangeInfo,
+) (*types.ChangeDigest, error) {
+	actorID, err := info.ActorID.ToActorID()
+	if err != nil {
+		return nil, err
+	}
+
+	counts, err := operationCountsOf(info.Operations)
+	if err != nil {
+		return nil, err
+	}
+
+	digest := &types.ChangeDigest{
+		ServerSeq:       info.ServerSeq,
+		ClientSeq:       info.ClientSeq,
+		Lamport:         info.Lamport,
+		ActorID:         actorID,
+		System:          actorID == time.InitialActorID,
+		Message:         info.Message,
+		OperationCounts: counts,
+	}
+
+	// The compacted base keeps the _id of the change it replaced, so its
+	// ObjectID time is not when it was written.
+	digest.CompactedBase = digest.System &&
+		info.ServerSeq == change.InitialServerSeq+1 &&
+		!docInfo.CompactedAt.IsZero()
+	if digest.CompactedBase {
+		digest.CreatedAt = docInfo.CompactedAt
+	} else if oid, err := bson.ObjectIDFromHex(info.ID.String()); err == nil {
+		digest.CreatedAt = oid.Timestamp()
+	}
+
+	if !digest.System {
+		if digest.ClientKey, err = r.clientKeyOf(ctx, info.ActorID); err != nil {
+			return nil, err
+		}
+	}
+
+	return digest, nil
+}
+
+// operationCountsOf counts the given encoded operations by type without
+// building CRDT objects.
+func operationCountsOf(encoded [][]byte) (map[string]int32, error) {
+	counts := make(map[string]int32)
+	for _, bytesOp := range encoded {
+		pbOp := api.Operation{}
+		if err := proto.Unmarshal(bytesOp, &pbOp); err != nil {
+			return nil, fmt.Errorf("count operations: %w", database.ErrDecodeOperationFailed)
+		}
+
+		switch pbOp.Body.(type) {
+		case *api.Operation_Set_:
+			counts["set"]++
+		case *api.Operation_Add_:
+			counts["add"]++
+		case *api.Operation_Move_:
+			counts["move"]++
+		case *api.Operation_Remove_:
+			counts["remove"]++
+		case *api.Operation_Edit_:
+			counts["edit"]++
+		case *api.Operation_Style_:
+			counts["style"]++
+		case *api.Operation_Increase_:
+			counts["increase"]++
+		case *api.Operation_TreeEdit_:
+			counts["tree_edit"]++
+		case *api.Operation_TreeStyle_:
+			counts["tree_style"]++
+		case *api.Operation_ArraySet_:
+			counts["array_set"]++
+		default:
+			counts["unknown"]++
+		}
+	}
+	return counts, nil
 }
