@@ -21,6 +21,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	gotime "time"
 
@@ -3027,17 +3028,103 @@ func (d *DB) DeleteRevisionInfo(
 // match the query, sorted by server_seq ascending.
 func (d *DB) FindChangeInfosByQuery(
 	_ context.Context,
-	_ types.DocRefKey,
-	_ database.ChangeInfoQuery,
+	docRefKey types.DocRefKey,
+	query database.ChangeInfoQuery,
 ) ([]*database.ChangeInfo, error) {
-	panic("not implemented")
+	if query.Limit <= 0 {
+		return nil, fmt.Errorf("find changes of %s: limit must be positive: %d", docRefKey, query.Limit)
+	}
+
+	txn := d.db.Txn(false)
+	defer txn.Abort()
+
+	var iterator memdb.ResultIterator
+	var err error
+	if query.IsForward {
+		iterator, err = txn.LowerBound(
+			tblChanges,
+			"doc_id_server_seq",
+			docRefKey.DocID.String(),
+			query.PreviousSeq+1,
+		)
+	} else {
+		upper := int64(math.MaxInt64)
+		if query.PreviousSeq > 0 {
+			upper = query.PreviousSeq - 1
+		}
+		iterator, err = txn.ReverseLowerBound(
+			tblChanges,
+			"doc_id_server_seq",
+			docRefKey.DocID.String(),
+			upper,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find changes of %s: %w", docRefKey, err)
+	}
+
+	var actors map[types.ID]struct{}
+	if len(query.ActorIDs) > 0 {
+		actors = make(map[types.ID]struct{}, len(query.ActorIDs))
+		for _, id := range query.ActorIDs {
+			actors[id] = struct{}{}
+		}
+	}
+
+	var infos []*database.ChangeInfo
+	for raw := iterator.Next(); raw != nil && len(infos) < query.Limit; raw = iterator.Next() {
+		info := raw.(*database.ChangeInfo)
+		if info.DocID != docRefKey.DocID {
+			break
+		}
+		if info.ProjectID != docRefKey.ProjectID {
+			continue
+		}
+		if actors != nil {
+			if _, ok := actors[info.ActorID]; !ok {
+				continue
+			}
+		}
+		if query.SkipPresenceOnly && info.PresenceOnly() {
+			continue
+		}
+		infos = append(infos, info.DeepCopy())
+	}
+
+	if !query.IsForward {
+		slices.Reverse(infos)
+	}
+
+	return infos, nil
 }
 
 // FindDistinctActorIDsOfDoc returns the distinct actor IDs of the stored
 // changes of the document.
 func (d *DB) FindDistinctActorIDsOfDoc(
 	_ context.Context,
-	_ types.DocRefKey,
+	docRefKey types.DocRefKey,
 ) ([]types.ID, error) {
-	panic("not implemented")
+	txn := d.db.Txn(false)
+	defer txn.Abort()
+
+	iterator, err := txn.Get(tblChanges, "doc_id", docRefKey.DocID.String())
+	if err != nil {
+		return nil, fmt.Errorf("find actors of %s: %w", docRefKey, err)
+	}
+
+	seen := make(map[types.ID]struct{})
+	var actorIDs []types.ID
+	for raw := iterator.Next(); raw != nil; raw = iterator.Next() {
+		info := raw.(*database.ChangeInfo)
+		if info.ProjectID != docRefKey.ProjectID {
+			continue
+		}
+		if _, ok := seen[info.ActorID]; ok {
+			continue
+		}
+		seen[info.ActorID] = struct{}{}
+		actorIDs = append(actorIDs, info.ActorID)
+	}
+
+	return actorIDs, nil
 }

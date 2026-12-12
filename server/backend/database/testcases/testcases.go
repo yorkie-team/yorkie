@@ -1213,6 +1213,259 @@ func RunFindChangeInfosBetweenServerSeqsTest(
 	})
 }
 
+// RunFindChangeInfosByQueryTest runs the FindChangeInfosByQuery tests for the given db.
+func RunFindChangeInfosByQueryTest(
+	t *testing.T,
+	db database.Database,
+	projectID types.ID,
+) {
+	ctx := context.Background()
+
+	// 01. Store 10 changes written by two actors in turn: actor A writes the
+	// odd server_seqs and actor B writes the even ones.
+	refKey, actorA, actorB := storeInterleavedChanges(t, db, projectID, 10)
+
+	query := func(q database.ChangeInfoQuery) []int64 {
+		infos, err := db.FindChangeInfosByQuery(ctx, refKey, q)
+		assert.NoError(t, err)
+		return serverSeqsOf(infos)
+	}
+
+	t.Run("forward without filter test", func(t *testing.T) {
+		assert.Equal(t, []int64{1, 2, 3}, query(database.ChangeInfoQuery{
+			PreviousSeq: 0, IsForward: true, Limit: 3,
+		}))
+		assert.Equal(t, []int64{5, 6, 7}, query(database.ChangeInfoQuery{
+			PreviousSeq: 4, IsForward: true, Limit: 3,
+		}))
+		assert.Equal(t, []int64{9, 10}, query(database.ChangeInfoQuery{
+			PreviousSeq: 8, IsForward: true, Limit: 5,
+		}))
+		assert.Empty(t, query(database.ChangeInfoQuery{
+			PreviousSeq: 10, IsForward: true, Limit: 5,
+		}))
+	})
+
+	t.Run("backward without filter returns ascending results test", func(t *testing.T) {
+		assert.Equal(t, []int64{8, 9, 10}, query(database.ChangeInfoQuery{
+			PreviousSeq: 0, IsForward: false, Limit: 3,
+		}))
+		assert.Equal(t, []int64{2, 3, 4}, query(database.ChangeInfoQuery{
+			PreviousSeq: 5, IsForward: false, Limit: 3,
+		}))
+		assert.Equal(t, []int64{1, 2}, query(database.ChangeInfoQuery{
+			PreviousSeq: 3, IsForward: false, Limit: 5,
+		}))
+		assert.Empty(t, query(database.ChangeInfoQuery{
+			PreviousSeq: 1, IsForward: false, Limit: 5,
+		}))
+	})
+
+	t.Run("actor filter test", func(t *testing.T) {
+		infos, err := db.FindChangeInfosByQuery(ctx, refKey, database.ChangeInfoQuery{
+			ActorIDs: []types.ID{actorA}, IsForward: true, Limit: 3,
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, []int64{1, 3, 5}, serverSeqsOf(infos))
+		for _, info := range infos {
+			assert.Equal(t, actorA, info.ActorID)
+		}
+
+		assert.Equal(t, []int64{4, 6}, query(database.ChangeInfoQuery{
+			ActorIDs: []types.ID{actorB}, PreviousSeq: 3, IsForward: true, Limit: 2,
+		}))
+		assert.Equal(t, []int64{8, 10}, query(database.ChangeInfoQuery{
+			ActorIDs: []types.ID{actorB}, PreviousSeq: 0, IsForward: false, Limit: 2,
+		}))
+		assert.Equal(t, []int64{2, 4, 6}, query(database.ChangeInfoQuery{
+			ActorIDs: []types.ID{actorB}, PreviousSeq: 7, IsForward: false, Limit: 10,
+		}))
+		assert.Equal(t, []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, query(database.ChangeInfoQuery{
+			ActorIDs: []types.ID{actorA, actorB}, IsForward: true, Limit: 100,
+		}))
+		assert.Empty(t, query(database.ChangeInfoQuery{
+			ActorIDs: []types.ID{"000000000000000000000000"}, IsForward: true, Limit: 100,
+		}))
+	})
+
+	t.Run("non-positive limit test", func(t *testing.T) {
+		_, err := db.FindChangeInfosByQuery(ctx, refKey, database.ChangeInfoQuery{IsForward: true})
+		assert.Error(t, err)
+		_, err = db.FindChangeInfosByQuery(ctx, refKey, database.ChangeInfoQuery{Limit: -1})
+		assert.Error(t, err)
+	})
+
+	t.Run("skip presence-only changes test", func(t *testing.T) {
+		docKey := key.Key(fmt.Sprintf("tests$%s", t.Name()))
+		clientInfo, err := db.ActivateClient(ctx, projectID, t.Name(), map[string]string{"userID": t.Name()})
+		assert.NoError(t, err)
+		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		assert.NoError(t, err)
+		prRefKey := docInfo.RefKey()
+
+		bytesID, _ := clientInfo.ID.Bytes()
+		actorID, _ := time.ActorIDFromBytes(bytesID)
+		doc := document.New(docKey)
+		doc.SetActor(actorID)
+
+		// server_seq 1: operation, 2: presence only, 3: operation,
+		// 4: presence only, 5: operation with presence.
+		updates := []func(root *json.Object, p *presence.Presence) error{
+			func(root *json.Object, p *presence.Presence) error {
+				root.SetInteger("k", 1)
+				return nil
+			},
+			func(root *json.Object, p *presence.Presence) error {
+				p.Set("key", "val1")
+				return nil
+			},
+			func(root *json.Object, p *presence.Presence) error {
+				root.SetInteger("k", 3)
+				return nil
+			},
+			func(root *json.Object, p *presence.Presence) error {
+				p.Set("key", "val2")
+				return nil
+			},
+			func(root *json.Object, p *presence.Presence) error {
+				root.SetInteger("k", 5)
+				p.Set("key", "val3")
+				return nil
+			},
+		}
+		for _, update := range updates {
+			storeLatestChange(t, db, prRefKey, doc, update)
+		}
+
+		infos, err := db.FindChangeInfosByQuery(ctx, prRefKey, database.ChangeInfoQuery{
+			IsForward: true, Limit: 10, SkipPresenceOnly: true,
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, []int64{1, 3, 5}, serverSeqsOf(infos))
+		for _, info := range infos {
+			assert.False(t, info.PresenceOnly())
+		}
+
+		assert.Equal(t, []int64{3, 5}, serverSeqsOf(mustFindChangeInfos(t, db, prRefKey, database.ChangeInfoQuery{
+			IsForward: false, Limit: 2, SkipPresenceOnly: true,
+		})))
+		assert.Equal(t, []int64{1}, serverSeqsOf(mustFindChangeInfos(t, db, prRefKey, database.ChangeInfoQuery{
+			PreviousSeq: 3, IsForward: false, Limit: 2, SkipPresenceOnly: true,
+		})))
+	})
+}
+
+// RunFindDistinctActorIDsOfDocTest runs the FindDistinctActorIDsOfDoc tests for the given db.
+func RunFindDistinctActorIDsOfDocTest(
+	t *testing.T,
+	db database.Database,
+	projectID types.ID,
+) {
+	ctx := context.Background()
+
+	t.Run("distinct actors of interleaved changes test", func(t *testing.T) {
+		refKey, actorA, actorB := storeInterleavedChanges(t, db, projectID, 6)
+
+		actorIDs, err := db.FindDistinctActorIDsOfDoc(ctx, refKey)
+		assert.NoError(t, err)
+		assert.ElementsMatch(t, []types.ID{actorA, actorB}, actorIDs)
+	})
+
+	t.Run("document without changes test", func(t *testing.T) {
+		docKey := key.Key(fmt.Sprintf("tests$%s", t.Name()))
+		clientInfo, err := db.ActivateClient(ctx, projectID, t.Name(), map[string]string{"userID": t.Name()})
+		assert.NoError(t, err)
+		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		assert.NoError(t, err)
+
+		actorIDs, err := db.FindDistinctActorIDsOfDoc(ctx, docInfo.RefKey())
+		assert.NoError(t, err)
+		assert.Empty(t, actorIDs)
+	})
+}
+
+// storeInterleavedChanges creates a document and stores n changes written by
+// two actors in turn. The first actor writes the odd server_seqs.
+func storeInterleavedChanges(
+	t *testing.T,
+	db database.Database,
+	projectID types.ID,
+	n int,
+) (types.DocRefKey, types.ID, types.ID) {
+	ctx := context.Background()
+	docKey := key.Key(fmt.Sprintf("tests$%s", t.Name()))
+
+	var clientIDs []types.ID
+	var docs []*document.Document
+	var refKey types.DocRefKey
+	for i := range 2 {
+		clientKey := fmt.Sprintf("%s-%d", t.Name(), i)
+		clientInfo, err := db.ActivateClient(ctx, projectID, clientKey, map[string]string{"userID": clientKey})
+		assert.NoError(t, err)
+		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		assert.NoError(t, err)
+		refKey = docInfo.RefKey()
+
+		bytesID, _ := clientInfo.ID.Bytes()
+		actorID, _ := time.ActorIDFromBytes(bytesID)
+		doc := document.New(docKey)
+		doc.SetActor(actorID)
+
+		clientIDs = append(clientIDs, clientInfo.ID)
+		docs = append(docs, doc)
+	}
+
+	for idx := range n {
+		storeLatestChange(t, db, refKey, docs[idx%2], func(root *json.Object, p *presence.Presence) error {
+			root.SetInteger("k", idx)
+			return nil
+		})
+	}
+
+	return refKey, clientIDs[0], clientIDs[1]
+}
+
+// storeLatestChange applies the update to the document and stores only the
+// change it created.
+func storeLatestChange(
+	t *testing.T,
+	db database.Database,
+	refKey types.DocRefKey,
+	doc *document.Document,
+	update func(root *json.Object, p *presence.Presence) error,
+) {
+	assert.NoError(t, doc.Update(update))
+	pack := doc.CreateChangePack()
+	latest := pack.Changes[len(pack.Changes)-1:]
+	_, _, err := db.CreateChangeInfos(
+		context.Background(),
+		refKey,
+		pack.Checkpoint,
+		toChangeInfos(t, refKey, latest),
+		false,
+	)
+	assert.NoError(t, err)
+}
+
+func mustFindChangeInfos(
+	t *testing.T,
+	db database.Database,
+	refKey types.DocRefKey,
+	query database.ChangeInfoQuery,
+) []*database.ChangeInfo {
+	infos, err := db.FindChangeInfosByQuery(context.Background(), refKey, query)
+	assert.NoError(t, err)
+	return infos
+}
+
+func serverSeqsOf(infos []*database.ChangeInfo) []int64 {
+	seqs := make([]int64, 0, len(infos))
+	for _, info := range infos {
+		seqs = append(seqs, info.ServerSeq)
+	}
+	return seqs
+}
+
 // RunFindLatestChangeInfoTest runs the FindLatestChangeInfoByActor test for the given db.
 func RunFindLatestChangeInfoTest(t *testing.T,
 	db database.Database,

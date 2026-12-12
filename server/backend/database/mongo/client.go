@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	gotime "time"
 
@@ -3652,18 +3653,80 @@ func (c *Client) DeleteRevisionInfo(
 // FindChangeInfosByQuery returns the stored changes of the document that
 // match the query, sorted by server_seq ascending.
 func (c *Client) FindChangeInfosByQuery(
-	_ context.Context,
-	_ types.DocRefKey,
-	_ database.ChangeInfoQuery,
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	query database.ChangeInfoQuery,
 ) ([]*database.ChangeInfo, error) {
-	panic("not implemented")
+	if query.Limit <= 0 {
+		return nil, fmt.Errorf("find changes of %s: limit must be positive: %d", docRefKey, query.Limit)
+	}
+
+	// NOTE: The equality on doc_id and project_id, the optional $in on
+	// actor_id and the range on server_seq are served by the unique indexes
+	// (doc_id, project_id, server_seq) and (doc_id, project_id, actor_id,
+	// server_seq).
+	filter := bson.M{
+		"project_id": docRefKey.ProjectID,
+		"doc_id":     docRefKey.DocID,
+	}
+	if len(query.ActorIDs) > 0 {
+		filter["actor_id"] = bson.M{"$in": query.ActorIDs}
+	}
+
+	sortOrder := 1
+	if query.IsForward {
+		filter["server_seq"] = bson.M{"$gt": query.PreviousSeq}
+	} else {
+		sortOrder = -1
+		if query.PreviousSeq > 0 {
+			filter["server_seq"] = bson.M{"$lt": query.PreviousSeq}
+		}
+	}
+
+	// NOTE: Presence-only changes are never stored in MongoDB. The filter
+	// keeps the semantics identical to the memory backend anyway.
+	if query.SkipPresenceOnly {
+		filter["$or"] = bson.A{
+			bson.M{"operations.0": bson.M{"$exists": true}},
+			bson.M{"presence_change": nil},
+		}
+	}
+
+	opts := options.Find().
+		SetSort(bson.D{{Key: "server_seq", Value: sortOrder}}).
+		SetLimit(int64(query.Limit))
+	cursor, err := c.collection(ColChanges).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("find changes of %s: %w", docRefKey, err)
+	}
+
+	var infos []*database.ChangeInfo
+	if err := cursor.All(ctx, &infos); err != nil {
+		return nil, fmt.Errorf("fetch changes of %s: %w", docRefKey, err)
+	}
+
+	if !query.IsForward {
+		slices.Reverse(infos)
+	}
+
+	return infos, nil
 }
 
 // FindDistinctActorIDsOfDoc returns the distinct actor IDs of the stored
 // changes of the document.
 func (c *Client) FindDistinctActorIDsOfDoc(
-	_ context.Context,
-	_ types.DocRefKey,
+	ctx context.Context,
+	docRefKey types.DocRefKey,
 ) ([]types.ID, error) {
-	panic("not implemented")
+	result := c.collection(ColChanges).Distinct(ctx, "actor_id", bson.M{
+		"project_id": docRefKey.ProjectID,
+		"doc_id":     docRefKey.DocID,
+	})
+
+	var actorIDs []types.ID
+	if err := result.Decode(&actorIDs); err != nil {
+		return nil, fmt.Errorf("find actors of %s: %w", docRefKey, err)
+	}
+
+	return actorIDs, nil
 }
