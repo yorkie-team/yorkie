@@ -169,6 +169,11 @@ type Config struct {
 	// when a cluster peer is slow or unresponsive. Default is 5000.
 	MaxConcurrentClusterRPCs int `yaml:"MaxConcurrentClusterRPCs"`
 
+	// MaxConcurrentGetDocumentsRPCs is the maximum number of concurrent
+	// cluster RPC calls that one admin GetDocuments request makes to fill
+	// the root or the presences of its documents. Default is 16.
+	MaxConcurrentGetDocumentsRPCs int `yaml:"MaxConcurrentGetDocumentsRPCs"`
+
 	// ClusterSecret is the shared secret for authenticating inter-node
 	// cluster RPCs. If empty, all requests are allowed.
 	ClusterSecret string `yaml:"ClusterSecret"`
@@ -313,6 +318,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf(
 			`invalid argument "%d" for "--max-concurrent-cluster-rpcs"`,
 			c.MaxConcurrentClusterRPCs,
+		)
+	}
+	if c.MaxConcurrentGetDocumentsRPCs <= 0 {
+		return fmt.Errorf(
+			`invalid argument "%d" for "--max-concurrent-get-documents-rpcs"`,
+			c.MaxConcurrentGetDocumentsRPCs,
 		)
 	}
 	return nil

@@ -27,11 +27,12 @@ import (
 
 func newValidBackendConf() backend.Config {
 	return backend.Config{
-		AdminTokenDuration:           "24h",
-		AuthWebhookCacheTTL:          "10s",
-		ChannelSessionCountCacheSize: 1,
-		ClusterClientPoolSize:        1,
-		MaxConcurrentClusterRPCs:     1,
+		AdminTokenDuration:            "24h",
+		AuthWebhookCacheTTL:           "10s",
+		ChannelSessionCountCacheSize:  1,
+		ClusterClientPoolSize:         1,
+		MaxConcurrentClusterRPCs:      1,
+		MaxConcurrentGetDocumentsRPCs: 1,
 	}
 }
 func TestConfig(t *testing.T) {
@@ -98,6 +99,18 @@ func TestConfig(t *testing.T) {
 		assert.Error(t, conf.Validate())
 
 		conf.MaxConcurrentClusterRPCs = 1
+		assert.NoError(t, conf.Validate())
+	})
+
+	t.Run("validate MaxConcurrentGetDocumentsRPCs test", func(t *testing.T) {
+		conf := newValidBackendConf()
+		conf.MaxConcurrentGetDocumentsRPCs = 0
+		assert.Error(t, conf.Validate())
+
+		conf.MaxConcurrentGetDocumentsRPCs = -1
+		assert.Error(t, conf.Validate())
+
+		conf.MaxConcurrentGetDocumentsRPCs = 1
 		assert.NoError(t, conf.Validate())
 	})
 
