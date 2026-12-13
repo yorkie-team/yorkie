@@ -124,6 +124,74 @@ func TestHousekeeping(t *testing.T) {
 		assert.Equal(t, database.ZeroID, end)
 	})
 
+	t.Run("DeactivateInactives moves past a page without candidates test", func(t *testing.T) {
+		ctx := context.Background()
+
+		fetchSize := 3
+
+		// A full page of fresh clients in a project with the default
+		// threshold, then one client in a project whose threshold has
+		// already passed by the time the cursor reaches it.
+		var activated []*database.ClientInfo
+		for i := range fetchSize {
+			info, err := be.DB.ActivateClient(ctx, projects[0].ID, fmt.Sprintf("%s-%d", t.Name(), i), nil)
+			require.NoError(t, err)
+			activated = append(activated, info)
+		}
+
+		staleProject, err := be.DB.CreateProjectInfo(ctx, t.Name(), dummyOwnerID)
+		require.NoError(t, err)
+		threshold := "1ms"
+		_, err = be.DB.UpdateProjectInfo(ctx, staleProject.ID, &types.UpdatableProjectFields{
+			ClientDeactivateThreshold: &threshold,
+		})
+		require.NoError(t, err)
+		stale, err := be.DB.ActivateClient(ctx, staleProject.ID, fmt.Sprintf("%s-stale", t.Name()), nil)
+		require.NoError(t, err)
+		// Leave no active client behind for the next subtest, including the
+		// stale one when the cursor failed to reach it.
+		defer func() {
+			for _, info := range append(activated, stale) {
+				current, err := be.DB.FindClientInfoByRefKey(ctx, info.RefKey(), true)
+				assert.NoError(t, err)
+				if current.Status != database.ClientActivated {
+					continue
+				}
+				_, err = be.DB.DeactivateClient(ctx, info.RefKey())
+				assert.NoError(t, err)
+			}
+		}()
+
+		// Let the stale client pass its 1ms threshold. ActivateClient stamps
+		// updated_at in Go, so no clock skew with MongoDB needs absorbing.
+		gotime.Sleep(10 * gotime.Millisecond)
+
+		// The first page holds only fresh clients. The cursor must still move
+		// to its last client instead of wrapping to the start.
+		first, candidates, processed, err := clients.DeactivateInactives(ctx, be, fetchSize, 1, database.ZeroID)
+		require.NoError(t, err)
+		assert.Equal(t, activated[fetchSize-1].ID, first)
+		assert.Equal(t, 0, candidates)
+		assert.Equal(t, 0, processed)
+
+		next, candidates, processed, err := clients.DeactivateInactives(ctx, be, fetchSize, 1, first)
+		require.NoError(t, err)
+		assert.Equal(t, stale.ID, next)
+		assert.Equal(t, 1, candidates)
+		assert.Equal(t, 1, processed)
+
+		info, err := be.DB.FindClientInfoByRefKey(ctx, stale.RefKey(), true)
+		require.NoError(t, err)
+		assert.Equal(t, database.ClientDeactivated, info.Status)
+
+		// Only now has the cursor run past every active client.
+		end, candidates, processed, err := clients.DeactivateInactives(ctx, be, fetchSize, 1, next)
+		require.NoError(t, err)
+		assert.Equal(t, database.ZeroID, end)
+		assert.Equal(t, 0, candidates)
+		assert.Equal(t, 0, processed)
+	})
+
 	t.Run("FindDeactivateCandidates return clients test", func(t *testing.T) {
 		ctx := context.Background()
 

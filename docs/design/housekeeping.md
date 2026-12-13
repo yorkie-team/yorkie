@@ -100,6 +100,15 @@ for each project {
 }
 ```
 
+#### Cursor
+
+Each cycle reads one page of up to `CandidatesLimit` active clients sorted
+by `_id`, starting after the cursor, and keeps the ones whose `updated_at`
+is older than their project's `ClientDeactivateThreshold`. The next cycle
+starts after the last client of that page, even when none of them was a
+candidate. The cursor wraps to the start only when the page is empty, so a
+page of fresh clients cannot hide the stale clients behind it.
+
 #### Why Client Deactivation is Necessary for GC
 
 In CRDT systems, garbage collection relies on `minVersionVector` to determine which tombstone nodes can be safely removed. Inactive clients with outdated version vectors prevent the `minVersionVector` from advancing, blocking garbage collection of potentially large amounts of data.

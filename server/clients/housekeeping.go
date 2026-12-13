@@ -77,9 +77,12 @@ func DeactivateInactives(
 		return lastClientID, 0, 0, err
 	}
 
-	// If no candidates found, reset to beginning for next cycle.
+	// A page whose clients are all still fresh has no candidates, but the
+	// cursor must still move past it: resetting here would rescan the same
+	// page every cycle and never reach the stale clients beyond it. The
+	// cursor wraps only when FindDeactivateCandidates reports the end.
 	if len(candidates) == 0 {
-		return database.ZeroID, 0, 0, nil
+		return lastID, 0, 0, nil
 	}
 
 	deactivatedCount := deactivateCandidates(ctx, be, candidates, concurrency)
@@ -159,6 +162,10 @@ func dispatchDeactivate(
 
 // FindDeactivateCandidates finds candidates to deactivate using cache for projects.
 // This improves performance by avoiding complex aggregation queries and using in-memory filtering.
+//
+// The returned ID is the cursor for the next call: the last active client of
+// the page read, whether or not any of its clients is a candidate, or
+// database.ZeroID once no active client is left after lastClientID.
 func FindDeactivateCandidates(
 	ctx context.Context,
 	be *backend.Backend,
@@ -168,6 +175,12 @@ func FindDeactivateCandidates(
 	candidates, lastID, err := be.DB.FindActiveClients(ctx, candidatesLimit, lastClientID)
 	if err != nil {
 		return database.ZeroID, nil, err
+	}
+
+	// The end of the collection. MongoDB reports it as ZeroID but the memory
+	// database echoes lastClientID back, so normalize it here.
+	if len(candidates) == 0 {
+		return database.ZeroID, nil, nil
 	}
 
 	var pairs []CandidatePair

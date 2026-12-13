@@ -174,9 +174,8 @@ func TestDispatchDeactivate_NoCandidates(t *testing.T) {
 // caller-supplied lastClientID is returned unchanged) and no candidates are
 // processed.
 //
-// Distinguishing the skip path from the empty-candidates path: the skip
-// branch returns `lastClientID` (input), while the empty-candidates branch
-// returns `database.ZeroID`.
+// The backend here has no database, so reaching the query would panic; the
+// returned cursor equal to the input shows the call stopped at the lock.
 func TestDeactivateInactives_SkipsWhenLockHeld(t *testing.T) {
 	be := &backend.Backend{
 		Lockers: yorkiesync.New(),
@@ -196,8 +195,7 @@ func TestDeactivateInactives_SkipsWhenLockHeld(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, inputLastID, outLastID,
-		"skip path must return the input lastClientID (cursor unchanged); "+
-			"empty-candidates path would have returned database.ZeroID")
+		"skip path must return the input lastClientID (cursor unchanged)")
 	assert.Equal(t, 0, candidatesCount)
 	assert.Equal(t, 0, processedCount)
 }
