@@ -408,6 +408,18 @@ func (s *clusterServer) GetDocument(
 		Presences:  nil,
 	}
 
+	// NOTE: Presences are only served for the clients that watch
+	// the document on this node. When only presences are requested and no
+	// client watches it, the result is empty whatever the document holds, so
+	// skip building it: the build loads the snapshot and replays the changes.
+	if req.Msg.IncludePresences && !req.Msg.IncludeRoot &&
+		len(s.backend.PubSub.ClientIDs(docInfo.RefKey())) == 0 {
+		summary.Presences = make(map[string]presence.Data)
+		return connect.NewResponse(&api.ClusterServiceGetDocumentResponse{
+			Document: converter.ToDocumentSummary(summary),
+		}), nil
+	}
+
 	// If root or presences are requested, we need to build the internal document
 	if req.Msg.IncludeRoot || req.Msg.IncludePresences {
 		doc, err := packs.BuildInternalDocForServerSeq(ctx, s.backend, docInfo, docInfo.ServerSeq)

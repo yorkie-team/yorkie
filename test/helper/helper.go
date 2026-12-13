@@ -108,10 +108,12 @@ var (
 	WatchHeartbeatIntervalMin = "1s"
 	WatchHeartbeatIntervalMax = server.DefaultWatchHeartbeatIntervalMax.String()
 
-	ClusterRPCTimeout        = "10s"
-	ClusterClientTimeout     = "30s"
-	ClusterClientPoolSize    = 1
-	MaxConcurrentClusterRPCs = 5000
+	ClusterRPCTimeout             = "10s"
+	ClusterClientTimeout          = "30s"
+	ClusterClientPoolSize         = 1
+	MaxConcurrentClusterRPCs      = 5000
+	MaxConcurrentGetDocumentsRPCs = 16
+	MaxGetDocumentsKeys           = 500
 
 	AdminTokenDuration        = "10s"
 	ClientDeactivateThreshold = "10s"
@@ -363,6 +365,8 @@ func TestBackendConfig() *backend.Config {
 		ClusterClientTimeout:          ClusterClientTimeout,
 		ClusterClientPoolSize:         ClusterClientPoolSize,
 		MaxConcurrentClusterRPCs:      MaxConcurrentClusterRPCs,
+		MaxConcurrentGetDocumentsRPCs: MaxConcurrentGetDocumentsRPCs,
+		MaxGetDocumentsKeys:           MaxGetDocumentsKeys,
 	}
 }
 

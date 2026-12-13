@@ -91,10 +91,12 @@ const (
 	// --backend-watch-heartbeat-interval flag, which the server ignores.
 	DefaultWatchHeartbeatInterval = 0 * time.Second
 
-	DefaultClusterRPCTimeout        = 10 * time.Second
-	DefaultClusterClientTimeout     = 30 * time.Second
-	DefaultClusterClientPoolSize    = 1
-	DefaultMaxConcurrentClusterRPCs = 5000
+	DefaultClusterRPCTimeout             = 10 * time.Second
+	DefaultClusterClientTimeout          = 30 * time.Second
+	DefaultClusterClientPoolSize         = 1
+	DefaultMaxConcurrentClusterRPCs      = 5000
+	DefaultMaxConcurrentGetDocumentsRPCs = 16
+	DefaultMaxGetDocumentsKeys           = 500
 
 	DefaultAdminUser     = "admin"
 	DefaultAdminPassword = "admin"
@@ -354,6 +356,12 @@ func (c *Config) ensureBackendDefaultValue() {
 	}
 	if c.Backend.MaxConcurrentClusterRPCs <= 0 {
 		c.Backend.MaxConcurrentClusterRPCs = DefaultMaxConcurrentClusterRPCs
+	}
+	if c.Backend.MaxConcurrentGetDocumentsRPCs <= 0 {
+		c.Backend.MaxConcurrentGetDocumentsRPCs = DefaultMaxConcurrentGetDocumentsRPCs
+	}
+	if c.Backend.MaxGetDocumentsKeys <= 0 {
+		c.Backend.MaxGetDocumentsKeys = DefaultMaxGetDocumentsKeys
 	}
 }
 

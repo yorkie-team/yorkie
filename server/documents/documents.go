@@ -22,7 +22,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	stdSync "sync"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document"
@@ -282,17 +283,28 @@ func GetDocumentSummaries(
 
 	// If root or presences are needed, use cluster API to fill additional fields
 	if includeRoot || includePresences {
-		var wg stdSync.WaitGroup
-		errChan := make(chan error, len(docInfos))
-
 		clusterClient, err := be.ClusterClient()
 		if err != nil {
 			return nil, err
 		}
 
-		// Launch goroutines for parallel cluster API calls
+		// NOTE: One cluster RPC per document can build the whole document, so
+		// a request with many keys is bounded to a few RPCs at a time, and the
+		// first error cancels the rest since the call fails with it anyway.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		g, ctx := errgroup.WithContext(ctx)
+		if limit := be.Config.MaxConcurrentGetDocumentsRPCs; limit > 0 {
+			g.SetLimit(limit)
+		}
 		for i, docInfo := range docInfos {
-			wg.Go(func() {
+			g.Go(func() error {
+				// Keys queued behind the limit stop once an RPC has failed.
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+
 				// Call cluster API to get only snapshot/presence data
 				summary, err := clusterClient.GetDocument(
 					ctx,
@@ -301,10 +313,8 @@ func GetDocumentSummaries(
 					includeRoot,
 					includePresences,
 				)
-
 				if err != nil {
-					errChan <- err
-					return
+					return err
 				}
 
 				if includeRoot {
@@ -314,18 +324,11 @@ func GetDocumentSummaries(
 				if includePresences {
 					summaries[i].Presences = summary.Presences
 				}
+				return nil
 			})
 		}
-
-		// Wait for all goroutines to complete
-		wg.Wait()
-		close(errChan)
-
-		// Check for any errors
-		for err := range errChan {
-			if err != nil {
-				return nil, err
-			}
+		if err := g.Wait(); err != nil {
+			return nil, fmt.Errorf("get document summaries: %w", err)
 		}
 	}
 
