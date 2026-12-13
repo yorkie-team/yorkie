@@ -66,6 +66,11 @@ func benchmarkGetDocuments(
 func BenchmarkGetDocuments(b *testing.B) {
 	assert.NoError(b, logging.SetLogLevel("error"))
 
+	// The largest case asks for 1000 keys, above the default key cap.
+	maxKeys := helper.MaxGetDocumentsKeys
+	helper.MaxGetDocumentsKeys = 1000
+	defer func() { helper.MaxGetDocumentsKeys = maxKeys }()
+
 	svr := helper.TestServerWithSnapshotCfg(helper.SnapshotInterval, helper.SnapshotThreshold)
 	b.Cleanup(func() {
 		if err := svr.Shutdown(true); err != nil {

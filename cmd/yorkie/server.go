@@ -89,6 +89,7 @@ var (
 	clusterClientPoolSize         int
 	maxConcurrentClusterRPCs      int
 	maxConcurrentGetDocumentsRPCs int
+	maxGetDocumentsKeys           int
 
 	housekeepingInterval                    time.Duration
 	housekeepingProjectStatsRefreshInterval time.Duration
@@ -200,6 +201,7 @@ func newServerCmd() *cobra.Command {
 			conf.Backend.ClusterClientTimeout = clusterClientTimeout.String()
 			conf.Backend.MaxConcurrentClusterRPCs = maxConcurrentClusterRPCs
 			conf.Backend.MaxConcurrentGetDocumentsRPCs = maxConcurrentGetDocumentsRPCs
+			conf.Backend.MaxGetDocumentsKeys = maxGetDocumentsKeys
 			conf.Backend.ClusterClientPoolSize = clusterClientPoolSize
 
 			if mongoConnectionURI != "" {
@@ -780,6 +782,12 @@ func init() {
 		"max-concurrent-get-documents-rpcs",
 		server.DefaultMaxConcurrentGetDocumentsRPCs,
 		"The maximum number of concurrent cluster RPC calls of one GetDocuments request.",
+	)
+	cmd.Flags().IntVar(
+		&maxGetDocumentsKeys,
+		"max-get-documents-keys",
+		server.DefaultMaxGetDocumentsKeys,
+		"The maximum number of document keys of one GetDocuments request with the root or presences.",
 	)
 	cmd.Flags().StringVar(
 		&conf.Backend.ClusterSecret,

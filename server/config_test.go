@@ -78,6 +78,7 @@ func assertDefaultConfig(t *testing.T, conf *server.Config) {
 	assert.Equal(t, server.DefaultClusterClientPoolSize, conf.Backend.ClusterClientPoolSize)
 	assert.Equal(t, server.DefaultMaxConcurrentClusterRPCs, conf.Backend.MaxConcurrentClusterRPCs)
 	assert.Equal(t, server.DefaultMaxConcurrentGetDocumentsRPCs, conf.Backend.MaxConcurrentGetDocumentsRPCs)
+	assert.Equal(t, server.DefaultMaxGetDocumentsKeys, conf.Backend.MaxGetDocumentsKeys)
 
 	if conf.Mongo != nil {
 		assertDurationEqual(t, server.DefaultMongoConnectionTimeout, conf.Mongo.ConnectionTimeout)

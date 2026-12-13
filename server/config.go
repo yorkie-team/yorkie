@@ -96,6 +96,7 @@ const (
 	DefaultClusterClientPoolSize         = 1
 	DefaultMaxConcurrentClusterRPCs      = 5000
 	DefaultMaxConcurrentGetDocumentsRPCs = 16
+	DefaultMaxGetDocumentsKeys           = 500
 
 	DefaultAdminUser     = "admin"
 	DefaultAdminPassword = "admin"
@@ -358,6 +359,9 @@ func (c *Config) ensureBackendDefaultValue() {
 	}
 	if c.Backend.MaxConcurrentGetDocumentsRPCs <= 0 {
 		c.Backend.MaxConcurrentGetDocumentsRPCs = DefaultMaxConcurrentGetDocumentsRPCs
+	}
+	if c.Backend.MaxGetDocumentsKeys <= 0 {
+		c.Backend.MaxGetDocumentsKeys = DefaultMaxGetDocumentsKeys
 	}
 }
 

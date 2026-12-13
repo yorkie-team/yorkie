@@ -113,6 +113,7 @@ var (
 	ClusterClientPoolSize         = 1
 	MaxConcurrentClusterRPCs      = 5000
 	MaxConcurrentGetDocumentsRPCs = 16
+	MaxGetDocumentsKeys           = 500
 
 	AdminTokenDuration        = "10s"
 	ClientDeactivateThreshold = "10s"
@@ -365,6 +366,7 @@ func TestBackendConfig() *backend.Config {
 		ClusterClientPoolSize:         ClusterClientPoolSize,
 		MaxConcurrentClusterRPCs:      MaxConcurrentClusterRPCs,
 		MaxConcurrentGetDocumentsRPCs: MaxConcurrentGetDocumentsRPCs,
+		MaxGetDocumentsKeys:           MaxGetDocumentsKeys,
 	}
 }
 

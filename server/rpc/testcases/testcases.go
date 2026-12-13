@@ -42,6 +42,7 @@ import (
 	"github.com/yorkie-team/yorkie/server/backend/database"
 	"github.com/yorkie-team/yorkie/server/clients"
 	"github.com/yorkie-team/yorkie/server/projects"
+	"github.com/yorkie-team/yorkie/server/rpc"
 	"github.com/yorkie-team/yorkie/test/helper"
 )
 
@@ -1503,6 +1504,44 @@ func RunAdminGetDocumentsTest(
 		))
 	assert.NoError(t, err)
 	assert.Len(t, resp3.Msg.Documents, 0)
+
+	// try to get documents with as many keys as the limit allows
+	keys := make([]string, helper.MaxGetDocumentsKeys)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("%s-%d", testDocumentKey, i)
+	}
+	resp4, err := testAdminClient.GetDocuments(
+		ctx,
+		connect.NewRequest(&api.GetDocumentsRequest{
+			DocumentKeys:     keys,
+			IncludePresences: true,
+		},
+		))
+	assert.NoError(t, err)
+	assert.Len(t, resp4.Msg.Documents, 0)
+
+	// try to get documents with more keys than the limit allows
+	_, err = testAdminClient.GetDocuments(
+		ctx,
+		connect.NewRequest(&api.GetDocumentsRequest{
+			DocumentKeys:     append(keys, testDocumentKey),
+			IncludePresences: true,
+		},
+		))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	assert.Equal(t, rpc.ErrTooManyDocumentKeys.Code(), converter.ErrorCodeOf(err))
+
+	// the limit does not apply without the root or presences, which cost no
+	// cluster RPC
+	resp5, err := testAdminClient.GetDocuments(
+		ctx,
+		connect.NewRequest(&api.GetDocumentsRequest{
+			DocumentKeys: append(keys, testDocumentKey),
+		},
+		))
+	assert.NoError(t, err)
+	assert.Len(t, resp5.Msg.Documents, 1)
+	assert.Equal(t, testDocumentKey, resp5.Msg.Documents[0].Key)
 }
 
 // RunAdminListChangesTest runs the ListChanges test in admin.

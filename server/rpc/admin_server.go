@@ -530,11 +530,26 @@ func (s *adminServer) GetDocument(
 	}), nil
 }
 
+// ErrTooManyDocumentKeys is returned when GetDocuments names more keys than
+// the backend's MaxGetDocumentsKeys.
+var ErrTooManyDocumentKeys = errors.InvalidArgument(
+	"too many document keys",
+).WithCode("ErrTooManyDocumentKeys")
+
 // GetDocuments gets the documents.
 func (s *adminServer) GetDocuments(
 	ctx context.Context,
 	req *connect.Request[api.GetDocumentsRequest],
 ) (*connect.Response[api.GetDocumentsResponse], error) {
+	// NOTE: With the root or presences, each key can cost a cluster RPC that
+	// builds the whole document, so the number of keys of such a request is
+	// bounded. Without them the keys cost one database query.
+	limit := s.backend.Config.MaxGetDocumentsKeys
+	if (req.Msg.IncludeRoot || req.Msg.IncludePresences) &&
+		len(req.Msg.DocumentKeys) > limit {
+		return nil, fmt.Errorf("%w: at most %d", ErrTooManyDocumentKeys, limit)
+	}
+
 	project := projects.From(ctx)
 
 	var keys []key.Key

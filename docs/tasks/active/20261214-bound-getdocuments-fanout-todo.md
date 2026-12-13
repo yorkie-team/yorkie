@@ -17,17 +17,17 @@ pods is all wasted and slows unrelated document queries to 300ms+.
 
 ## Plan
 
-- [ ] Skip the build in cluster `GetDocument` when only presences are asked
+- [x] Skip the build in cluster `GetDocument` when only presences are asked
       for and no client watches the document; return the same empty
       presences map as today.
-- [ ] Bound the per-request fan-out in `GetDocumentSummaries` with
+- [x] Bound the per-request fan-out in `GetDocumentSummaries` with
       `errgroup.WithContext` + `SetLimit`; first error cancels the rest.
       New backend config `MaxConcurrentGetDocumentsRPCs` (default 16).
-- [ ] Reject an admin `GetDocuments` call with more keys than the new backend
+- [x] Reject an admin `GetDocuments` call with more keys than the new backend
       config `MaxGetDocumentsKeys` (default 500) with `InvalidArgument`.
-- [ ] Tests: no-watcher presences + skipped build, config validation and
+- [x] Tests: no-watcher presences + skipped build, config validation and
       defaults, over-limit request; bench keeps 1000 keys by raising the cap.
-- [ ] `make verify`; integration tests in a throwaway copy on mongo 27018.
+- [x] `make verify`; integration tests for doc presence, admin and REST API.
 
 ## Out of scope
 
