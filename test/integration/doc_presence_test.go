@@ -798,6 +798,68 @@ func TestDocPresence(t *testing.T) {
 		assert.NotContains(t, presences, c2.ID().String(), "c2's presence should be filtered out")
 	})
 
+	t.Run("GetDocument skips the build when no client watches test", func(t *testing.T) {
+		// 01. Attach a document with a presence but do not watch it.
+		ctx := context.Background()
+
+		adminCli, err := admin.Dial(defaultServer.RPCAddr(), admin.WithInsecure(true))
+		assert.NoError(t, err)
+		_, err = adminCli.LogIn(ctx, "admin", "admin")
+		assert.NoError(t, err)
+		defer func() {
+			adminCli.Close()
+		}()
+
+		project, err := adminCli.GetProject(ctx, "default")
+		assert.NoError(t, err)
+
+		d1 := document.New(helper.TestKey(t))
+		assert.NoError(t, c1.Attach(ctx, d1, client.WithPresence(presence.Data{"key": c1.Key()})))
+		defer func() { assert.NoError(t, c1.Detach(ctx, d1)) }()
+
+		// 02. Drop the cached document so that a build would show up in the
+		// snapshot cache again.
+		be := defaultServer.Backend()
+		docInfo, err := be.DB.FindDocInfoByKey(ctx, project.ID, helper.TestKey(t))
+		assert.NoError(t, err)
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+
+		getPresences := func() map[string]presence.Data {
+			resBody := post(
+				t,
+				project,
+				fmt.Sprintf("http://%s/yorkie.v1.AdminService/GetDocuments", defaultServer.RPCAddr()),
+				fmt.Sprintf(`{"project_name": "%s", "document_keys": ["%s"], "include_presences": true}`, project.Name, helper.TestKey(t)),
+			)
+			summaries := &documentSummaries{}
+			assert.NoError(t, gojson.Unmarshal(resBody, summaries))
+			assert.Equal(t, 1, len(summaries.Documents))
+			return summaries.Documents[0].Presences
+		}
+
+		// 03. Without a watcher, the presences are empty and the document
+		// is not built.
+		assert.Empty(t, getPresences())
+		_, built := be.Cache.Snapshot.Get(docInfo.RefKey())
+		assert.False(t, built, "document should not be built without a watcher")
+
+		// 04. Once a client watches, the document is built and the
+		// presence of the watcher is served.
+		d2 := document.New(helper.TestKey(t))
+		assert.NoError(t, c2.Attach(ctx, d2, client.WithPresence(presence.Data{"key": c2.Key()}), client.WithRealtimeSync()))
+		defer func() { assert.NoError(t, c2.Detach(ctx, d2)) }()
+		assert.Eventually(t, func() bool {
+			return len(be.PubSub.ClientIDs(docInfo.RefKey())) == 1
+		}, 5*time.Second, 10*time.Millisecond)
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+
+		presences := getPresences()
+		assert.Equal(t, 1, len(presences))
+		assert.Equal(t, presence.Data{"key": presence.EncodeValue(c2.Key())}, presences[c2.ID().String()])
+		_, built = be.Cache.Snapshot.Get(docInfo.RefKey())
+		assert.True(t, built, "document should be built with a watcher")
+	})
+
 	t.Run("undo and redo of presence changes are visible to other clients test", func(t *testing.T) {
 		// 01. Create a document and attach it to both clients. The baseline
 		// "color" value is set through a plain Update rather than
