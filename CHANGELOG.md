@@ -7,10 +7,12 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [v0.7.33] - 2026-12-14
+
 ### Added
 
 - Deliver app-defined events attached to a change through the event webhook
-  by @hackerwins. A change carries up to 10 `events` (`type` plus a JSON
+  by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2456. A change carries up to 10 `events` (`type` plus a JSON
   `payload`); once the change is stored, the server sends each one as its own
   `DocumentChangeEvent` webhook with the change's `serverSeq`, `clientSeq`,
   actor and an `id` to dedupe on, outside the per-document debounce, at most
@@ -21,6 +23,25 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   capability. The Go SDK takes `document.UpdateOptions{Message, Events}` on
   `Document.Update` as public API and validates the events before applying the
   change.
+
+### Changed
+
+- Bound the cluster fan-out of admin `GetDocuments` by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2455. A call that asks for
+  presences of many documents no longer sends one cluster `GetDocument` per
+  key at once: presence-only requests for documents nobody watches return
+  without building the document, at most `--max-concurrent-get-documents-rpcs`
+  (default 16) cluster RPCs run per call, and a call with the root or
+  presences for more than `--max-get-documents-keys` (default 500) keys fails
+  with `ErrTooManyDocumentKeys`. A presence-only request no longer fails when
+  an unwatched document cannot be built; it returns empty presences.
+
+### Fixed
+
+- Advance the client deactivation cursor past pages without candidates by
+  @hackerwins in https://github.com/yorkie-team/yorkie/pull/2454. When the
+  oldest page of active clients was all fresh, housekeeping rescanned that page
+  every cycle and never reached stale clients beyond it.
 
 ## [v0.7.32] - 2026-12-13
 
