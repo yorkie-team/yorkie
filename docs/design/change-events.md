@@ -73,7 +73,7 @@ sending:
 |-------|-------|
 | Events per change | at most 10 |
 | `type` | 1–64 bytes, `^[a-z0-9][a-z0-9._-]*$` |
-| `payload` | valid JSON, at most 4096 bytes of UTF-8; an empty string is invalid |
+| `payload` | valid UTF-8 and valid JSON, at most 4096 bytes; an empty string is invalid. `json.Valid` alone accepts invalid UTF-8 inside a string, which protobuf then refuses to serialize |
 
 `PushPull` validates the changes it would store (clientSeq above the
 checkpoint) next to the other push validations, before anything is stored.
@@ -142,8 +142,8 @@ as `DocumentRootChanged`.
 
 Delivery is best effort, and receivers must dedupe on `id`:
 
-- An event may be lost when the server crashes or the receiver stays down
-  through the retries.
+- An event may be lost when the server crashes, when the receiver stays down
+  through the retries, or when the push's delivery deadline passes (below).
 - An event may be delivered again with the same `id`. When a step after the
   store fails (`preparePack`, `UpdateMinVersionVector`,
   `UpdateClientInfoAfterPushPull`), the client retries the push, the server
@@ -152,12 +152,21 @@ Delivery is best effort, and receivers must dedupe on `id`:
   one `id`.
 - There is no ordering across concurrent pushes, which deliver from
   goroutines of their own.
+- `id` is unique within one attachment of a document by one client; a client
+  that detaches and attaches a fresh document with the same key restarts
+  clientSeq and can reuse an id, so receivers that need stronger uniqueness
+  should dedupe on an app-level key (e.g. a comment id) carried in the
+  payload.
 
 Each push that stored events starts one goroutine, with no bound on how many
-run at once, like the `DocumentRootChanged` path minus its throttle. The
-goroutine does not watch for shutdown, and the backend waits for it on
-close, so a receiver that is down delays shutdown by up to the project's
-retries times its request timeout for each event still in flight.
+run at once, like the `DocumentRootChanged` path minus its throttle. Its
+events are sent one after another within `packs.ChangeEventDeliveryTimeout`
+(one minute). The webhook client stops its request and backoff when the
+deadline passes, no further event is started, and one warning counts the
+events left undelivered. A healthy batch finishes well inside it. The
+goroutine does not watch for shutdown, but since the backend waits for it on
+close, the deadline also bounds how long a receiver that is down can delay
+shutdown: at most one minute.
 
 ### Go client
 
@@ -188,7 +197,7 @@ caller reads it from the server, as the JS SDK's `supportsChangeEvents` does.
 |------|------------|
 | A receiver is down and events are lost | Documented as best effort. Retries use the project's options. A receiver that needs every event keeps its direct path and dedupes on `id` |
 | A large burst of events from one push holds a goroutine | At most 10 events per change and 100 per push, the rest dropped with a warning. Sends are sequential within one push |
-| Delivery goroutines pile up while a receiver is down | Unbounded per push, like `DocumentRootChanged` minus its throttle; each ends after the project's retries. Shutdown waits for them |
+| Delivery goroutines pile up while a receiver is down | Unbounded per push, like `DocumentRootChanged` minus its throttle; each ends within the one-minute delivery deadline, so shutdown waits at most that long |
 | A receiver trusts a subject it did not issue | It comes only from the project's own auth webhook, and only on an allowing answer; a client cannot set it |
 | An old SDK sends events to a server that drops them | SDKs send events only when the server advertises `change-events` |
 

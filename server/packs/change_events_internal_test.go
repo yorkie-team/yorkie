@@ -17,7 +17,10 @@
 package packs
 
 import (
+	"context"
+	"errors"
 	"testing"
+	gotime "time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +30,7 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/key"
 	"github.com/yorkie-team/yorkie/server/backend/database"
+	"github.com/yorkie-team/yorkie/server/logging"
 )
 
 // eventPackOf builds a pack of one change per clientSeq from 1 to n; the
@@ -110,5 +114,57 @@ func TestStoredChangeEvents(t *testing.T) {
 		last := got[len(got)-1]
 		assert.Equal(t, uint32(10), last.clientSeq)
 		assert.Equal(t, change.MaxEventsPerChange-1, last.index)
+	})
+}
+
+func TestDeliverChangeEvents(t *testing.T) {
+	ctx := logging.With(context.Background(), logging.DefaultLogger())
+	pending := make([]changeEvent, 5)
+	for i := range pending {
+		pending[i] = changeEvent{clientSeq: 1, index: i}
+	}
+
+	t.Run("a healthy batch is sent in order", func(t *testing.T) {
+		var sent []int
+		undelivered := deliverChangeEvents(ctx, "doc", pending, func(_ context.Context, p changeEvent) error {
+			sent = append(sent, p.index)
+			return nil
+		})
+		assert.Zero(t, undelivered)
+		assert.Equal(t, []int{0, 1, 2, 3, 4}, sent)
+	})
+
+	t.Run("a failure does not stop the batch, a done context does", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		var sent []int
+		undelivered := deliverChangeEvents(ctx, "doc", pending, func(ctx context.Context, p changeEvent) error {
+			sent = append(sent, p.index)
+			switch p.index {
+			case 1:
+				return errors.New("receiver failed")
+			case 2:
+				cancel()
+				return ctx.Err()
+			}
+			return nil
+		})
+		assert.Equal(t, []int{0, 1, 2}, sent)
+		assert.Equal(t, 4, undelivered, "two failed, two never started")
+	})
+
+	t.Run("the deadline ends a send stuck in retries", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(ctx, 10*gotime.Millisecond)
+		defer cancel()
+
+		calls := 0
+		undelivered := deliverChangeEvents(ctx, "doc", pending, func(ctx context.Context, _ changeEvent) error {
+			calls++
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		assert.Equal(t, 1, calls)
+		assert.Equal(t, len(pending), undelivered)
 	})
 }

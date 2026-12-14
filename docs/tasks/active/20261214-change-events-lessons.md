@@ -34,3 +34,8 @@
 - Cross-repo check: the JS SDK's integration test passed against a server
   built from this branch, as did the existing document, presence and
   history suites (59 tests).
+- Review round 2 (CodeRabbit): `json.Valid` accepts invalid UTF-8 inside a
+  string, which protobuf refuses to serialize, so the payload needs
+  `utf8.ValidString` too. A 100-event batch against a 503 receiver retried
+  for about 35 minutes and held shutdown; one push's delivery now has a
+  one-minute deadline. A fixed project name broke `-count=2`.

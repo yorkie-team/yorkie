@@ -39,3 +39,10 @@ webhook verified. Design: `docs/design/change-events.md`. The JS SDK sends
 - [x] Delivery wording: best effort, may repeat an id, no cross-push order
 - [x] Compatibility section and drop cases in the design doc
 - [x] `UpdateOptions{Events}` is public Go API in CHANGELOG and design doc
+
+## Review round 2
+
+- [x] Payload and type must be valid UTF-8
+- [x] One-minute deadline on one push's delivery, warning on undelivered
+- [x] Unique project name in the integration test (`-count=2`)
+- [x] Document the scope of `id` uniqueness

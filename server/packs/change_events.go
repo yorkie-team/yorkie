@@ -19,6 +19,7 @@ package packs
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
@@ -102,15 +103,22 @@ func storedChangeEvents(reqPack *change.Pack, pushed []*database.ChangeInfo) ([]
 	return result, dropped
 }
 
+// ChangeEventDeliveryTimeout bounds the delivery of one push's events. The
+// webhook client stops its request and backoff when the deadline passes, and
+// no further event is started, so a receiver that is down cannot hold the
+// goroutine, and the backend's shutdown that waits for it, through every
+// event's retries.
+const ChangeEventDeliveryTimeout = time.Minute
+
 // sendChangeEvents delivers each event as its own DocumentChangeEvent webhook,
-// outside the event webhook limiter, with the project's retry options. It is
-// best effort: a failed delivery is logged and the next event is still sent.
+// outside the event webhook limiter, with the project's retry options, within
+// ChangeEventDeliveryTimeout. It is best effort: a failed delivery is logged
+// and the next event is still sent until the deadline passes.
 //
 // Each push that stored events runs this in a goroutine of its own, with no
 // bound on how many run at once, like the DocumentRootChanged path but
-// without its throttle. It does not watch for shutdown: the backend waits for
-// it on close, so a receiver that is down delays shutdown by up to the
-// project's retries times its request timeout for each event still in flight.
+// without its throttle. It does not watch for shutdown, but the backend waits
+// for it on close for at most ChangeEventDeliveryTimeout.
 func sendChangeEvents(
 	ctx context.Context,
 	be *backend.Backend,
@@ -130,7 +138,10 @@ func sendChangeEvents(
 		DocKey:     docKey,
 	}
 
-	for _, p := range pending {
+	ctx, cancel := context.WithTimeout(ctx, ChangeEventDeliveryTimeout)
+	defer cancel()
+
+	undelivered := deliverChangeEvents(ctx, docKey, pending, func(ctx context.Context, p changeEvent) error {
 		body, err := types.NewChangeEventRequestBody(
 			docKey,
 			p.serverSeq,
@@ -142,14 +153,40 @@ func sendChangeEvents(
 			p.event.Payload,
 		)
 		if err != nil {
-			logging.From(ctx).Error(err)
-			continue
+			return err
 		}
-		if err := be.EventWebhookManager.SendNow(ctx, attr, body, options); err != nil {
+		return be.EventWebhookManager.SendNow(ctx, attr, body, options)
+	})
+	if ctx.Err() != nil && undelivered > 0 {
+		logging.From(ctx).Warnf(
+			"change event delivery of doc(%s) stopped after %s: %d of %d events undelivered",
+			docKey, ChangeEventDeliveryTimeout, undelivered, len(pending),
+		)
+	}
+}
+
+// deliverChangeEvents sends the events one after another with send, logging
+// each failure, and stops before starting another once ctx is done. It
+// returns how many events were not delivered: those that failed and those
+// never started.
+func deliverChangeEvents(
+	ctx context.Context,
+	docKey string,
+	pending []changeEvent,
+	send func(context.Context, changeEvent) error,
+) int {
+	undelivered := 0
+	for i, p := range pending {
+		if ctx.Err() != nil {
+			return undelivered + len(pending) - i
+		}
+		if err := send(ctx, p); err != nil {
+			undelivered++
 			logging.From(ctx).Errorf(
 				"send change event %s: %v",
 				types.ChangeEventID(docKey, p.actor, p.clientSeq, p.index), err,
 			)
 		}
 	}
+	return undelivered
 }

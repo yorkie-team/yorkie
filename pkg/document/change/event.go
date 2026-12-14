@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"unicode/utf8"
 
 	"github.com/yorkie-team/yorkie/pkg/errors"
 )
@@ -57,7 +58,7 @@ type Event struct {
 // ValidateEvents checks the given events against the per-change limits: at
 // most MaxEventsPerChange events, each with a type matching
 // `^[a-z0-9][a-z0-9._-]*$` of at most MaxEventTypeLen bytes, and a payload of
-// valid JSON of at most MaxEventPayloadSize bytes.
+// valid UTF-8 and valid JSON of at most MaxEventPayloadSize bytes.
 func ValidateEvents(events []Event) error {
 	if len(events) > MaxEventsPerChange {
 		return fmt.Errorf("%d events, at most %d: %w", len(events), MaxEventsPerChange, ErrInvalidChangeEvent)
@@ -70,7 +71,7 @@ func ValidateEvents(events []Event) error {
 				i, len(event.Type), MaxEventTypeLen, ErrInvalidChangeEvent,
 			)
 		}
-		if !eventTypePattern.MatchString(event.Type) {
+		if !utf8.ValidString(event.Type) || !eventTypePattern.MatchString(event.Type) {
 			return fmt.Errorf("event %d: type %q: %w", i, event.Type, ErrInvalidChangeEvent)
 		}
 		if len(event.Payload) > MaxEventPayloadSize {
@@ -78,6 +79,12 @@ func ValidateEvents(events []Event) error {
 				"event %d: payload %d bytes, at most %d: %w",
 				i, len(event.Payload), MaxEventPayloadSize, ErrInvalidChangeEvent,
 			)
+		}
+		// json.Valid accepts invalid UTF-8 inside a string, which protobuf
+		// then refuses to serialize, so a change carrying it could never be
+		// pushed.
+		if !utf8.ValidString(event.Payload) {
+			return fmt.Errorf("event %d: payload is not valid UTF-8: %w", i, ErrInvalidChangeEvent)
 		}
 		if !json.Valid([]byte(event.Payload)) {
 			return fmt.Errorf("event %d: payload is not valid JSON: %w", i, ErrInvalidChangeEvent)

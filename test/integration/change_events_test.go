@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/rs/xid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -106,7 +107,7 @@ func TestChangeEvents(t *testing.T) {
 	adminCli := helper.CreateAdminCli(t, svr.RPCAddr())
 	defer adminCli.Close()
 
-	project, err := adminCli.CreateProject(ctx, "change-events")
+	project, err := adminCli.CreateProject(ctx, "ce-"+xid.New().String())
 	require.NoError(t, err)
 
 	receiver, eventSrv := newChangeEventReceiver(t, project.WebhookSigningKey)

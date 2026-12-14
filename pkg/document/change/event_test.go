@@ -74,6 +74,7 @@ func TestValidateEvents(t *testing.T) {
 			"",
 			"{",
 			"undefined",
+			"\"\xff\"",
 			`"` + strings.Repeat("x", change.MaxEventPayloadSize-1) + `"`,
 		} {
 			err := change.ValidateEvents([]change.Event{{Type: "a", Payload: payload}})
