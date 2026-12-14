@@ -378,10 +378,27 @@ func ToChanges(changes []*change.Change) ([]*api.Change, error) {
 			Message:        c.Message(),
 			Operations:     pbOperations,
 			PresenceChange: ToPresenceChange(c.PresenceChange()),
+			Events:         toChangeEvents(c.Events()),
 		})
 	}
 
 	return pbChanges, nil
+}
+
+// toChangeEvents converts the given change events to Protobuf format.
+func toChangeEvents(events []change.Event) []*api.ChangeEvent {
+	if len(events) == 0 {
+		return nil
+	}
+
+	pbEvents := make([]*api.ChangeEvent, 0, len(events))
+	for _, event := range events {
+		pbEvents = append(pbEvents, &api.ChangeEvent{
+			Type:    event.Type,
+			Payload: event.Payload,
+		})
+	}
+	return pbEvents
 }
 
 func toSet(set *operations.Set) (*api.Operation_Set_, error) {

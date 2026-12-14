@@ -272,6 +272,7 @@ func (d *InternalDocument) CreateChangePack() *change.Pack {
 	changes := make([]*change.Change, len(d.localChanges))
 	for i, c := range d.localChanges {
 		changes[i] = change.New(c.ID(), c.Message(), c.Operations(), c.PresenceChange())
+		changes[i].SetEvents(c.Events())
 	}
 
 	cp := d.checkpoint.IncreaseClientSeq(uint32(len(changes)))
@@ -326,7 +327,9 @@ func (d *InternalDocument) setActorWithReissue(actor time.ActorID) (bool, error)
 		}
 		id := c.ID().SetActor(actor)
 		id = id.SetVersionVector(reissueVersionVector(id.VersionVector(), prev, actor))
-		changes = append(changes, change.New(id, c.Message(), ops, c.PresenceChange()))
+		reissued := change.New(id, c.Message(), ops, c.PresenceChange())
+		reissued.SetEvents(c.Events())
+		changes = append(changes, reissued)
 	}
 
 	root := crdt.NewRoot(crdt.NewObject(crdt.NewElementRHT(), time.InitialTicket))

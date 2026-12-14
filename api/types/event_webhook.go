@@ -33,11 +33,15 @@ type EventWebhookType string
 const (
 	// DocRootChanged is an event that indicates the document's content was modified.
 	DocRootChanged EventWebhookType = "DocumentRootChanged"
+
+	// DocChangeEvent is an app-defined event a client attached to a change,
+	// delivered once for each event after the change is stored.
+	DocChangeEvent EventWebhookType = "DocumentChangeEvent"
 )
 
 // IsValidEventType checks whether the given event type is valid.
 func IsValidEventType(eventType string) bool {
-	return eventType == string(DocRootChanged)
+	return eventType == string(DocRootChanged) || eventType == string(DocChangeEvent)
 }
 
 // EventWebhookAttribute represents metadata associated with a webhook event.
@@ -65,6 +69,76 @@ func NewRequestBody(docKey string, event EventWebhookType) ([]byte, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("marshal event webhook request: %w", err)
+	}
+	return body, nil
+}
+
+// ChangeEventWebhookAttribute is the attributes of a DocumentChangeEvent
+// webhook. It extends EventWebhookAttribute, so a receiver that reads only
+// key and issuedAt keeps working.
+type ChangeEventWebhookAttribute struct {
+	Key       string `json:"key"`
+	IssuedAt  string `json:"issuedAt"`
+	ID        string `json:"id"`
+	ServerSeq int64  `json:"serverSeq"`
+	ClientSeq uint32 `json:"clientSeq"`
+	Actor     string `json:"actor"`
+	Subject   string `json:"subject,omitempty"`
+
+	Event ChangeEventWebhookEvent `json:"event"`
+}
+
+// ChangeEventWebhookEvent is the app-defined event a DocumentChangeEvent
+// webhook carries. Payload is embedded as JSON, not as a string.
+type ChangeEventWebhookEvent struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// ChangeEventWebhookRequest is the body of a DocumentChangeEvent webhook.
+type ChangeEventWebhookRequest struct {
+	Type       EventWebhookType            `json:"type"`
+	Attributes ChangeEventWebhookAttribute `json:"attributes"`
+}
+
+// ChangeEventID returns the id of the event at the given index of the change
+// with the given actor and clientSeq: unique per event and stable across
+// retries of the push, so a receiver can dedupe on it.
+func ChangeEventID(docKey, actor string, clientSeq uint32, index int) string {
+	return fmt.Sprintf("%s:%s:%d:%d", docKey, actor, clientSeq, index)
+}
+
+// NewChangeEventRequestBody builds the JSON body of a DocumentChangeEvent
+// webhook. The payload must be valid JSON; the push path validates it before
+// the change is stored.
+func NewChangeEventRequestBody(
+	docKey string,
+	serverSeq int64,
+	clientSeq uint32,
+	actor, subject string,
+	index int,
+	eventType, payload string,
+) ([]byte, error) {
+	req := ChangeEventWebhookRequest{
+		Type: DocChangeEvent,
+		Attributes: ChangeEventWebhookAttribute{
+			Key:       docKey,
+			IssuedAt:  time.Now().UTC().Format(DateFormat),
+			ID:        ChangeEventID(docKey, actor, clientSeq, index),
+			ServerSeq: serverSeq,
+			ClientSeq: clientSeq,
+			Actor:     actor,
+			Subject:   subject,
+			Event: ChangeEventWebhookEvent{
+				Type:    eventType,
+				Payload: json.RawMessage(payload),
+			},
+		},
+	}
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal change event webhook request: %w", err)
 	}
 	return body, nil
 }

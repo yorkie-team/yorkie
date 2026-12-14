@@ -244,15 +244,37 @@ func FromChanges(pbChanges []*api.Change) ([]*change.Change, error) {
 		if err != nil {
 			return nil, err
 		}
-		changes = append(changes, change.New(
+		c := change.New(
 			changeID,
 			pbChange.Message,
 			ops,
 			presenceChange,
-		))
+		)
+		c.SetEvents(fromChangeEvents(pbChange.Events))
+		changes = append(changes, c)
 	}
 
 	return changes, nil
+}
+
+// fromChangeEvents converts the given Protobuf change events. It does not
+// validate them; the push path does (change.ValidateEvents).
+func fromChangeEvents(pbEvents []*api.ChangeEvent) []change.Event {
+	if len(pbEvents) == 0 {
+		return nil
+	}
+
+	events := make([]change.Event, 0, len(pbEvents))
+	for _, pbEvent := range pbEvents {
+		if pbEvent == nil {
+			continue
+		}
+		events = append(events, change.Event{
+			Type:    pbEvent.Type,
+			Payload: pbEvent.Payload,
+		})
+	}
+	return events
 }
 
 func fromChangeID(id *api.ChangeID) (change.ID, error) {

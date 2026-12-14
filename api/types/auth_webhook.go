@@ -176,10 +176,34 @@ func NewAuthWebhookRequest(reader io.Reader) (*AuthWebhookRequest, error) {
 	return req, nil
 }
 
+// MaxAuthWebhookSubjectLen is the longest subject, in bytes, an auth webhook
+// response may carry.
+const MaxAuthWebhookSubjectLen = 256
+
 // AuthWebhookResponse represents the response of authentication webhook.
 type AuthWebhookResponse struct {
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason"`
+
+	// Subject names the end user the webhook verified, in the app's own terms
+	// (e.g. "user:42"). It is honoured only on a 200 that allows the access,
+	// and only to stamp the DocumentChangeEvent webhooks of the changes that
+	// access pushes; it is never stored or sent to a client.
+	Subject string `json:"subject,omitempty"`
+}
+
+// Validate checks the parts of an allowing response the server reads beyond
+// its decision: a subject longer than MaxAuthWebhookSubjectLen makes it
+// invalid. The server calls it only on a 200 that allows the access, the one
+// answer whose subject it honours.
+func (r *AuthWebhookResponse) Validate() error {
+	if len(r.Subject) > MaxAuthWebhookSubjectLen {
+		return fmt.Errorf(
+			"subject is %d bytes, at most %d: %w",
+			len(r.Subject), MaxAuthWebhookSubjectLen, ErrInvalidWebhookResponse,
+		)
+	}
+	return nil
 }
 
 // NewAuthWebhookResponse creates a new instance of AuthWebhookResponse.

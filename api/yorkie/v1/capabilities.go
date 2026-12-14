@@ -46,6 +46,13 @@ const (
 	// client that gets a pack without this capability must stop patching and
 	// resend its full presence. See docs/design/presence-patch.md.
 	CapPresencePatch = "presence-patch"
+
+	// CapChangeEvents means the server delivers each Change.events entry of a
+	// stored change through the project's DocumentChangeEvent event webhook. A
+	// server without it drops the events silently, so a client must not send
+	// events unless the server advertises this. See
+	// docs/design/change-events.md.
+	CapChangeEvents = "change-events"
 )
 
 // ServerCapabilities is what a server advertises on every ChangePack it
@@ -54,6 +61,7 @@ const (
 // CapElementRestore is left out until it does.
 var ServerCapabilities = []string{
 	CapPresencePatch,
+	CapChangeEvents,
 }
 
 // HasCapability reports whether the given capability list contains name.

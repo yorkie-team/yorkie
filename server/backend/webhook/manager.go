@@ -75,6 +75,19 @@ func (m *Manager) Send(ctx context.Context, info types.EventWebhookInfo) error {
 	return nil
 }
 
+// SendNow sends the given body right away, outside the per-(document, type)
+// throttle and debounce of Send, so every call is delivered on its own. It
+// signs and retries the same way Send does. A DocumentChangeEvent uses it:
+// each event carries its own payload, which a debounce would drop.
+func (m *Manager) SendNow(
+	ctx context.Context,
+	attr types.WebhookAttribute,
+	body []byte,
+	options webhook.Options,
+) error {
+	return sendBody(ctx, m.webhookClient, attr, body, options)
+}
+
 // Close closes the event webhook manager. This will wait for flushing remain debouncing events
 func (m *Manager) Close() {
 	m.limiter.Close()
@@ -98,6 +111,18 @@ func SendWebhook(
 		return fmt.Errorf("create webhook request body: %w", err)
 	}
 
+	return sendBody(ctx, cli, attr, body, options)
+}
+
+// sendBody sends the given body, signed with the attribute's signing key, and
+// checks for a successful HTTP response.
+func sendBody(
+	ctx context.Context,
+	cli *webhook.Client[types.EventWebhookRequest, int],
+	attr types.WebhookAttribute,
+	body []byte,
+	options webhook.Options,
+) error {
 	_, status, err := cli.Send(ctx, attr.URL, attr.SigningKey, body, options)
 	if err != nil {
 		return fmt.Errorf("send webhook event: %w", err)

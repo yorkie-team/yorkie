@@ -86,6 +86,11 @@ type PushPullOptions struct {
 	// over quota and would refuse them, leaving an over-quota document with
 	// no way back under the limit. Never set from a client request.
 	SizeChecked bool
+
+	// Subject is the end user the auth webhook verified for the request that
+	// pushes these changes, empty when there is none. It stamps the
+	// DocumentChangeEvent webhooks of the pushed changes and is never stored.
+	Subject string
 }
 
 var (
@@ -128,6 +133,10 @@ func PushPull(
 		be.Metrics.AddPushPullErrors(hostname, project, 1)
 		return nil, err
 	}
+	if err := validateChangeEvents(clientInfo.Checkpoint(docKey.DocID), reqPack); err != nil {
+		be.Metrics.AddPushPullErrors(hostname, project, 1)
+		return nil, err
+	}
 
 	// 01. Strip presence on the way in when the document opted out. Doing
 	// this before pushPack means no presence-only change ever reaches the
@@ -163,6 +172,29 @@ func PushPull(
 	if err != nil {
 		be.Metrics.AddPushPullErrors(hostname, project, 1)
 		return nil, err
+	}
+
+	// 02b. Deliver the events of the changes just stored, each as its own
+	// webhook, before the pull so a pull that fails below does not skip them.
+	// Delivery is best effort: an event may be lost on a crash, and may be
+	// delivered again with the same id when a step after the store fails and
+	// the client's retry stores the change anew, possibly at another
+	// serverSeq. Receivers dedupe on the id. In a goroutine of its own, so a
+	// slow receiver does not delay the snapshot in step 04.
+	if project.RequireEventWebhook(types.DocChangeEvent) {
+		pending, dropped := storedChangeEvents(reqPack, pushedChanges)
+		if dropped > 0 {
+			logging.From(ctx).Warnf(
+				"dropping %d change events of doc(%s) beyond %d per push",
+				dropped, docInfo.Key, MaxChangeEventsPerPush,
+			)
+		}
+		if len(pending) > 0 {
+			docKeyStr, subject := docInfo.Key.String(), opts.Subject
+			be.Go(func(ctx context.Context) {
+				sendChangeEvents(ctx, be, project, docKeyStr, subject, pending)
+			}, "change-events")
+		}
 	}
 
 	// 03. pull the pack from the database.
