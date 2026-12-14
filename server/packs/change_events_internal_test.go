@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	gotime "time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -155,12 +154,15 @@ func TestDeliverChangeEvents(t *testing.T) {
 	})
 
 	t.Run("the deadline ends a send stuck in retries", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(ctx, 10*gotime.Millisecond)
+		// The deadline is simulated by cancelling once the first send has
+		// started, so the test does not depend on how fast that send begins.
+		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
 		calls := 0
 		undelivered := deliverChangeEvents(ctx, "doc", pending, func(ctx context.Context, _ changeEvent) error {
 			calls++
+			go cancel()
 			<-ctx.Done()
 			return ctx.Err()
 		})
