@@ -77,6 +77,7 @@ func allAuthWebhookMethods() []string {
 
 var allEventWebhookEvents = []string{
 	string(types.DocRootChanged),
+	string(types.DocChangeEvent),
 }
 
 func newUpdateCommand() *cobra.Command {

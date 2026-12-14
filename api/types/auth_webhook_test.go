@@ -17,6 +17,7 @@
 package types_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,5 +54,31 @@ func TestMethodIsDeprecated(t *testing.T) {
 		assert.Contains(t, active, types.Watch)
 		assert.Contains(t, active, types.CreateRevision)
 		assert.Contains(t, active, types.PeekChannel)
+	})
+}
+
+func TestAuthWebhookResponseValidate(t *testing.T) {
+	t.Run("a subject up to the limit is valid", func(t *testing.T) {
+		assert.NoError(t, (&types.AuthWebhookResponse{Allowed: true}).Validate())
+		assert.NoError(t, (&types.AuthWebhookResponse{
+			Allowed: true,
+			Subject: strings.Repeat("a", types.MaxAuthWebhookSubjectLen),
+		}).Validate())
+	})
+
+	t.Run("a longer subject is invalid", func(t *testing.T) {
+		err := (&types.AuthWebhookResponse{
+			Allowed: true,
+			Subject: strings.Repeat("a", types.MaxAuthWebhookSubjectLen+1),
+		}).Validate()
+		assert.ErrorIs(t, err, types.ErrInvalidWebhookResponse)
+	})
+
+	t.Run("the subject is decoded from the body", func(t *testing.T) {
+		res, err := types.NewAuthWebhookResponse(strings.NewReader(
+			`{"allowed":true,"reason":"","subject":"user:42"}`,
+		))
+		assert.NoError(t, err)
+		assert.Equal(t, "user:42", res.Subject)
 	})
 }

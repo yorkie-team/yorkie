@@ -232,6 +232,37 @@ func TestConverter(t *testing.T) {
 		assert.ErrorIs(t, err, converter.ErrCheckpointRequired)
 	})
 
+	t.Run("change events round-trip test", func(t *testing.T) {
+		// Events ride on the change that carried them, through Update and the
+		// converter, so a client's pending changes keep them on a retry.
+		d1 := document.New("d1")
+		events := []change.Event{
+			{Type: "comment.mention", Payload: `{"threadId":"t1"}`},
+			{Type: "comment.reply", Payload: `"r"`},
+		}
+		assert.NoError(t, d1.Update(func(root *json.Object, p *presence.Presence) error {
+			root.SetString("k1", "v1")
+			return nil
+		}, document.UpdateOptions{Message: "mention", Events: events}))
+		assert.NoError(t, d1.Update(func(root *json.Object, p *presence.Presence) error {
+			root.SetString("k2", "v2")
+			return nil
+		}, "plain"))
+
+		pbPack, err := converter.ToChangePack(d1.CreateChangePack())
+		assert.NoError(t, err)
+		assert.Len(t, pbPack.Changes, 2)
+		assert.Len(t, pbPack.Changes[0].Events, 2)
+		assert.Empty(t, pbPack.Changes[1].Events)
+
+		pack, err := converter.FromChangePack(pbPack)
+		assert.NoError(t, err)
+		assert.Equal(t, "mention", pack.Changes[0].Message())
+		assert.Equal(t, events, pack.Changes[0].Events())
+		assert.Equal(t, "plain", pack.Changes[1].Message())
+		assert.Empty(t, pack.Changes[1].Events())
+	})
+
 	t.Run("change pack epoch round-trip test", func(t *testing.T) {
 		// The epoch carrier flows both ways: request = client's last-known
 		// epoch, response = the doc's current epoch. Encode/decode must

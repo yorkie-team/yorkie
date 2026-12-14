@@ -99,6 +99,7 @@ func TestUpdatableProjectFields(t *testing.T) {
 		newEventWebhookURL := "http://localhost:4000"
 		newEventWebhookEvents := []string{
 			string(types.DocRootChanged),
+			string(types.DocChangeEvent),
 		}
 		newEventWebhookMaxRetries := uint64(20)
 		newEventWebhookMinWaitInterval := "8ms"

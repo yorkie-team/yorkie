@@ -41,6 +41,12 @@ type Change struct {
 
 	// presenceChange is the change of presence information.
 	presenceChange *inner.Change
+
+	// events are app-defined notices the server delivers through the event
+	// webhook once it stores this change. They travel only on the wire from
+	// the client that made the change: the server never stores them, so a
+	// change built from the store or pulled from the server has none.
+	events []Event
 }
 
 // New creates a new instance of Change.
@@ -164,6 +170,16 @@ func (c *Change) PresenceChange() *inner.Change {
 // strip presence on documents created with disable_presence.
 func (c *Change) SetPresenceChange(pc *inner.Change) {
 	c.presenceChange = pc
+}
+
+// Events returns the app-defined events attached to this change.
+func (c *Change) Events() []Event {
+	return c.events
+}
+
+// SetEvents attaches the given app-defined events to this change.
+func (c *Change) SetEvents(events []Event) {
+	c.events = events
 }
 
 // HasOperations reports whether this change carries at least one operation.

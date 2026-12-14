@@ -20,6 +20,7 @@ package document
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -205,11 +206,39 @@ func New(key key.Key, opts ...Option) *Document {
 	}
 }
 
-// Update executes the given updater to update this document.
+// UpdateOptions are the options of Update, passed in place of the message,
+// as a value or a pointer:
+// doc.Update(updater, document.UpdateOptions{Message: "...", Events: ...}).
+type UpdateOptions struct {
+	// Message describes the change.
+	Message string
+
+	// Events are app-defined notices attached to the change. A server with
+	// the "change-events" capability delivers each one through the project's
+	// DocumentChangeEvent webhook once it stores the change; a server without
+	// it drops them, so check the capability before sending. Update refuses
+	// events beyond the limits of change.ValidateEvents before running the
+	// updater. They ride only on a change the updater makes: an updater that
+	// changes nothing sends none.
+	Events []change.Event
+}
+
+// Update executes the given updater to update this document. The optional
+// arguments are a message, a format and its arguments, or an UpdateOptions.
 func (d *Document) Update(
 	updater func(root *json.Object, p *Presence) error,
 	msgAndArgs ...any,
 ) error {
+	// Events the server would refuse are refused here, before anything is
+	// applied: once a refused change is pending, every later push fails.
+	// Copy before validating, so the updater cannot change the events it was
+	// validated with through the caller's slice.
+	message, events := updateOptionsFromMsgAndArgs(msgAndArgs...)
+	events = slices.Clone(events)
+	if err := change.ValidateEvents(events); err != nil {
+		return err
+	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -253,7 +282,7 @@ func (d *Document) Update(
 
 	ctx := change.NewContext(
 		d.doc.changeID,
-		messageFromMsgAndArgs(msgAndArgs...),
+		message,
 		d.cloneRoot,
 	)
 
@@ -325,6 +354,7 @@ func (d *Document) Update(
 
 	if ctx.HasChange() {
 		c := ctx.ToChange()
+		c.SetEvents(events)
 		result, err := c.Execute(d.doc.root, d.doc.presences, operations.OpSourceLocal)
 		if err != nil {
 			// NOTE(hackerwins): Execute does not roll back, so the root holds a
@@ -1465,6 +1495,23 @@ func (d *Document) Events() <-chan DocEvent {
 
 func (d *Document) setInternalDoc(internalDoc *InternalDocument) {
 	d.doc = internalDoc
+}
+
+// updateOptionsFromMsgAndArgs returns the message and the events of the
+// optional arguments of Update.
+func updateOptionsFromMsgAndArgs(msgAndArgs ...any) (string, []change.Event) {
+	if len(msgAndArgs) == 1 {
+		switch opts := msgAndArgs[0].(type) {
+		case UpdateOptions:
+			return opts.Message, opts.Events
+		case *UpdateOptions:
+			if opts == nil {
+				return "", nil
+			}
+			return opts.Message, opts.Events
+		}
+	}
+	return messageFromMsgAndArgs(msgAndArgs...), nil
 }
 
 func messageFromMsgAndArgs(msgAndArgs ...any) string {

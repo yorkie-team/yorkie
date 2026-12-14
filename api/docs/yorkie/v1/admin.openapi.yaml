@@ -1443,6 +1443,17 @@ components:
       additionalProperties: false
       description: ""
       properties:
+        events:
+          additionalProperties: false
+          description: |-
+            events are app-defined notices attached to this change. A server with the
+             "change-events" capability delivers each one through the project's event
+             webhook after the change is stored, and never stores or returns them.
+          items:
+            $ref: '#/components/schemas/yorkie.v1.ChangeEvent'
+            type: object
+          title: events
+          type: array
         id:
           $ref: '#/components/schemas/yorkie.v1.ChangeID'
           additionalProperties: false
@@ -1558,6 +1569,22 @@ components:
           title: value
           type: integer
       title: OperationCountsEntry
+      type: object
+    yorkie.v1.ChangeEvent:
+      additionalProperties: false
+      description: ChangeEvent is an app-defined notice attached to a change.
+      properties:
+        payload:
+          additionalProperties: false
+          description: payload is a JSON document, as text.
+          title: payload
+          type: string
+        type:
+          additionalProperties: false
+          description: ""
+          title: type
+          type: string
+      title: ChangeEvent
       type: object
     yorkie.v1.ChangeID:
       additionalProperties: false

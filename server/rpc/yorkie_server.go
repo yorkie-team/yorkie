@@ -287,10 +287,11 @@ func (s *yorkieServer) AttachDocument(
 	}
 
 	attrs := auth.AccessAttributes(pack)
-	if err := auth.VerifyAccess(ctx, s.backend, &types.AccessInfo{
+	subject, err := auth.VerifyAccessWithSubject(ctx, s.backend, &types.AccessInfo{
 		Method:     types.AttachDocument,
 		Attributes: attrs,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -408,6 +409,7 @@ func (s *yorkieServer) AttachDocument(
 		Status:          document.StatusAttached,
 		DisableGC:       req.Msg.DisableGc,
 		DisablePresence: docInfo.DisablePresence,
+		Subject:         subject,
 	})
 	if err != nil {
 		return nil, err
@@ -1656,10 +1658,11 @@ func (s *yorkieServer) DetachDocument(
 		return nil, err
 	}
 
-	if err := auth.VerifyAccess(ctx, s.backend, &types.AccessInfo{
+	subject, err := auth.VerifyAccessWithSubject(ctx, s.backend, &types.AccessInfo{
 		Method:     types.DetachDocument,
 		Attributes: auth.AccessAttributes(pack),
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -1717,6 +1720,7 @@ func (s *yorkieServer) DetachDocument(
 		Mode:            types.SyncModePushPull,
 		Status:          status,
 		DisablePresence: docInfo.DisablePresence,
+		Subject:         subject,
 	})
 	if err != nil {
 		return nil, err
@@ -1767,10 +1771,11 @@ func (s *yorkieServer) PushPullChanges(
 		syncMode = types.SyncModePushOnly
 	}
 
-	if err := auth.VerifyAccess(ctx, s.backend, &types.AccessInfo{
+	subject, err := auth.VerifyAccessWithSubject(ctx, s.backend, &types.AccessInfo{
 		Method:     types.PushPull,
 		Attributes: auth.AccessAttributes(pack),
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -1810,6 +1815,7 @@ func (s *yorkieServer) PushPullChanges(
 		Status:          document.StatusAttached,
 		DisableGC:       req.Msg.DisableGc,
 		DisablePresence: docInfo.DisablePresence,
+		Subject:         subject,
 	})
 	if err != nil {
 		return nil, err
@@ -1867,10 +1873,11 @@ func (s *yorkieServer) RemoveDocument(
 		return nil, err
 	}
 
-	if err := auth.VerifyAccess(ctx, s.backend, &types.AccessInfo{
+	subject, err := auth.VerifyAccessWithSubject(ctx, s.backend, &types.AccessInfo{
 		Method:     types.RemoveDocument,
 		Attributes: auth.AccessAttributes(pack),
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -1909,6 +1916,7 @@ func (s *yorkieServer) RemoveDocument(
 		Mode:            types.SyncModePushPull,
 		Status:          document.StatusRemoved,
 		DisablePresence: docInfo.DisablePresence,
+		Subject:         subject,
 	})
 	if err != nil {
 		return nil, err

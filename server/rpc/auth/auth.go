@@ -70,14 +70,27 @@ func WritesDocument(attrs []types.AccessAttribute) bool {
 
 // VerifyAccess verifies the given access.
 func VerifyAccess(ctx context.Context, be *backend.Backend, accessInfo *types.AccessInfo) error {
+	_, err := VerifyAccessWithSubject(ctx, be, accessInfo)
+	return err
+}
+
+// VerifyAccessWithSubject verifies the given access like VerifyAccess and
+// returns the subject the auth webhook verified. The subject is empty when the
+// method needs no webhook, when the project has none, or when the webhook
+// gave none.
+func VerifyAccessWithSubject(
+	ctx context.Context,
+	be *backend.Backend,
+	accessInfo *types.AccessInfo,
+) (string, error) {
 	md := metadata.From(ctx)
 	prj := projects.From(ctx)
 
 	if !prj.RequireAuth(accessInfo.Method) {
-		return nil
+		return "", nil
 	}
 
-	return verifyAccess(
+	return verifyAccessWithSubject(
 		ctx,
 		be,
 		prj,

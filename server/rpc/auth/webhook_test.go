@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -54,6 +55,14 @@ type webhookStub struct {
 	mu        sync.Mutex
 	signature string
 	body      []byte
+	subject   string
+}
+
+// setSubject makes the stub answer with the given subject.
+func (s *webhookStub) setSubject(subject string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.subject = subject
 }
 
 // lastRequest returns the signature header and body of the last request.
@@ -80,8 +89,11 @@ func (s *webhookStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-s.block
 	}
 	status := int(s.status.Load())
+	s.mu.Lock()
+	subject := s.subject
+	s.mu.Unlock()
 	w.WriteHeader(status)
-	_, _ = (&types.AuthWebhookResponse{Allowed: status == http.StatusOK}).Write(w)
+	_, _ = (&types.AuthWebhookResponse{Allowed: status == http.StatusOK, Subject: subject}).Write(w)
 }
 
 func newWebhookTest(t *testing.T) (*backend.Backend, *types.Project, *webhookStub) {
@@ -343,5 +355,77 @@ func TestAuthWebhookCacheDisabledAfterRevocation(t *testing.T) {
 
 		assert.Equal(t, 0, DropCachedDecisions(be, project, nil))
 		assert.Equal(t, gen, currentCacheGen())
+	})
+}
+
+func TestVerifyAccessSubject(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("an allowing answer returns its subject", func(t *testing.T) {
+		be, project, stub := newWebhookTest(t)
+		stub.setSubject("user:42")
+
+		subject, err := verifyAccessWithSubject(ctx, be, project, "alice", watchOf("doc-1"), false)
+		require.NoError(t, err)
+		assert.Equal(t, "user:42", subject)
+	})
+
+	t.Run("an answer without a subject returns an empty one", func(t *testing.T) {
+		be, project, _ := newWebhookTest(t)
+
+		subject, err := verifyAccessWithSubject(ctx, be, project, "alice", watchOf("doc-1"), false)
+		require.NoError(t, err)
+		assert.Empty(t, subject)
+	})
+
+	t.Run("the subject is cached with the decision", func(t *testing.T) {
+		be, project, stub := newWebhookTest(t)
+		stub.setSubject("user:42")
+		access := watchOf("doc-1")
+
+		_, err := verifyAccessWithSubject(ctx, be, project, "alice", access, false)
+		require.NoError(t, err)
+		stub.setSubject("user:43")
+
+		subject, err := verifyAccessWithSubject(ctx, be, project, "alice", access, false)
+		require.NoError(t, err)
+		assert.Equal(t, "user:42", subject)
+		assert.Equal(t, int32(1), stub.calls.Load())
+	})
+
+	t.Run("a subject at the limit is accepted", func(t *testing.T) {
+		be, project, stub := newWebhookTest(t)
+		limit := strings.Repeat("a", types.MaxAuthWebhookSubjectLen)
+		stub.setSubject(limit)
+
+		subject, err := verifyAccessWithSubject(ctx, be, project, "alice", watchOf("doc-1"), false)
+		require.NoError(t, err)
+		assert.Equal(t, limit, subject)
+	})
+
+	t.Run("a too long subject makes the answer invalid and is not cached", func(t *testing.T) {
+		be, project, stub := newWebhookTest(t)
+		stub.setSubject(strings.Repeat("a", types.MaxAuthWebhookSubjectLen+1))
+		access := watchOf("doc-1")
+
+		_, err := verifyAccessWithSubject(ctx, be, project, "alice", access, false)
+		assert.ErrorIs(t, err, types.ErrInvalidWebhookResponse)
+		_, cached := be.Cache.AuthWebhook.Get(webhookCacheKey(t, project, "alice", access))
+		assert.False(t, cached)
+
+		stub.setSubject("user:42")
+		subject, err := verifyAccessWithSubject(ctx, be, project, "alice", access, false)
+		require.NoError(t, err)
+		assert.Equal(t, "user:42", subject)
+	})
+
+	t.Run("a denying answer ignores its subject", func(t *testing.T) {
+		be, project, stub := newWebhookTest(t)
+		stub.status.Store(http.StatusForbidden)
+		stub.setSubject(strings.Repeat("a", types.MaxAuthWebhookSubjectLen+1))
+
+		subject, err := verifyAccessWithSubject(ctx, be, project, "alice", watchOf("doc-1"), false)
+		assert.ErrorIs(t, err, ErrPermissionDenied)
+		assert.Empty(t, subject)
 	})
 }

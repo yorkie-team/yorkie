@@ -7,6 +7,21 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Deliver app-defined events attached to a change through the event webhook
+  by @hackerwins. A change carries up to 10 `events` (`type` plus a JSON
+  `payload`); once the change is stored, the server sends each one as its own
+  `DocumentChangeEvent` webhook with the change's `serverSeq`, `clientSeq`,
+  actor and an `id` to dedupe on, outside the per-document debounce, at most
+  100 per push. Delivery is best effort and may repeat an `id`, so receivers
+  dedupe on it. Events are never stored or pulled. The auth webhook may answer
+  an allowed request with a `subject` (at most 256 bytes) naming the end user,
+  which is stamped on those webhooks. Servers advertise the `change-events`
+  capability. The Go SDK takes `document.UpdateOptions{Message, Events}` on
+  `Document.Update` as public API and validates the events before applying the
+  change.
+
 ## [v0.7.32] - 2026-12-13
 
 ### Added

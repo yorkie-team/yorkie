@@ -70,6 +70,17 @@ message Change {
   string message = 2;
   repeated Operation operations = 3;
   PresenceChange presence_change = 4;
+  // events are app-defined notices attached to this change. A server with the
+  // "change-events" capability delivers each one through the project's event
+  // webhook after the change is stored, and never stores or returns them.
+  repeated ChangeEvent events = 5;
+}
+
+// ChangeEvent is an app-defined notice attached to a change.
+message ChangeEvent {
+  string type = 1;
+  // payload is a JSON document, as text.
+  string payload = 2;
 }
 
 // ChangeDigest is the metadata of a stored change without its operations.

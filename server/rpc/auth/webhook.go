@@ -38,14 +38,7 @@ var (
 )
 
 // verifyAccess verifies the given user is allowed to access the given method.
-//
-// A recheck asks the webhook directly and only once: it skips the cached
-// decision, which may predate the change being checked, and the project's
-// retries, since a failed recheck is retried as a whole by its caller. Its
-// answer is still cached, as the freshest decision there is.
-//
-// With Config.AuthWebhookCacheDisabled, it neither reads nor writes the
-// cache, so every call asks the webhook.
+// See verifyAccessWithSubject.
 func verifyAccess(
 	ctx context.Context,
 	be *backend.Backend,
@@ -54,6 +47,29 @@ func verifyAccess(
 	accessInfo *types.AccessInfo,
 	recheck bool,
 ) error {
+	_, err := verifyAccessWithSubject(ctx, be, prj, token, accessInfo, recheck)
+	return err
+}
+
+// verifyAccessWithSubject verifies the given user is allowed to access the
+// given method and returns the subject the webhook verified, empty when it
+// gave none.
+//
+// A recheck asks the webhook directly and only once: it skips the cached
+// decision, which may predate the change being checked, and the project's
+// retries, since a failed recheck is retried as a whole by its caller. Its
+// answer is still cached, as the freshest decision there is.
+//
+// With Config.AuthWebhookCacheDisabled, it neither reads nor writes the
+// cache, so every call asks the webhook.
+func verifyAccessWithSubject(
+	ctx context.Context,
+	be *backend.Backend,
+	prj *types.Project,
+	token string,
+	accessInfo *types.AccessInfo,
+	recheck bool,
+) (string, error) {
 	req := types.AuthWebhookRequest{
 		Token:      token,
 		Method:     accessInfo.Method,
@@ -62,7 +78,7 @@ func verifyAccess(
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("verify access: %w", err)
+		return "", fmt.Errorf("verify access: %w", err)
 	}
 
 	cacheDisabled := be.Config.AuthWebhookCacheDisabled
@@ -78,7 +94,7 @@ func verifyAccess(
 
 	options, err := prj.GetAuthWebhookOptions()
 	if err != nil {
-		return fmt.Errorf("verify access: %w", err)
+		return "", fmt.Errorf("verify access: %w", err)
 	}
 	if recheck {
 		options.MaxRetries = 0
@@ -101,7 +117,15 @@ func verifyAccess(
 		options,
 	)
 	if err != nil {
-		return fmt.Errorf("verify access: %w", err)
+		return "", fmt.Errorf("verify access: %w", err)
+	}
+
+	// An allowing answer with an invalid subject is refused like a body that
+	// does not parse: not cached, so a fixed webhook takes effect at once.
+	if status == http.StatusOK && res != nil && res.Allowed {
+		if err := res.Validate(); err != nil {
+			return "", fmt.Errorf("verify access: %w", err)
+		}
 	}
 
 	// TODO(hackerwins): We should consider caching the response of Unauthorized as well.
@@ -128,21 +152,23 @@ func cacheKeyPrefix(publicKey string) string {
 	return publicKey + ":auth:"
 }
 
-// handleWebhookResponse processes the webhook response and returns an error if necessary.
-func handleWebhookResponse(status int, res *types.AuthWebhookResponse) error {
+// handleWebhookResponse processes the webhook response and returns an error
+// if necessary. On an allowing answer it returns the subject, the only answer
+// whose subject is honoured.
+func handleWebhookResponse(status int, res *types.AuthWebhookResponse) (string, error) {
 	if res == nil {
-		return fmt.Errorf("nil response for status %d: %w", status, webhook.ErrInvalidJSONResponse)
+		return "", fmt.Errorf("nil response for status %d: %w", status, webhook.ErrInvalidJSONResponse)
 	}
 
 	switch {
 	case status == http.StatusOK && res.Allowed:
-		return nil
+		return res.Subject, nil
 	case status == http.StatusForbidden && !res.Allowed:
-		return errors.WithMetadata(ErrPermissionDenied, map[string]string{"reason": res.Reason})
+		return "", errors.WithMetadata(ErrPermissionDenied, map[string]string{"reason": res.Reason})
 	case status == http.StatusUnauthorized && !res.Allowed:
-		return errors.WithMetadata(ErrUnauthenticated, map[string]string{"reason": res.Reason})
+		return "", errors.WithMetadata(ErrUnauthenticated, map[string]string{"reason": res.Reason})
 	default:
-		return fmt.Errorf("status=%d, allowed=%v, reason=%s: %w",
+		return "", fmt.Errorf("status=%d, allowed=%v, reason=%s: %w",
 			status, res.Allowed, res.Reason, webhook.ErrInvalidJSONResponse)
 	}
 }
