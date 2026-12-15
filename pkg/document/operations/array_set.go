@@ -34,6 +34,11 @@ type ArraySet struct {
 
 	// executedAt is the time the operation was executed.
 	executedAt *time.Ticket
+
+	// anchorAt is the slot the last Execute inserted the value after
+	// (Array.SetAnchor). Local only, never encoded: History reconciles
+	// stacked operations anchored on that slot to the new value.
+	anchorAt *time.Ticket
 }
 
 // NewArraySet creates a new instance of ArraySet.
@@ -52,11 +57,40 @@ func NewArraySet(
 }
 
 // Execute executes this operation on the given document(`root`).
-func (o *ArraySet) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
+func (o *ArraySet) Execute(
+	root *crdt.Root,
+	source OpSource,
+	versionVector time.VersionVector,
+) (ExecutionResult, error) {
 	parent := root.FindByCreatedAt(o.parentCreatedAt)
+	if source == OpSourceUndoRedo && parent == nil {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
 	obj, ok := parent.(*crdt.Array)
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
+	}
+
+	// An undo or redo replay must not name what a peer may have collected
+	// (crdt.HistoryContext). A target this replica does not hold -- one it
+	// collected, or one an earlier declined replay never restored -- is
+	// skipped. A target that is removed, or under a removed ancestor, that a
+	// peer may have collected is declined, keeping the reverse the set would
+	// have pushed.
+	if source == OpSourceUndoRedo {
+		if !obj.HoldsElement(o.createdAt) {
+			return ExecutionResult{}, ErrOperationSkipped
+		}
+		if previous := obj.GetByID(o.createdAt); root.RemovedInReplay(previous) {
+			copied, err := previous.DeepCopy()
+			if err != nil {
+				return ExecutionResult{}, err
+			}
+			return ExecutionResult{
+				Reverse:  NewArraySet(o.parentCreatedAt, o.value.CreatedAt(), copied, o.executedAt),
+				Declined: true,
+			}, nil
+		}
 	}
 
 	// The reverse must be built from the value currently at this position
@@ -94,9 +128,15 @@ func (o *ArraySet) Execute(root *crdt.Root, source OpSource, _ time.VersionVecto
 		return ExecutionResult{}, err
 	}
 
-	if err := obj.InsertAfter(o.createdAt, value, o.executedAt); err != nil {
+	// The anchor is the slot the producer saw the element in, recovered from
+	// the change's vector, not the element's first slot: once the element
+	// moved, the first slot is one the producer has seen dead and a peer may
+	// have collected it (see RGATreeList.SetAnchor).
+	anchorAt := obj.SetAnchor(o.createdAt, versionVector, o.executedAt)
+	if err := obj.InsertAfter(anchorAt, value, o.executedAt); err != nil {
 		return ExecutionResult{}, err
 	}
+	o.anchorAt = anchorAt
 
 	removed, err := obj.DeleteByCreatedAt(o.createdAt, o.executedAt)
 	if err != nil {
@@ -150,6 +190,12 @@ func (o *ArraySet) SetActor(actorID time.ActorID) {
 // SetExecutedAt sets the given execution time to this operation.
 func (o *ArraySet) SetExecutedAt(executedAt *time.Ticket) {
 	o.executedAt = executedAt
+}
+
+// AnchorAt returns the slot the last Execute inserted the value after, or nil
+// before the operation ran.
+func (o *ArraySet) AnchorAt() *time.Ticket {
+	return o.anchorAt
 }
 
 // CreatedAt returns the creation time of the target element.

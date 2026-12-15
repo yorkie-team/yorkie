@@ -178,7 +178,11 @@ func (a *Array) DeepCopy() (Element, error) {
 		if node.Element() == nil {
 			// Dead position node (abandoned by a move).
 			if node.RemovedAt() != nil {
-				elements.AddDeadPosition(node.PositionCreatedAt(), node.RemovedAt())
+				var owner *time.Ticket
+				if node.owner != nil {
+					owner = node.owner.elem.CreatedAt()
+				}
+				elements.AddOwnedDeadPosition(node.PositionCreatedAt(), node.RemovedAt(), owner)
 			}
 			continue
 		}
@@ -200,6 +204,8 @@ func (a *Array) DeepCopy() (Element, error) {
 			}
 		}
 	}
+
+	elements.LinkDeadSlots()
 
 	array := NewArray(elements, a.createdAt)
 	array.movedAt = a.movedAt
@@ -277,9 +283,25 @@ func (a *Array) DeleteByCreatedAt(createdAt *time.Ticket, deletedAt *time.Ticket
 	return node.Element(), nil
 }
 
-// Set sets the given element at the given position of the creation time.
-func (a *Array) Set(createdAt *time.Ticket, element Element, executedAt *time.Ticket) (Element, error) {
-	node, err := a.elements.Set(createdAt, element, executedAt)
+// SetAnchor returns the position identity a set on the given element inserts
+// after under the given change vector. See RGATreeList.SetAnchor.
+func (a *Array) SetAnchor(
+	createdAt *time.Ticket,
+	vector time.VersionVector,
+	executedAt *time.Ticket,
+) *time.Ticket {
+	return a.elements.SetAnchor(createdAt, vector, executedAt)
+}
+
+// Set sets the given element at the given position of the creation time. The
+// vector is that of the change carrying the set; see RGATreeList.SetAnchor.
+func (a *Array) Set(
+	createdAt *time.Ticket,
+	element Element,
+	executedAt *time.Ticket,
+	vector time.VersionVector,
+) (Element, error) {
+	node, err := a.elements.Set(createdAt, element, executedAt, vector)
 	if err != nil {
 		return nil, err
 	}

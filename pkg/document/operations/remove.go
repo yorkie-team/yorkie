@@ -51,12 +51,26 @@ func NewRemove(
 func (o *Remove) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
 	parentElem := root.FindByCreatedAt(o.parentCreatedAt)
 
+	// A parent or target this replica collected is skipped during undo/redo
+	// as a removed one is.
+	target := root.FindByCreatedAt(o.createdAt)
+	if source == OpSourceUndoRedo && (parentElem == nil || target == nil) {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
+
+	// The root can still find an element by an identity this array collected:
+	// a restored copy elsewhere shares its members' identities with the
+	// removed original. The array no longer holds it, so the replay skips it
+	// as a collected target, as Move and ArraySet do.
+	if arr, ok := parentElem.(*crdt.Array); ok && source == OpSourceUndoRedo &&
+		!arr.HoldsElement(o.createdAt) {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
+
 	parent, ok := parentElem.(crdt.Container)
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
 	}
-
-	target := root.FindByCreatedAt(o.createdAt)
 
 	// During undo/redo, skip rather than execute when the target or any of
 	// its ancestors has been concurrently removed (remove_operation.ts:

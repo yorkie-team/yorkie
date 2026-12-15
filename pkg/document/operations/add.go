@@ -52,12 +52,38 @@ func NewAdd(
 }
 
 // Execute executes this operation on the given document(`root`).
-func (o *Add) Execute(root *crdt.Root, _ OpSource, _ time.VersionVector) (ExecutionResult, error) {
+func (o *Add) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
 	parent := root.FindByCreatedAt(o.parentCreatedAt)
+
+	if source == OpSourceUndoRedo && parent == nil {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
 
 	obj, ok := parent.(*crdt.Array)
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
+	}
+
+	// An undo or redo replay must not name what a peer may have collected
+	// (crdt.HistoryContext). An Add into such an array is declined, keeping
+	// the reverse it would have pushed, and such an anchor is resolved to the
+	// place it stood. See crdt.RGATreeList.ResolveHistoryAnchor.
+	var anchor *time.Ticket
+	if source == OpSourceUndoRedo {
+		if root.RemovedInReplay(obj) {
+			return ExecutionResult{
+				Reverse:  NewRemove(o.parentCreatedAt, o.value.CreatedAt(), o.executedAt),
+				Declined: true,
+			}, nil
+		}
+		prev, ok, rewritten := obj.ResolveHistoryAnchor(o.prevCreatedAt, root.HistoryContext(), true)
+		if !ok {
+			return ExecutionResult{}, ErrOperationSkipped
+		}
+		if rewritten {
+			anchor = o.prevCreatedAt
+			o.prevCreatedAt = prev
+		}
 	}
 
 	value, err := o.value.DeepCopy()
@@ -67,6 +93,9 @@ func (o *Add) Execute(root *crdt.Root, _ OpSource, _ time.VersionVector) (Execut
 
 	if err = obj.InsertAfter(o.prevCreatedAt, value, o.executedAt); err != nil {
 		return ExecutionResult{}, err
+	}
+	if anchor != nil {
+		root.HistoryContext().RecordHistoryPlacement(anchor, value.CreatedAt())
 	}
 
 	root.RegisterElement(value, obj)

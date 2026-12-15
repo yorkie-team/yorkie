@@ -99,6 +99,12 @@ func (c *Change) Execute(
 			}
 			return ExecutionResult{}, err
 		}
+		if opResult.Declined {
+			if opResult.Reverse != nil {
+				result.ReverseOps = append(result.ReverseOps, opResult.Reverse)
+			}
+			continue
+		}
 		result.Executed = append(result.Executed, op)
 		result.Observable = result.Observable || opResult.Observable
 

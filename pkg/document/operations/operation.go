@@ -171,6 +171,14 @@ type ExecutionResult struct {
 	// OpInfos the same way in JS, but the Go CRDT layer does not report the
 	// per-node change list they would need, so they stay conservative.
 	Observable bool
+
+	// Declined reports that an undo or redo replay did not execute this
+	// operation, because it names an element this replica has seen removed,
+	// but that Reverse still holds the reverse operation the execution would
+	// have produced. The operation is not propagated: a peer may already have
+	// collected what it names. Keeping the reverse keeps the undo and redo
+	// stacks the shape they had before the replay declined it.
+	Declined bool
 }
 
 // Operation represents an operation to be executed on a document.

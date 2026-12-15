@@ -257,6 +257,11 @@ func fromJSONArray(pbArr *api.JSONElement_JSONArray) (*crdt.Array, error) {
 		return nil, err
 	}
 
+	// Snapshots do not carry which element a dead slot belongs to; infer it
+	// so that sets on moved elements resolve as on the replica that wrote
+	// the snapshot (crdt.RGATreeList.SetAnchor).
+	elements.LinkDeadSlots()
+
 	arr := crdt.NewArray(
 		elements,
 		createdAt,

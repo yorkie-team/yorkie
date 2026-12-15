@@ -649,7 +649,9 @@ func (p *Array) setByIndexInternal(
 		ticket,
 	))
 
-	removed, err := p.Set(createdAt, value, ticket)
+	// The vector is the one the change will carry, so the set lands on the
+	// slot ArraySet.Execute picks when the change is replayed or delivered.
+	removed, err := p.Set(createdAt, value, ticket, p.context.VersionVector())
 	if err != nil {
 		panic(err)
 	}

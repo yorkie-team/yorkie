@@ -17,6 +17,7 @@
 package document
 
 import (
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
@@ -46,6 +47,11 @@ type HistoryOperation struct {
 type History struct {
 	undoStack [][]HistoryOperation
 	redoStack [][]HistoryOperation
+
+	// forward holds where each slot a local collection purged stood, for the
+	// anchors stacked operations captured before the purge. It only holds
+	// records for keys some stacked anchor names; see PruneForward.
+	forward crdt.SlotForwarding
 }
 
 // NewHistory creates a new instance of History.
@@ -105,11 +111,103 @@ func (h *History) PopRedo() []HistoryOperation {
 	return ops
 }
 
-// ClearUndo empties the undo stack.
-func (h *History) ClearUndo() { h.undoStack = nil }
+// ClearUndo empties the undo stack and drops the forwarding records only its
+// operations named.
+func (h *History) ClearUndo() {
+	h.undoStack = nil
+	h.dropUnnamedForward()
+}
 
-// ClearRedo empties the redo stack.
-func (h *History) ClearRedo() { h.redoStack = nil }
+// ClearRedo empties the redo stack and drops the forwarding records only its
+// operations named.
+func (h *History) ClearRedo() {
+	h.redoStack = nil
+	h.dropUnnamedForward()
+}
+
+// RecordPurge records the slot that followed a purged slot (nil at the tail).
+// Document installs it as the root's purge observer while the history holds
+// anything a purge could strand.
+func (h *History) RecordPurge(slot, next *time.Ticket) {
+	if h.forward == nil {
+		h.forward = make(crdt.SlotForwarding)
+	}
+	// A record a replay left is more precise: it names the newest slot placed
+	// at this anchor, which is where the anchor's place now ends.
+	if _, ok := h.forward[slot.Key()]; ok {
+		return
+	}
+	h.forward[slot.Key()] = next
+}
+
+// PruneForward drops every forwarding record no stacked anchor names, after
+// pointing the ones that stay at the end of their chains. Run after each
+// collection, it keeps the records bounded by the anchors the stacks hold,
+// not by how many slots were ever purged.
+func (h *History) PruneForward() {
+	if len(h.forward) == 0 {
+		return
+	}
+	h.forward.Compress(h.namedAnchors())
+	if len(h.forward) == 0 {
+		h.forward = nil
+	}
+}
+
+// dropUnnamedForward drops every forwarding record no stacked anchor names,
+// leaving the others as they are. It runs whenever the stacks lose
+// operations -- after a replay and when a stack is cleared -- so records do
+// not pile up between collections, or without any. A record no stacked
+// anchor names is never needed again: an anchor pushed later names a slot
+// the document holds at that point.
+func (h *History) dropUnnamedForward() {
+	if len(h.forward) == 0 {
+		return
+	}
+	keep := h.namedAnchors()
+	for key := range h.forward {
+		if _, ok := keep[key]; !ok {
+			delete(h.forward, key)
+		}
+	}
+	if len(h.forward) == 0 {
+		h.forward = nil
+	}
+}
+
+// namedAnchors returns the keys of the anchors the stacked Add and Move
+// operations name.
+func (h *History) namedAnchors() map[string]struct{} {
+	keep := make(map[string]struct{})
+	collect := func(stack [][]HistoryOperation) {
+		for _, entries := range stack {
+			for _, entry := range entries {
+				var prev *time.Ticket
+				switch op := entry.Op.(type) {
+				case *operations.Add:
+					prev = op.PrevCreatedAt()
+				case *operations.Move:
+					prev = op.PrevCreatedAt()
+				}
+				if prev != nil {
+					keep[prev.Key()] = struct{}{}
+				}
+			}
+		}
+	}
+	collect(h.undoStack)
+	collect(h.redoStack)
+	return keep
+}
+
+// Forward returns the forwarding records undo and redo replays resolve
+// anchors with, allocating them so a replay can add to them.
+func (h *History) Forward() crdt.SlotForwarding {
+	if h.forward == nil {
+		h.forward = make(crdt.SlotForwarding)
+	}
+	return h.forward
+}
 
 // ReconcileCreatedAt rewrites any stacked operation's createdAt or
 // prevCreatedAt that still points at prevCreatedAt, replacing it with

@@ -31,6 +31,14 @@ type ElementEntry struct {
 	elem         Element
 	positionNode *RGATreeListNode
 	posMovedAt   *time.Ticket
+
+	// deadSlots are the still-linked dead position nodes that belong to this
+	// element: the slots it was moved off, and the slots of moves that lost
+	// the position register to a later one. Together with positionNode they
+	// are every slot a producer may have seen the element in, which is what
+	// SetAnchor chooses from. A slot leaves this list when it is purged, so
+	// the list is bounded by the garbage the array already holds.
+	deadSlots []*RGATreeListNode
 }
 
 // RGATreeListNode is a position slot in the RGA linked list.
@@ -40,6 +48,11 @@ type RGATreeListNode struct {
 	elementEntry *ElementEntry
 	createdAt    *time.Ticket
 	removedAt    *time.Ticket
+
+	// owner is the element a dead slot belongs to (see
+	// ElementEntry.deadSlots), nil for a live slot and for a dead slot whose
+	// element could not be determined after a snapshot restore.
+	owner *ElementEntry
 
 	prev *RGATreeListNode
 	next *RGATreeListNode
@@ -191,6 +204,10 @@ type RGATreeList struct {
 	nodeMapByIndex        *treelist.Tree[*RGATreeListNode]
 	nodeMapByCreatedAt    map[string]*RGATreeListNode
 	elementMapByCreatedAt map[string]*ElementEntry
+
+	// pendingOwners carries the owner createdAt of dead slots appended by
+	// AddOwnedDeadPosition until LinkDeadSlots resolves them. Nil otherwise.
+	pendingOwners map[*RGATreeListNode]*time.Ticket
 }
 
 // NewRGATreeList creates a new instance of RGATreeList.
@@ -255,14 +272,112 @@ func (a *RGATreeList) Add(elem Element) error {
 }
 
 // AddDeadPosition appends a dead position node during snapshot restoration.
+// Call LinkDeadSlots once the list is complete.
 func (a *RGATreeList) AddDeadPosition(posCreatedAt, removedAt *time.Ticket) {
+	a.AddOwnedDeadPosition(posCreatedAt, removedAt, nil)
+}
+
+// AddOwnedDeadPosition appends a dead position node that belongs to the
+// element of the given creation time, when it is known (DeepCopy). The owner
+// may be appended later; LinkDeadSlots resolves it.
+func (a *RGATreeList) AddOwnedDeadPosition(posCreatedAt, removedAt, ownerCreatedAt *time.Ticket) {
 	node := newBarePositionNode(posCreatedAt)
 	node.removedAt = removedAt
+	if ownerCreatedAt != nil {
+		if a.pendingOwners == nil {
+			a.pendingOwners = make(map[*RGATreeListNode]*time.Ticket)
+		}
+		a.pendingOwners[node] = ownerCreatedAt
+	}
 	prevNode := a.last
 	insertNodeAfter(prevNode, node)
 	a.last = node
 	a.nodeMapByIndex.InsertAfter(prevNode.indexNode, node.indexNode)
 	a.nodeMapByCreatedAt[posCreatedAt.Key()] = node
+}
+
+// LinkDeadSlots attaches every dead slot appended by AddDeadPosition to the
+// element it belongs to, once all elements are in the list. A slot with a known
+// owner key is linked to it. Otherwise the owner is inferred: a slot keyed by
+// an element's createdAt is that element's first slot, and a dead slot's
+// removedAt is the move that took the element off it (or, for a losing move's
+// slot, the move that held the register), which is the createdAt of another
+// slot of the same element. A slot whose chain reaches a purged slot stays
+// unowned; SetAnchor then simply does not consider it.
+//
+// Every slot on a walked chain resolves to the same owner, so the walk records
+// it for each of them and no chain is walked twice: linking is linear in the
+// number of slots, and iterative so a long chain does not deepen the stack.
+func (a *RGATreeList) LinkDeadSlots() {
+	resolved := make(map[*RGATreeListNode]*ElementEntry)
+	var path []*RGATreeListNode
+	for node := a.dummyHead.next; node != nil; node = node.next {
+		if node.elementEntry != nil || node.owner != nil {
+			continue
+		}
+		path = path[:0]
+		entry := a.resolveDeadSlotOwner(node, resolved, &path)
+		if entry != nil {
+			node.owner = entry
+			entry.deadSlots = append(entry.deadSlots, node)
+		}
+	}
+	a.pendingOwners = nil
+}
+
+// resolveDeadSlotOwner follows the removedAt chain from the given slot until a
+// slot whose owner is known, and records the result for every slot it passed
+// in resolved. A slot already on the walk is recorded as unowned before the
+// walk leaves it, so a cycle ends at the first revisit with no owner.
+func (a *RGATreeList) resolveDeadSlotOwner(
+	node *RGATreeListNode,
+	resolved map[*RGATreeListNode]*ElementEntry,
+	path *[]*RGATreeListNode,
+) *ElementEntry {
+	var entry *ElementEntry
+	for {
+		if e, ok := resolved[node]; ok {
+			entry = e
+			break
+		}
+		if e, known := a.deadSlotOwnerHint(node); known {
+			entry = e
+			break
+		}
+		resolved[node] = nil
+		*path = append(*path, node)
+		next, ok := a.nodeMapByCreatedAt[node.removedAt.Key()]
+		if !ok || next == node {
+			break
+		}
+		node = next
+	}
+	for _, n := range *path {
+		resolved[n] = entry
+	}
+	return entry
+}
+
+// deadSlotOwnerHint returns the owner of the given slot when the slot itself
+// tells it, without following its removedAt. known is false when the owner
+// must be looked up through the slot's removedAt.
+func (a *RGATreeList) deadSlotOwnerHint(node *RGATreeListNode) (entry *ElementEntry, known bool) {
+	if node.elementEntry != nil {
+		return node.elementEntry, true
+	}
+	if node.owner != nil {
+		return node.owner, true
+	}
+	if key, ok := a.pendingOwners[node]; ok {
+		return a.elementMapByCreatedAt[key.Key()], true
+	}
+	if entry, ok := a.elementMapByCreatedAt[node.createdAt.Key()]; ok {
+		return entry, true
+	}
+	if node.removedAt == nil {
+		return nil, true
+	}
+	return nil, false
 }
 
 // AddMovedElement appends an element with explicit position identity during
@@ -443,6 +558,7 @@ func (a *RGATreeList) MoveAfter(prevCreatedAt, createdAt, executedAt *time.Ticke
 		// slot while a replica that had not seen the winner still anchored
 		// on it, and made replicas disagree on the slot's removedAt.
 		deadPosNode.removedAt = entry.posMovedAt
+		a.adoptDeadSlot(entry, deadPosNode)
 		a.nodeMapByIndex.UpdateWeight(deadPosNode.indexNode)
 		return deadPosNode, diff, nil
 	}
@@ -462,6 +578,7 @@ func (a *RGATreeList) MoveAfter(prevCreatedAt, createdAt, executedAt *time.Ticke
 	oldPosNode := entry.positionNode
 	oldPosNode.elementEntry = nil
 	oldPosNode.removedAt = executedAt
+	a.adoptDeadSlot(entry, oldPosNode)
 	a.nodeMapByIndex.UpdateWeight(oldPosNode.indexNode)
 
 	// NOTE: We do NOT delete/reassign nodeMapByCreatedAt[createdAt] here.
@@ -619,6 +736,19 @@ func (a *RGATreeList) release(node *RGATreeListNode) {
 	}
 	node.prev, node.next = nil, nil
 
+	if owner := node.owner; owner != nil {
+		for i, slot := range owner.deadSlots {
+			if slot == node {
+				last := len(owner.deadSlots) - 1
+				owner.deadSlots[i] = owner.deadSlots[last]
+				owner.deadSlots[last] = nil
+				owner.deadSlots = owner.deadSlots[:last]
+				break
+			}
+		}
+		node.owner = nil
+	}
+
 	a.nodeMapByIndex.Delete(node.indexNode)
 
 	// nodeMapByCreatedAt is keyed by position node's createdAt.
@@ -680,20 +810,89 @@ func (a *RGATreeList) insertPositionAfter(
 	return newNode, nil
 }
 
-// Set sets the given element at the given creation time.
+// adoptDeadSlot records that the given dead slot belongs to the entry.
+func (a *RGATreeList) adoptDeadSlot(entry *ElementEntry, node *RGATreeListNode) {
+	if node.owner == entry {
+		return
+	}
+	node.owner = entry
+	entry.deadSlots = append(entry.deadSlots, node)
+}
+
+// SetAnchor returns the position identity a set on the element of the given
+// creation time inserts after, given the version vector of the change that
+// carries the set: the slot the producer saw the element in.
+//
+// A set must land where the element was when the set was produced, whatever
+// moves arrive concurrently. The element's first slot is that place only if
+// the producer had not seen the element move. Once it had, the first slot is a
+// slot the producer has seen dead, and naming it breaks "seen implies never
+// referenced again": a replica that already collected it resolves the set
+// through the element's current slot instead, and the replicas diverge (K2).
+//
+// The producer's slot is recoverable from the vector alone. Its view of the
+// position register is the largest move of the element the vector covers,
+// because the register is last-writer-wins on the move ticket, and the slot
+// that move created is keyed by that ticket. With no covered move it is the
+// first slot. That slot was live to the producer, so the moves that killed it
+// are not covered by the vector, and no replica collects it before applying
+// this set (I3, I5). Every replica therefore sees the same candidate win, and
+// none needs a dead slot kept beyond the usual collection window.
+//
+// Moves made earlier in the same change as the set (same actor, same lamport
+// as executedAt) do not count: a change applies atomically, so the slot such a
+// move kills is still linked when the set runs on every replica, and keeping
+// it as the anchor preserves main's result for a move and a set in one change,
+// whose undo relies on the old value returning to that slot.
+//
+// An empty vector (a change stored before changes carried one) keeps the
+// first-slot resolution.
+func (a *RGATreeList) SetAnchor(
+	createdAt *time.Ticket,
+	vector time.VersionVector,
+	executedAt *time.Ticket,
+) *time.Ticket {
+	entry, ok := a.elementMapByCreatedAt[createdAt.Key()]
+	if !ok || len(vector) == 0 || (entry.posMovedAt == nil && len(entry.deadSlots) == 0) {
+		return createdAt
+	}
+
+	var best *RGATreeListNode
+	consider := func(node *RGATreeListNode) {
+		if !vector.EqualToOrAfter(node.createdAt) {
+			return
+		}
+		if executedAt != nil && node.createdAt.Lamport() == executedAt.Lamport() &&
+			node.createdAt.ActorID().Compare(executedAt.ActorID()) == 0 {
+			return
+		}
+		if best == nil || node.createdAt.After(best.createdAt) {
+			best = node
+		}
+	}
+	consider(entry.positionNode)
+	for _, node := range entry.deadSlots {
+		consider(node)
+	}
+	if best == nil {
+		return createdAt
+	}
+	return best.createdAt
+}
+
+// Set sets the given element at the given creation time. The new element is
+// inserted after the slot SetAnchor picks for the given vector.
 func (a *RGATreeList) Set(
 	createdAt *time.Ticket,
 	element Element,
 	executedAt *time.Ticket,
+	vector time.VersionVector,
 ) (*RGATreeListNode, error) {
 	if _, ok := a.elementMapByCreatedAt[createdAt.Key()]; !ok {
 		return nil, fmt.Errorf("set %s: %w", createdAt.Key(), ErrChildNotFound)
 	}
 
-	// Use the element's original position (via nodeMapByCreatedAt[createdAt])
-	// so that Set always inserts at the position where the element was when
-	// the Set operation was created, regardless of concurrent moves.
-	_, err := a.insertAfter(createdAt, element, executedAt)
+	_, err := a.insertAfter(a.SetAnchor(createdAt, vector, executedAt), element, executedAt)
 	if err != nil {
 		return nil, nil
 	}

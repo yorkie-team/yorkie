@@ -55,9 +55,44 @@ func NewMove(
 func (o *Move) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
 	parent := root.FindByCreatedAt(o.parentCreatedAt)
 
+	if source == OpSourceUndoRedo && parent == nil {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
+
 	obj, ok := parent.(*crdt.Array)
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
+	}
+
+	// An undo or redo replay must not name what a peer may have collected
+	// (crdt.HistoryContext). A collected target is skipped; a target that is
+	// removed, or under a removed ancestor, that a peer may have collected is
+	// declined, keeping the reverse a move of it would have pushed; such an
+	// anchor is resolved to the place it stood. See
+	// crdt.RGATreeList.ResolveHistoryAnchor.
+	var anchor *time.Ticket
+	if source == OpSourceUndoRedo {
+		if !obj.HoldsElement(o.createdAt) {
+			return ExecutionResult{}, ErrOperationSkipped
+		}
+		if root.RemovedInReplay(obj.GetByID(o.createdAt)) {
+			prevCreatedAt, err := obj.FindPrevCreatedAt(o.createdAt)
+			if err != nil {
+				return ExecutionResult{}, err
+			}
+			return ExecutionResult{
+				Reverse:  NewMove(o.parentCreatedAt, prevCreatedAt, o.createdAt, o.executedAt),
+				Declined: true,
+			}, nil
+		}
+		prev, ok, rewritten := obj.ResolveHistoryAnchor(o.prevCreatedAt, root.HistoryContext(), false)
+		if !ok {
+			return ExecutionResult{}, ErrOperationSkipped
+		}
+		if rewritten {
+			anchor = o.prevCreatedAt
+			o.prevCreatedAt = prev
+		}
 	}
 
 	// The reverse must capture the target's current predecessor before
@@ -81,6 +116,9 @@ func (o *Move) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (
 	deadNode, diff, err := obj.MoveAfter(o.prevCreatedAt, o.createdAt, o.executedAt)
 	if err != nil {
 		return ExecutionResult{}, err
+	}
+	if anchor != nil {
+		root.HistoryContext().RecordHistoryPlacement(anchor, o.executedAt)
 	}
 
 	// The movedAt ticket MoveAfter stamps on the element, which the element's
