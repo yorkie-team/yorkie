@@ -110,7 +110,9 @@ Two more `Array` paths name an element's old slots:
   arrives, because the producer has not seen it dead. Locally and in the undo
   stacks the set stays one `ArraySet`. A received or stored `ArraySet` is
   never resolved any other way than by the first slot, so stored changes keep
-  their result and SDKs that predate the rule agree on every set
+  their result and SDKs that predate the rule place such a set the same way. A
+  set those SDKs produce still names the first slot, and still diverges on a
+  peer that collected it
   ([undo-redo.md](undo-redo.md#analysis-array-set--move-undo)).
 - **Undo and redo anchors.** A stacked `Add`, `Move` or `ArraySet` keeps the
   anchor it captured and resolves it when replayed. If a peer may have

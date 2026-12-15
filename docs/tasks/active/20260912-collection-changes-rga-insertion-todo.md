@@ -23,9 +23,9 @@ open.
 
 **Update 2026-12-15.** [Attempt 6](#attempt-6--k2-and-the-history-producer)
 closes K2 and the `Array` history producer in Go, and narrows `Text` undo, with
-no wire change. Stored documents need no migration, and any mix of versions
-agrees on every set ([Mixed versions](#mixed-versions)). See the attempt for
-what it leaves open.
+no wire change. Stored documents need no migration. `Text` undo still diverges
+at about a third of today's rate, and `Array` keeps diverging, less often,
+while older producers are connected ([What remains](#what-remains-measured)).
 
 ## Problem
 
@@ -509,6 +509,12 @@ Diverged replays:
 | Lowered -> this branch | 0 / 0 of 4000 | 0 / 0 of 4000 |
 | v0.7.33 -> this branch | - / 0 of 3999 | - / 0 of 3996 |
 
+This table covers one thing: `Array` logs written by one version and replayed
+by a passive reader of another. In those, and in uncollected builds, the
+versions agree. It does not say that any mix of live editors agrees. An old
+producer still names slots a peer may have collected, whatever version that
+peer runs; see [What remains](#what-remains-measured).
+
 Android, iOS and Rust resolve an insert anchor by slot first as well; that was
 read, not run. Both recordings are committed
 (`pkg/document/testdata/array_set_*.txt`) and replayed by the client and the
@@ -537,12 +543,53 @@ reverse; v0.7.33 with itself is also 1), while the editors of those runs
 diverge less often than on v0.7.33 (8 against 37 of 2000). No gate. These were
 measured while `from` was still the dead node, and not repeated since.
 
+### What remains, measured
+
+Live editors of both SDKs in one document, exchanging wire bytes, with a Go
+server build that recodes every push. 3 clients, 60 steps, undo, no styles,
+4000 seeds per row. Runs in which the replicas ended up different or one could
+not apply a change:
+
+| Editors | `Text` | `Array` |
+|---|---|---|
+| All v0.7.33 | 320 | 1650 |
+| All new, Go | 113 | - |
+| All new, JS | 113 | - |
+| All new, Go and JS together | - | 0 |
+| One new Go, one new JS, one released JS | - | 871 |
+| One new JS, two released JS | - | 1176 |
+
+- **`Text` with undo is not closed.** A fleet of new SDKs only still diverges
+  at about a third of today's rate. With undo off or collection off it is 0.
+- **`Array` in a mixed window improves but is not clean** until the old
+  producers are gone.
+- **No stored data is affected.** In every run, the server build equals a
+  replay of the log from seq 0, on v0.7.33 and on the new code alike. What
+  diverges is a client's view, until it loads the document from the server
+  again.
+
+Known limits of undo, older than this attempt and left as they are:
+
+- A container nested two or more levels deep in a restored one shares its
+  identities with the removed original. With `arr -> inner -> innermost`, one
+  client removing and restoring `inner` while another edits `innermost` leaves
+  that edit in the original on one side and in the copy on the other. Needs a
+  decision on identities.
+- Undoing the removal of a `Text` restores it empty on every peer: the
+  operation that carries an element carries no `Text` content.
+- Undo of object members. The fuzz mixes above hold arrays only. A separate mix
+  of objects in an array, 4000 seeds of 40 steps with 3 clients and collection
+  off, diverges in 357 runs on v0.7.33 and 349 here. In the run traced, an undo
+  restored a member under its old `createdAt` while a peer removed it. With
+  collection on, 1 run in 4000 also panics in `GarbageCollect` (`child not
+  found`), on both.
+
 ### Still open after attempt 6
 
 - **JS port** of all three parts. Convergence does not depend on releasing it
   together; until it ships, a JS set after a move keeps its K2 behaviour and
   its place at the first slot.
-- `Text`: 42 runs left: live nodes between two pieces of one restore (per-span
+- `Text`: 42 runs left in the paired fuzz: live nodes between two pieces of one restore (per-span
   anchors or per-span restores), and nodes that died between the issuer's live
   anchor and the piece. `Tree` undo (K7).
 - K3 and K5 are unchanged. The server keeps not collecting its cached
