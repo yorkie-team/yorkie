@@ -263,11 +263,8 @@ func (d *InternalDocument) Marshal() string {
 // that merges clocks into d.changeID in place never writes a vector the
 // converter is ranging over.
 //
-// The shallow copy does not isolate the pack from SetActor, which rewrites a
-// buffered change's ID and, through the shared operations slice, every
-// operation's executedAt in place. It keeps the pack's change IDs from moving
-// under it; the operations it cannot cover. Nothing has to: SetActor runs at
-// attach, before this document has ever built a pack.
+// It also keeps the pack's change IDs from moving under it when SetActor
+// rewrites the buffered ones.
 func (d *InternalDocument) CreateChangePack() *change.Pack {
 	changes := make([]*change.Change, len(d.localChanges))
 	for i, c := range d.localChanges {
@@ -282,12 +279,18 @@ func (d *InternalDocument) CreateChangePack() *change.Pack {
 // SetActor sets actor into this document. This is also applied in the local
 // changes the document has.
 //
-// It rewrites only the change IDs and each operation's executedAt: the root
-// and the tickets an operation carries keep the previous actor. That is what a
-// replica built from the server's state needs, where the root holds other
-// actors' elements. The client attaching a document it edited offline passes
-// WithReissue to Document.SetActorWithOptions instead, which re-issues every
-// ticket the document minted.
+// It rewrites only the change IDs. Every ticket keeps the actor that minted
+// it, in the root and in the operations alike, each operation's executedAt
+// included. An executedAt is not only a time: it is the identity of a move's
+// slot and of an edit's text nodes, it is compared with the createdAts minted
+// in the same change, and the change's version vector covers it under the
+// previous actor. Rewriting it here and nothing else made peers build another
+// state than the root, or fail to apply the next queued operation. See "Plain
+// SetActor" in docs/design/pre-attach-ticket-reissue.md.
+//
+// The client attaching a document it edited offline passes WithReissue to
+// Document.SetActorWithOptions instead, which re-issues every ticket the
+// document minted while that is still possible.
 func (d *InternalDocument) SetActor(actor time.ActorID) {
 	for _, c := range d.localChanges {
 		c.SetActor(actor)

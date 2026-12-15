@@ -11,9 +11,9 @@ A `Document` has no actor until a client attaches it. Every edit made before
 `Client.Attach` runs under `time.InitialActorID`, so every ticket it mints --
 an element's `createdAt`, a text or tree node's ID -- names the initial actor.
 
-`Client.Attach` used to call `SetActor`, which rewrites only the change IDs
-and each operation's `executedAt`. The root and the tickets inside the
-operations kept the initial actor (`InternalDocument.SetActor` carried a TODO
+`Client.Attach` used to call `SetActor`, which at the time rewrote only the
+change IDs and each operation's `executedAt`. The root and the tickets inside
+the operations kept the initial actor (`InternalDocument.SetActor` carried a TODO
 saying so). Two clients that fill the same key before attaching therefore push
 values with the same `createdAt`:
 
@@ -76,7 +76,7 @@ server's snapshot path, channels, test cases -- are unchanged.
 SetActorWithOptions(actor, WithReissue()):
   prev := current actor
   if prev == actor || !neverSynced() || no local changes:
-      SetActor(actor)                       # legacy behavior
+      SetActor(actor)                       # see "Plain SetActor"
       return
   for each local change:
       ops := converter.ReissueOperations(ops, prev, actor)
@@ -105,6 +105,44 @@ individual tickets; that boundary does not exist before the first sync.
 The lamport-0 ticket `time.InitialTicket` -- the root object and every sentinel
 node -- is shared by all replicas and is never re-issued. Every ticket a change
 mints has the change's lamport, which is at least 1.
+
+### Plain SetActor
+
+The fallback runs on two kinds of document that can hold queued changes: one
+that synced before, was edited while detached and is attached under another
+actor (its client lost its key or was replaced), and a never-synced one whose
+re-issue the client declined (next section). It rewrites the change IDs and
+nothing else. Every ticket keeps the actor that minted it, `executedAt`
+included, so the queued operations build on every peer what they built here.
+
+Until v0.7.33 it also rewrote each operation's `executedAt`, and only that.
+An `executedAt` is more than a time, so the peers disagreed with the local root
+in several ways:
+
+| `executedAt` is | Effect of rewriting it alone |
+|---|---|
+| the identity of the slot a `Move` creates | a later queued `Add`, `Move` or lowered set names the old slot; peers fail with `child not found` on every redelivery |
+| the identity of the nodes an `Edit` creates | a later queued `Edit` names the old nodes; peers fail the same way |
+| compared with `createdAt`s minted in the same change | they differ by delimiter only, so once the actors differ the order does: a `Remove` of an element the change created is ignored, an `Add` and a `Move` at one anchor swap |
+| covered by the change's version vector | the vector names the old actor, so peers treat the new ticket as unseen |
+
+Renaming the move slots consistently -- in later operations, in the root and
+in the undo stacks -- was considered and is not enough. A slot is placed, and a
+move wins or loses, by comparing tickets, so a new actor changes the outcome on
+the peers while the local root keeps the old one. With that rule, up to 20% of
+random queued array edits left the issuer different from its peers, and up to
+8% left peers different from each other, because an element keeps its
+`createdAt` and is then ordered by two actors. With the tickets kept, 16000
+array runs had no failure.
+
+What is given up: should the previous actor still be editing the same document
+elsewhere, its tickets can equal the queued ones. Element `createdAt`s
+always had that exposure. An `executedAt` now has it too, for example two
+sessions setting one object key at the same lamport.
+
+The server logs an operation whose `executedAt` names an actor other than the
+client's and does not refuse it (`validateChangeActors`). A document without
+local changes only takes the actor in its own change ID, as before.
 
 ### One actor, two never-synced documents of one key
 
@@ -215,7 +253,7 @@ re-issue clears them.
 | Replay of a large pre-attach document costs time at attach | One replay of the local changes, the same work the server does on push |
 | A conversion or replay error | The document is left untouched and `Attach` returns the error before any RPC |
 | Documents stored before the fix still hold colliding `createdAt`s | Out of scope; new attaches no longer create them |
-| `SetActor`, the fallback, rewrites shared change values in place | Pre-existing; the re-issue path replaces every structure instead, and no caller deep copies a document holding local changes |
+| `SetActor`, the fallback, rewrites the IDs of shared changes in place | Pre-existing; the re-issue path replaces every structure instead, and no caller deep copies a document holding local changes |
 | A client pushes a change under another client's actor | `PushPull` refuses it with `ErrActorMismatch` (`validateChangeActors`, #2120). The initial actor stays accepted, which a declined re-issue needs; a caller holding a victim's `client_id` is still not separated — see Out of Scope |
 
 ### Design Decisions
@@ -225,6 +263,7 @@ re-issue clears them.
 | An opt-in `WithReissue` option, not a smarter `SetActor` | The server builds documents with `SetActor` from snapshots that legitimately hold initial-actor elements written by the server itself; only the attaching client may re-issue. An option of `SetActor` rather than a second verb keeps the attachable interface unchanged; a functional option rather than a bare bool follows the Uber style guide |
 | Guard on "never synced" rather than a lamport watermark | Before the first sync every ticket of the current actor is local; a watermark is unsound once pulls bump the lamport |
 | Rewrite through protobuf | One generic walk over the wire format reaches every ticket; a per-operation rewrite would have to track every crdt type's ticket fields |
+| Plain `SetActor` keeps every ticket | The root, the queued operations and their vectors stay consistent by construction; rewriting any subset changes how tickets compare |
 | Rebuild the root by replay | Matches the server by construction; rewriting the root in place means re-keying every index |
 
 ## Out of Scope

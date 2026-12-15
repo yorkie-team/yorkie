@@ -381,7 +381,8 @@ func validateRestoreOps(cpBeforePush change.Checkpoint, reqPack *change.Pack) er
 //
 // Only the change ID is refused on, which is what both the pull dedup
 // (ChangeInfo.ActorID) and the presence keying read. An operation's executedAt
-// ticket keeps the actor it was minted under, which a declined re-issue
+// ticket keeps the actor it was minted under, which a declined re-issue, or a
+// document that synced before and is attached under another actor,
 // legitimately leaves behind, so a mismatch there is logged instead.
 func validateChangeActors(
 	ctx context.Context,

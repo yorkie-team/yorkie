@@ -369,8 +369,7 @@ func TestSetActorWithReissue(t *testing.T) {
 		}
 		// The tickets inside the operations and the root keep the initial
 		// actor, exactly as SetActor leaves them.
-		assert.NotZero(t, actorsOf(t, doc)[time.InitialActorID])
-		assert.Less(t, actorsOf(t, doc)[time.InitialActorID], initial)
+		assert.Equal(t, initial, actorsOf(t, doc)[time.InitialActorID])
 	})
 
 	t.Run("an empty document only takes the actor", func(t *testing.T) {

@@ -94,7 +94,6 @@ type Operation interface {
 	// is nil when the operation has none.
 	Execute(root *crdt.Root, source OpSource, vv time.VersionVector) (Operation, error)
 	ExecutedAt() *time.Ticket
-	SetActor(id time.ActorID)
 	ParentCreatedAt() *time.Ticket
 }
 ```
