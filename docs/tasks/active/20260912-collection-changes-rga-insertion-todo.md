@@ -23,8 +23,9 @@ open.
 
 **Update 2026-12-15.** [Attempt 6](#attempt-6--k2-and-the-history-producer)
 closes K2 and the `Array` history producer in Go, and narrows `Text` undo, with
-no wire change. It needs the JS port and decisions K2 and K4 before release;
-see the attempt for what it leaves open.
+no wire change. Stored documents need no migration, and any mix of versions
+agrees on every set ([Mixed versions](#mixed-versions)). See the attempt for
+what it leaves open.
 
 ## Problem
 
@@ -304,7 +305,8 @@ Four parts. Removing any one of them reintroduces failures.
 1. Append and `MoveLast` anchor on the last live slot, not the last node.
 2. A set on a moved element emits `Add` after its current slot plus `Remove`,
    instead of `ArraySet`, which resolves through the element's first slot.
-   Landed in phase 3 and dropped before merge (2026-12-10); K2 is open again.
+   Landed in phase 3 and dropped before merge (2026-12-10). Attempt 6 sends
+   the same pair but keeps the local operation an `ArraySet`.
 3. A `MoveAfter` LWW loser slot records `removedAt = entry.posMovedAt`, the
    winning move, instead of its own ticket.
 4. A local collection moves an undo or redo anchor only off a slot it purges,
@@ -358,11 +360,11 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
 | Gap | Evidence | Fix |
 |---|---|---|
 | I3: `pullPack` reads changes before computing `minVV` | Deterministic test on `advServer` | Closed in phase 1: the vector is still read after `preparePack`, and `pullLaterChanges` then appends the changes stored after the reply's checkpoint |
-| `ArraySet` on a moved element names the element's dead first slot | `TestAdvSetOnMovedElementGap` (`rgafuzz`, diverges); the paired fuzz with and without set ops (phase 3 gate) | Decision K2 |
+| `ArraySet` on a moved element names the element's dead first slot | `TestAdvSetOnMovedElementGap` (`rgafuzz`); the paired fuzz with and without set ops (phase 3 gate) | Closed in Go by attempt 6 (K2) |
 | By-ID anchor APIs (`MoveLast(ticket)`; JS `insertAfter`, `moveAfter`) | Deterministic test | Re-resolve a dead anchor ID to its nearest live neighbour at call time. `deleteByID` keeps its target: a dead target stays a no-op or an error |
 | Undo and redo anchors (history producer), flat and nested arrays | Prototype rebase: nested 85 / 73 per 4000 seeds (`main` 1262 / 1340). The phase 3 rebase was dropped before merge, see phase 5 | Rebase anchors off purged slots without changing the order `main` replays entries in; look up within the array, and drop ops whose parent was collected |
 | `DisableGC` producers (I4) | Deterministic test | Decision K3 |
-| Old SDKs keep naming tombstones | By construction | Decision K4 |
+| Old SDKs keep naming tombstones | By construction | Decision K4, before the server collects its cached document |
 | Stored logs and snapshots that already hold such anchors | #2443 | Server builds stop collecting the cached document and rebuild from seq 0 on an apply error |
 | Clients returning after housekeeping removed their row | Not tested | Decision K5 |
 | `Text` reverse-edit positions, `Tree` reverse-op positions | Measured above | Text likely the same history producer fix (unverified); Tree needs a rule (K7). #2347 takes another route for both |
@@ -370,7 +372,10 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
 ### Decisions
 
 - [x] **K1** Accept the order change above — accepted 2026-12-10
-- [ ] **K2** What a set on a moved element means. `ArraySet` names the
+- [x] **K2** What a set on a moved element means — decided 2026-12-16: the
+      value lands where the producer saw the element, sent as `Add` +
+      `Remove`, while a received `ArraySet` keeps the first slot
+      ([attempt 6](#attempt-6--k2-and-the-history-producer)). What led there: `ArraySet` names the
       element's first slot, which is dead once it moved: a peer that collected
       that slot diverges, and without collection the value lands at the first
       slot, not where the element is. Part 2 ("replace at the current
@@ -391,12 +396,15 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
       now sit in front of the trailing dead first slot. Against a plain-list
       model over 4000 seeds, sets are misplaced in 1756 runs on `main` and
       1890 with K1 (worse in 158, better in 24). K2 decides both.
-      Attempt 6 implements a third option, the newest slot the change's
-      vector covers; what remains is gating it across versions (with K4).
 - [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
       or count them in `minVV`
 - [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
-      is attached, keeping tail tombstones, or a minimum SDK version
+      is attached, keeping tail tombstones, or a minimum SDK version. Narrowed
+      2026-12-16: it no longer gates the release, because nothing the new code
+      sends or reads depends on the peer's version. It is a precondition for
+      letting the server collect its cached document again. Until an old SDK
+      upgrades, its own sets on a moved element can still diverge on a peer
+      that collected the first slot, as they do today
 - [ ] **K5** Pending ops of a client whose row housekeeping deleted: reject or
       regenerate them
 - [ ] **K6** `insertAfter`'s fallback to `elementMapByCreatedAt` turns some
@@ -409,13 +417,17 @@ Six designs ran in parallel worktrees (2026-12-15), each judged on the paired
 fuzz (`TestAdvArrayPaired`, collection on against off) and a new single-replica
 undo oracle (`gc_history_oracle_test.go`, `rgafuzz`). Three were combined:
 
-- **K2, pin the set to a seen slot.** `ArraySet` resolves its anchor to the
-  newest slot of the element that the change's version vector covers. Its
-  producer saw that slot live or saw the move that killed it, so no peer
-  collects it first (I2 by the producer's own vector). A change without a
-  vector keeps `main`'s first slot, and a move earlier in the same change does
-  not count. Snapshots carry no owner of a dead slot, so `LinkDeadSlots`
-  rebuilds it from the `removedAt` chain on load.
+- **K2, pin the set to a seen slot.** The producer inserts the value after the
+  newest slot of the element it holds, a move earlier in the same change not
+  counting. It saw that slot live, so no peer collects it first (I2). When
+  that is not the element's first slot, the buffered change carries `Add`
+  after it plus `Remove` of the element at the set's ticket
+  (`operations.ArraySet.Lower`, `lowerArraySets`). Locally and in the undo
+  stacks the set stays an `ArraySet`, which is what the first try of this pair
+  (2026-12-10) lacked. A received or stored `ArraySet` keeps the first slot. An
+  earlier form of this attempt had every receiver derive the slot from the
+  change's version vector instead; it was replaced on 2026-12-16 because it
+  gave stored sets a new meaning and left old SDKs behind (below).
 - **History producer, resolved lazily.** A replayed `Add`, `Move` or `ArraySet`
   keeps its anchor and resolves it at execution, after `main`'s renames. It is
   rewritten only when a peer may have collected it: the slot was purged
@@ -423,7 +435,10 @@ undo oracle (`gc_history_oracle_test.go`, `rgafuzz`). Three were combined:
   to the nearest live slot in front; a purged one to the slot recorded at
   purge time. Placement records keep LIFO order when several replays name the
   same dead anchor, and replays whose target or parent is dead are not run or
-  sent but still push their reverse, as on `main`.
+  sent but still push their reverse, as on `main`. Replicas can record
+  different moves as the death of one slot, so deciding what a peer may have
+  collected needs the slot's element (`owner`, `deadSlots`). Snapshots do not
+  carry it, so `LinkDeadSlots` rebuilds it from the `removedAt` chain on load.
 - **`Text` undo.** A restore that recreates a purged piece skips nodes the
   restoring change's vector has not seen, cuts the span where the issuer's
   chain is not contiguous, and the issuer sends node-relative positions.
@@ -447,19 +462,66 @@ two replays name slots of one dead run, a redo that inherited the issuer's
 `Text` anchors, quadratic snapshot load in `LinkDeadSlots` and unbounded
 forwarding records.
 
-Open before release:
+### Mixed versions
 
-- **K2 / K4.** The set rule changes where every set with a vector lands after
-  a move, and nothing marks which producer used it: a v0.7.33 SDK places
-  `[a,b,c]`, move `a` last, `set(2, 7)` as `[7,b,c]`, the new code as
-  `[b,c,7]`, and a rebuild from seq 0 replays stored sets with the new rule.
-  It needs an op or protocol marker, or a minimum SDK version with a fence.
-  The `Text` receiver rules have the same mixed-version gap.
-- **JS port** of all three parts in the same release.
+Stored documents need **no migration**, compaction or epoch bump. The log of a
+document holds `ArraySet`s from older producers, and every version resolves
+them to the first slot, so a rebuild from seq 0, a snapshot at any point and
+the next release all give the state their producers saw. New producers only add
+`Add`, `Remove` and first-slot `ArraySet`s to it, which is also why a rollback
+is safe. The first form of this attempt failed here: it replayed stored sets by
+the new rule, and v0.7.33 peers placed new sets by the old one (`[a,b,c]`, move
+`a` last, `set(2, 7)` was `[7,b,c]` there and `[b,c,7]` here).
+
+Changes dumped from 2000 seeds each of flat and nested `Array` edits, 20
+rounds, undo 25%, late attach and in-flight edits, through protobuf, replayed
+on another version. "Collecting" is a passive reader using the `minVV` it was
+sent; "seq 0" applies the log without collecting, as a server build does.
+Diverged replays:
+
+| Producer -> reader | 3 clients, collecting / seq 0 | 5 clients, collecting / seq 0 |
+|---|---|---|
+| First form -> v0.7.33 Go | 627 / 922 of 4000 | 1067 / 1277 of 4000 |
+| First form -> JS main (`5f4b81897`) | 339 / 489 of 2000 | not run |
+| v0.7.33 -> first form | - / 932 of 3996 | - / 1282 of 3998 |
+| Lowered -> v0.7.33 Go | 0 / 0 of 4000 | 0 / 0 of 4000 |
+| Lowered -> JS main (`5f4b81897`) | 0 / 0 of 4000 | 0 / 0 of 4000 |
+| Lowered -> this branch | 0 / 0 of 4000 | 0 / 0 of 4000 |
+| v0.7.33 -> this branch | - / 0 of 3999 | - / 0 of 3996 |
+
+Android, iOS and Rust resolve an insert anchor by slot first as well; that was
+read, not run. Both recordings are committed
+(`pkg/document/testdata/array_set_*.txt`) and replayed by the client and the
+server build tests.
+
+Sending changes through protobuf in `advServer` also exposed two defects of
+history replay, both older than this attempt and fixed with it:
+
+- A value restored by an undo or redo of a set kept the `removedAt` of the
+  element it was copied from when a peer had removed that element. The wire
+  drops it, so only the undoing replica held the value removed (seed 162 at 5
+  clients, also on v0.7.33). The copy now starts without `movedAt` and
+  `removedAt`.
+- A replayed `Remove` looked its target up by identity in the whole document
+  and could find the member of a restored copy of a removed array, then name
+  the removed original, which a peer had collected ("not applicable datatype",
+  seed 21526). It now asks the array.
+
+The `Text` receiver rules are not lowered. Server builds agree in both
+directions, 0 of about 2000 logs each. A reader that had collected the piece
+diverges in 12 of 1992 (new producer, v0.7.33 reader) and 1 of 1963 (the
+reverse; v0.7.33 with itself is also 1), while the editors of those runs
+diverge less often than on v0.7.33 (8 against 37 of 2000). No gate.
+
+### Still open after attempt 6
+
+- **JS port** of all three parts. Convergence does not depend on releasing it
+  together; until it ships, a JS set after a move keeps its K2 behaviour and
+  its place at the first slot.
 - `Text`: 26 runs left, where live nodes sit between two pieces of one restore
   (per-span anchors or per-span restores). `Tree` undo (K7).
 - K3 and K5 are unchanged. The server keeps not collecting its cached
-  document until these close.
+  document until these and K4 close.
 
 ## Plan
 
@@ -519,18 +581,17 @@ release.
       `InsertAfter`, `MoveAfter` or `DeleteByID`: `MoveBefore`, `MoveFront`
       and `MoveLast` with a target seen removed are no-ops, and a dead `next`
       resolves to its nearest live predecessor
-- [ ] **Set on a moved element** (K2). `Add` + `Remove` landed and was
-      dropped (2026-12-10, see K2); a set emits `ArraySet` as on `main`. Open
-      producer paths left for `Array`: `ArraySet` on a moved element, and undo
-      and redo anchors (phase 5)
+- [x] **Set on a moved element** (K2). `Add` + `Remove` landed and was
+      dropped (2026-12-10, see K2), then landed again in attempt 6 as the wire
+      form of a set that stays an `ArraySet` locally. Go only so far
 - [ ] **History.** Moved to phase 5 as the history producer follow-up
 - [x] JS: the same two parts (anchors in `json/array.ts`, the loser slot in
       `RGATreeList`) with matching tests — yorkie-team/yorkie-js-sdk#1580.
       JS also makes `deleteByID` of a seen-removed element produce nothing,
       a JS-only by-ID producer that Go does not have
 - [ ] Gate: the phase 2 fuzz at 0 paired failures for `Array` without undo, and
-      the existing barrier and cost fixtures unchanged. Met only without set
-      ops (K2 open). 2000 seeds, 20 rounds, 3 and 5 clients, `onlyGCFails`
+      the existing barrier and cost fixtures unchanged. Phase 3 alone met it
+      only without set ops; attempt 6 meets it with them, in Go. 2000 seeds, 20 rounds, 3 and 5 clients, `onlyGCFails`
       `main` -> branch: flat 890 -> 454, 968 -> 715; with late attach and
       in-flight edits 1130 -> 641, 1274 -> 924; the same two mixes with
       `ADV_NOSET=1` 432-724 -> 0. With undo 25% (history producer open):

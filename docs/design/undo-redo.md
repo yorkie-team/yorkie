@@ -177,14 +177,13 @@ The reverse is an `ArraySetOperation` that targets the forward op's newly
 inserted element (`newCreatedAt`) and restores the previous value (deep-copied).
 This effectively swaps the new value back to the old one.
 
-**Known issue — Set after Move**: `RGATreeList.set` is implemented as
-`insertAfter(createdAt, newValue) + delete(createdAt)`. The `insertAfter` uses
-`nodeMapByCreatedAt[createdAt]` to find the insertion anchor. After a move, this
-resolves to the element's **original dead position** — not its current position.
-This is intentional for concurrent convergence (Move→Set and Set→Move both
-produce the same result), but it means undo restores the value at the dead
-position instead of the moved position. See the analysis section
-"Array Set + Move Undo" below for details and proposed fix.
+**Set after Move**: the value goes after the slot the replica that sets or
+undoes sees the element in, not after the element's first slot, so undo
+restores it at the moved position. When the two slots differ, the change sends
+the set as `Add` + `Remove`; the local operation and its reverse stay
+`ArraySetOperation`. See "Array Set + Move Undo" below. Implemented in the Go
+SDK; until the JS SDK ports it, a JS set or undo after a move still lands at
+the first slot.
 
 #### Counter.increase → IncreaseOperation
 
@@ -650,7 +649,7 @@ Oldest entries are evicted when the cap is reached.
 |------|----|----|-------|
 | Text single-client | ✅ | ✅ | insert, delete, replace, style. Go: `test/integration/history_text_test.go` (64 runtime instances) |
 | Text multi-client reconciliation | ✅ | ✅ | Convergence passes for all 7 cases (but see content correctness below). Go: `test/integration/history_text_reconcile_test.go` (9) |
-| Array undo | ✅ | ✅ | add, remove, move, set. Go: `test/integration/history_array_test.go` (84, 4 skipped — Array Set+Move, see below) |
+| Array undo | ✅ | ✅ | add, remove, move, set. Go: `test/integration/history_array_test.go` (84) |
 | Tree single-client (splitLevel=0) | ✅ | ✅ | All op types + chained ops |
 | Tree split undo/redo (L1 + L2) | ✅ | ✅ | Boundary-deletion reverse ops. See [tree-split-undo-redo.md](tree-split-undo-redo.md). Go: `test/integration/history_tree_split_test.go` (79, 1 skipped — `split-l2 → split-l2`, confirmed real in both SDKs) |
 | Tree multi-client (non-overlapping) | ✅ | ✅ | Cases 1, 2, 7 (left/right/adjacent) |
@@ -663,7 +662,7 @@ Oldest entries are evicted when the cap is reached.
 
 Go's port target is v0.7.16; it deliberately reproduces every JS behavior in
 this table, including the known defects documented below (Overlapping undo
-content duplication, Array Set + Move, GC vs undo) and the "Analysis" sections
+content duplication, GC vs undo; Array Set + Move was one until Go fixed it) and the "Analysis" sections
 that follow. A JS-only fix would widen, not close, the SDK gap — see
 [undo-redo-go-port.md](undo-redo-go-port.md)'s Non-Goals.
 
@@ -672,7 +671,7 @@ that follow. A JS-only fix would widen, not close, the SDK gap — see
 | Priority | Item | Details |
 |----------|------|---------|
 | HIGH | Overlapping undo content duplication | Both Text and Tree produce duplicate content when overlapping deletes are both undone. Text converges but content is wrong; Tree diverges. See analysis below. **Update:** identity-preserving restore has since fixed the Text case (see the "Overlapping Undo Content Duplication" analysis note below) — the two `it.skip` correctness tests were stale in JS and pass, un-skipped, in Go's port (`test/integration/history_text_reconcile_test.go`'s `TestReconcileOverlappingUndoDuplicatesContent`). The Tree case remains open for the copy-reinsert fallback path. |
-| HIGH | Array Set + Move undo | Set after Move restores value at dead position. Requires proto change. See analysis below. 4 tests skipped in JS SDK, ported as 4 identical skips in Go (`test/integration/history_array_test.go`). |
+| JS only | Array Set + Move undo | Set after Move restored the value at the dead position. Fixed in Go without a proto change, see the resolution at the end of the analysis below. The JS SDK still skips its 4 tests until it ports this |
 | MED | GC vs undo interaction | Issue #664. GC can purge elements still referenced by undo/redo stack. Identical in Go — see [undo-redo-go-port.md](undo-redo-go-port.md)'s Risks table. |
 | LOW | History reconciliation performance | O(n) stack scan → indexed lookup. Same in Go. |
 
@@ -826,8 +825,9 @@ d2 redo: delete "." via CRDTTreePos → same node on all clients
 ### Analysis: Array Set + Move Undo
 
 When an element is moved and then set (value replaced), undoing the set
-restores the value at the element's original dead position instead of
-its moved position.
+restored the value at the element's original dead position instead of
+its moved position. [Resolved](#resolution-lower-the-set-on-the-wire) without a
+wire change; the analysis below records why the obvious fixes fail.
 
 #### Concrete Example
 
@@ -842,7 +842,7 @@ Undo set → actual:      [a, c, d, e]   ← 'a' at front, not after 'c'
 ```
 
 4 tests skipped in JS SDK (`move-*-set` combinations in
-`history_array_test.ts`).
+`history_array_test.ts`). The Go port of the same cases runs.
 
 #### Root Cause
 
@@ -897,8 +897,10 @@ message Operation {
 Both Go and JS SDKs serialize/deserialize the new field. Old clients
 ignore it (optional field, backward compatible).
 
-This is the **recommended approach**. It requires a coordinated proto +
-Go + JS change.
+**Superseded** by the resolution below. Old clients ignoring the field is
+not compatible: they place the value at the first slot and diverge from every
+replica that reads it, and an old server drops the field when it re-encodes
+the change. Field number 5 is `restore_mode` by now.
 
 **Approach C: Change `set` to use current position**
 
@@ -918,3 +920,36 @@ Return two reverse operations: a `ArraySetOperation` (restore value) +
 `ArraySetOperation` values, changing the element's `createdAt`. The
 paired `MoveOperation` references the old `createdAt`, which becomes
 stale. Keeping them synchronized requires complex bookkeeping.
+
+#### Resolution: lower the set on the wire
+
+The producer pins the slot and the wire carries it in operations every SDK
+already applies.
+
+- **Local.** `setByIndexInternal`, and an undo or redo replay of an `ArraySet`,
+  pick the newest slot of the element that this replica holds
+  (`RGATreeList.SetAnchor`) and store it on the operation. Slots made by a move
+  in the same change are skipped, so undoing a move and a set made in one
+  change restores both. The reverse is an `ArraySet` as before.
+- **Wire.** When the change is buffered, after both roots ran it and the
+  history stacks were reconciled, `lowerArraySets` replaces each set whose slot
+  is not the element's first one with `Add(prev = slot, value)` and
+  `Remove(element)`, in that order and at the set's own ticket. `ArraySet`
+  executes as exactly that insert and delete, so peers build the same slots,
+  tombstones and sizes. A set on an unmoved element is sent as it is.
+- **Receiver.** An `ArraySet` always means the first slot. Nothing about the
+  change that carries it, its source or its vector, changes that.
+
+There is no new field, capability or version check. Every SDK that resolves an
+insert anchor by slot (Go and JS since v0.7.6) applies the pair as the producer
+meant it. Peers receive `add` and `remove` events for such a set, and
+`ListChanges` counts two operations.
+
+Sending a pair was tried before and dropped because the local operation was the
+pair too, so its reverse was an `Add` that re-anchored the old value on a
+neighbour. Keeping the local operation an `ArraySet` removes that problem.
+
+The value an undo restores is also renewed: the copy drops the `movedAt` and
+`removedAt` of the element it was taken from, which the wire does not carry for
+a primitive or a counter. A copy taken after a concurrent removal otherwise
+stayed removed on the undoing replica only.

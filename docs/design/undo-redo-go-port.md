@@ -39,6 +39,9 @@ document breaks in production.
 - Fixing the open items listed in [undo-redo.md](undo-redo.md) — overlapping
   undo content duplication, Tree reconciliation Cases 3–6, `ArraySet` + `Move`
   undo, GC vs. undo (#664). These stay broken identically in both SDKs.
+  `ArraySet` + `Move` undo has since been fixed in Go
+  ([undo-redo.md](undo-redo.md#resolution-lower-the-set-on-the-wire)), and its
+  4 cases in `history_array_test.go` are no longer skipped.
 - Emitting local change events from `Undo` / `Redo`. The Go SDK's `Update` does
   not emit local events today; that pre-existing difference is out of scope.
 - Fixing defects found while porting Task 7 (presence in the history) that

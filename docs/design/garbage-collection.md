@@ -100,20 +100,27 @@ For `Array` the Go SDK keeps I1 and I2 as follows:
 
 Two more `Array` paths name an element's old slots:
 
-- **`ArraySet` on a moved element.** `ArraySet` resolves its anchor to the
-  newest slot of the element that the change's version vector covers, not to
-  the first slot. The producer saw that slot, so no peer collects it before
-  the set arrives. A change without a vector resolves to the first slot, as
-  before. Snapshots do not carry which element owns a dead slot, so loading
-  one rebuilds it from the `removedAt` chain (`LinkDeadSlots`). Replicas that
-  predate this rule resolve to the first slot, so mixed versions place such a
-  set differently until the rule is gated by version.
+- **A set on a moved element.** On the wire an `ArraySet` names the element's
+  first slot, and every receiver inserts the value after that slot. Once the
+  element has moved, the producer has seen that slot dead. The producer
+  therefore inserts after the slot it sees the element in
+  (`RGATreeList.SetAnchor`) and sends the set as an `Add` after that slot plus
+  a `Remove` of the element, both at the set's ticket
+  (`operations.ArraySet.Lower`). No peer collects that slot before the pair
+  arrives, because the producer has not seen it dead. Locally and in the undo
+  stacks the set stays one `ArraySet`. A received or stored `ArraySet` is
+  never resolved any other way than by the first slot, so stored changes keep
+  their result and SDKs that predate the rule agree on every set
+  ([undo-redo.md](undo-redo.md#analysis-array-set--move-undo)).
 - **Undo and redo anchors.** A stacked `Add`, `Move` or `ArraySet` keeps the
   anchor it captured and resolves it when replayed. If a peer may have
   collected it (this replica purged it, or the vector of a pack it sent covers
   the removal), the anchor becomes the nearest live slot in front, or the slot
   recorded when it was purged. A replay whose target or parent is dead is not
-  run or sent. `Text` restores skip nodes the restoring change has not seen and
+  run or sent. A slot left by a move may be recorded dead under different
+  moves on different replicas, so a replay also needs to know which element
+  the slot belonged to. Snapshots do not carry that; loading one rebuilds it
+  from the `removedAt` chain (`LinkDeadSlots`). `Text` restores skip nodes the restoring change has not seen and
   carry node-relative positions from the issuer.
 
 The server does not depend on I1, I2 and I4 for its own document, because it
