@@ -117,7 +117,7 @@ Two more `Array` paths name an element's old slots:
 - **Undo and redo anchors.** A stacked `Add`, `Move` or `ArraySet` keeps the
   anchor it captured and resolves it when replayed. If a peer may have
   collected it (this replica purged it, or the vector of a pack it sent covers
-  the removal), the anchor becomes the nearest live slot in front, or the slot
+  the removal, or its own vector once it is detached), the anchor becomes the nearest live slot in front, or the slot
   recorded when it was purged. A replay whose target or parent is dead is not
   run or sent. A slot left by a move may be recorded dead under different
   moves on different replicas, so a replay also needs to know which element

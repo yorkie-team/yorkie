@@ -167,7 +167,8 @@ type Document struct {
 	updating atomic.Bool
 
 	// sentVector is the version vector of the last change pack this document
-	// built. See CreateChangePack.
+	// built, or of the document itself when it was last detached. See
+	// CreateChangePack and SetStatus.
 	sentVector atomic.Pointer[time.VersionVector]
 
 	// presenceDroppedOnce ensures the warn-log issued when a presenceless
@@ -1221,6 +1222,15 @@ func (d *Document) SetStatus(status StatusType) {
 	defer d.mu.Unlock()
 
 	d.doc.SetStatus(status)
+
+	// Detaching drops this document's row on the server, so minVV stops
+	// waiting for it: peers may collect any removal it holds, those of its
+	// last pull included, which no pack has reported. An undo or redo run
+	// before the next attach must not name them.
+	if status == StatusDetached {
+		vector := d.doc.VersionVector().DeepCopy()
+		d.sentVector.Store(&vector)
+	}
 }
 
 // SetMaxSizeLimit records the per-document size limit the server reported at
