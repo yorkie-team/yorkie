@@ -67,6 +67,15 @@ type HistoryContext struct {
 	// passed holds the slots the last ResolveHistoryAnchor walked back over,
 	// for RecordHistoryPlacement.
 	passed []*time.Ticket
+
+	// runFronts maps every slot a resolution in this context walked back over
+	// to the front slot of the run of unnameable slots it stands in, so each is
+	// walked once however many operations are anchored in the run. The entries
+	// stay valid for the whole replay: a replay places slots only behind one
+	// that may be named, so never inside a run, and it neither revives nor
+	// purges a slot, nor makes one unnameable, since its own removals carry
+	// tickets no sent vector covers.
+	runFronts map[*RGATreeListNode]*RGATreeListNode
 }
 
 // covered reports whether the given removal may already be collected by a
@@ -271,13 +280,35 @@ func (a *RGATreeList) ResolveHistoryAnchor(
 		}
 	}
 
-	var passed []*time.Ticket
-	for node != a.dummyHead && node.IsRemoved() && ctx.slotCovered(node) {
-		passed = append(passed, node.createdAt)
-		node = node.prev
+	if ctx == nil {
+		// Without a context every slot may be named.
+		return node.createdAt, true, node.createdAt.Key() != prev.Key()
 	}
-	if ctx != nil {
-		ctx.passed = passed
+
+	// A slot an earlier operation of this replay walked over leads straight to
+	// the front of its run. The slots this jumps over are left out of passed:
+	// that operation recorded a placement for each of them.
+	var walked []*RGATreeListNode
+	var front *RGATreeListNode
+	for node != a.dummyHead {
+		known, ok := ctx.runFronts[node]
+		if !ok {
+			if !node.IsRemoved() || !ctx.slotCovered(node) {
+				break
+			}
+			walked = append(walked, node)
+			known = node
+		}
+		front = known
+		node = front.prev
+	}
+	if len(walked) > 0 && ctx.runFronts == nil {
+		ctx.runFronts = make(map[*RGATreeListNode]*RGATreeListNode)
+	}
+	ctx.passed = nil
+	for _, slot := range walked {
+		ctx.runFronts[slot] = front
+		ctx.passed = append(ctx.passed, slot.createdAt)
 	}
 	return node.createdAt, true, node.createdAt.Key() != prev.Key()
 }
