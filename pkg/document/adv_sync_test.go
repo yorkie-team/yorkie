@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
@@ -79,11 +80,13 @@ func (s *advServer) minVV() time.VersionVector {
 	return time.MinVersionVector(vectors...)
 }
 
-// push is pushPack: it appends the request's changes to the log.
+// push is pushPack: it appends the request's changes to the log, as decoded
+// from the wire. Handing peers the producer's own operations would let a field
+// the wire does not carry decide where they apply, and hide the divergence.
 func (s *advServer) push(c *advClient) *advRequest {
 	p := c.doc.CreateChangePack()
 	r := &advRequest{c: c, reqVV: p.VersionVector.DeepCopy()}
-	for _, ch := range p.Changes {
+	for _, ch := range advWireTrip(p.Changes) {
 		s.log = append(s.log, ch)
 		s.actors = append(s.actors, ch.ID().ActorID().String())
 		r.lastSeq = ch.ClientSeq()
@@ -167,4 +170,18 @@ func newAdvClients(t *testing.T, n int) []*advClient {
 		cs = append(cs, &advClient{doc: d, id: id})
 	}
 	return cs
+}
+
+// advWireTrip encodes the changes to protobuf and back. It panics on an error:
+// a change this package produced always encodes.
+func advWireTrip(changes []*change.Change) []*change.Change {
+	pbChanges, err := converter.ToChanges(changes)
+	if err != nil {
+		panic(fmt.Errorf("encode changes: %w", err))
+	}
+	decoded, err := converter.FromChanges(pbChanges)
+	if err != nil {
+		panic(fmt.Errorf("decode changes: %w", err))
+	}
+	return decoded
 }

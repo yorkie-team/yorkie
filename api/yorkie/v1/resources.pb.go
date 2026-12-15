@@ -4799,6 +4799,11 @@ func (x *Operation_TreeStyle) GetCreatedAtMapByActor() map[string]*TimeTicket {
 	return nil
 }
 
+// ArraySet replaces the element created_at with value. A receiver inserts
+// value after the element's FIRST slot, the one keyed by created_at, whatever
+// moved the element since. It must not resolve it any other way: stored
+// changes and other SDK versions depend on it. A producer whose element has
+// moved sends an Add after the element's current slot and a Remove instead.
 type Operation_ArraySet struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ParentCreatedAt *TimeTicket            `protobuf:"bytes,1,opt,name=parent_created_at,json=parentCreatedAt,proto3" json:"parent_created_at,omitempty"`

@@ -123,19 +123,7 @@ func TestHistoryArray(t *testing.T) {
 			for _, op3 := range ops {
 				op1, op2, op3 := op1, op2, op3
 				caseName := fmt.Sprintf("%s-%s-%s", op1, op2, op3)
-				// KNOWN: the set operation inserts at the element's original
-				// (dead) position for concurrent convergence, so undo
-				// restores the value there instead of the moved position.
-				// Fixing this requires a proto-level change. Ported as
-				// skipped to match the JS SDK's it.skip for the same cases.
-				skip := (op1 == "move" && op3 == "set") ||
-					(op1 == "move" && op2 == "move" && op3 == "set")
-
 				t.Run(fmt.Sprintf("should return to each state correctly: %s", caseName), func(t *testing.T) {
-					if skip {
-						t.Skip("KNOWN: set after move restores the dead position, not the moved one (proto-level change needed)")
-					}
-
 					doc := document.New(helper.TestKey(t))
 					assert.NoError(t, doc.Update(func(root *json.Object, p *presence.Presence) error {
 						root.SetNewArray("list").AddString("a", "b", "c", "d", "e")

@@ -403,7 +403,7 @@ func (d *Document) Update(
 			d.history.ClearRedo()
 		}
 
-		d.doc.localChanges = append(d.doc.localChanges, c)
+		d.doc.localChanges = append(d.doc.localChanges, lowerArraySets(c))
 		d.doc.changeID = ctx.NextID()
 	}
 
@@ -596,7 +596,7 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 		return nil
 	}
 
-	d.doc.localChanges = append(d.doc.localChanges, c)
+	d.doc.localChanges = append(d.doc.localChanges, lowerArraySets(c))
 	d.doc.changeID = ctx.NextID()
 	return nil
 }
@@ -1645,4 +1645,28 @@ func (d *Document) reconcileSetAnchor(set *operations.ArraySet) {
 		return
 	}
 	d.history.ReconcileCreatedAt(anchor, set.Value().CreatedAt())
+}
+
+// lowerArraySets returns the change to buffer for a change this document just
+// ran: the same change, with every ArraySet replaced by what carries it to
+// other replicas (operations.ArraySet.Lower). Both roots have run the original
+// and the history stacks hold its reverses, so a set stays one operation
+// there. The converter cannot do this instead: ReissueOperations needs one
+// operation out for each one in.
+func lowerArraySets(c *change.Change) *change.Change {
+	ops := make([]operations.Operation, 0, len(c.Operations()))
+	for _, op := range c.Operations() {
+		if set, ok := op.(*operations.ArraySet); ok {
+			ops = append(ops, set.Lower()...)
+			continue
+		}
+		ops = append(ops, op)
+	}
+	if len(ops) == len(c.Operations()) {
+		return c
+	}
+
+	lowered := change.New(c.ID(), c.Message(), ops, c.PresenceChange())
+	lowered.SetEvents(c.Events())
+	return lowered
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
@@ -164,6 +165,72 @@ func TestHistoryReplayRewriteKeepsOrder(t *testing.T) {
 	assert.Equal(t, `{"arr":["a","b","c"]}`, got[3])
 	for _, anchor := range anchors {
 		assert.NotEqual(t, dead.Key(), anchor.Key())
+	}
+}
+
+// TestHistoryAnchorSurvivesSnapshotAndDeepCopy: which slots a peer may have
+// collected depends on the element each dead slot belongs to, which a snapshot
+// does not carry. A replica loaded from one, and a deep copy of the array,
+// must resolve every slot as the original does under every vector it may have
+// sent, with the slots everyone saw collected or not.
+func TestHistoryAnchorSurvivesSnapshotAndDeepCopy(t *testing.T) {
+	for _, gc := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gc=%v", gc), func(t *testing.T) {
+			srv, a, b, c := prTrio(t, prABC)
+			prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 0) })
+			prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(0, 2) })
+			prSync(t, srv, gc, a, b, c, a, b, c)
+			minVV := srv.minVV()
+
+			// Three concurrent moves of one element. c runs the newest first,
+			// so it records that one as the removal of both others.
+			prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 1) })
+			prUpdate(t, b, func(arr *json.Array) { arr.MoveAfterByIndex(0, 1) })
+			prUpdate(t, c, func(arr *json.Array) { arr.MoveAfterByIndex(2, 1) })
+			prSync(t, srv, gc, a, b, c)
+
+			orig := c.doc.RootObject().Get("arr").(*crdt.Array)
+			bytes, err := converter.ObjectToBytes(c.doc.RootObject())
+			require.NoError(t, err)
+			loadedRoot, err := converter.BytesToObject(bytes)
+			require.NoError(t, err)
+			loaded := loadedRoot.Get("arr").(*crdt.Array)
+			copied, err := orig.DeepCopy()
+			require.NoError(t, err)
+
+			full := c.doc.VersionVector()
+			vectors := []time.VersionVector{full.DeepCopy()}
+			for _, actor := range []time.ActorID{a.id, b.id, c.id} {
+				var next []time.VersionVector
+				for _, vector := range vectors {
+					for lamport := minVV.VersionOf(actor); lamport <= full.VersionOf(actor); lamport++ {
+						v := vector.DeepCopy()
+						v.Set(actor, lamport)
+						next = append(next, v)
+					}
+				}
+				vectors = next
+			}
+
+			rewrites := 0
+			for _, slot := range orig.AllRGANodes() {
+				for _, vector := range vectors {
+					ctx := &crdt.HistoryContext{Covered: vector.EqualToOrAfter}
+					want, ok, rewritten := orig.ResolveHistoryAnchor(slot.PositionCreatedAt(), ctx, false)
+					require.True(t, ok)
+					if rewritten {
+						rewrites++
+					}
+					for name, arr := range map[string]*crdt.Array{"snapshot": loaded, "deep copy": copied.(*crdt.Array)} {
+						got, ok, _ := arr.ResolveHistoryAnchor(slot.PositionCreatedAt(), ctx, false)
+						require.True(t, ok)
+						require.Equal(t, want.Key(), got.Key(), "%s, slot %s, vector %s",
+							name, slot.PositionCreatedAt().Key(), vector.Marshal())
+					}
+				}
+			}
+			require.Positive(t, rewrites)
+		})
 	}
 }
 

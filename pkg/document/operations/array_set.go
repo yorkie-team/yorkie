@@ -35,9 +35,11 @@ type ArraySet struct {
 	// executedAt is the time the operation was executed.
 	executedAt *time.Ticket
 
-	// anchorAt is the slot the last Execute inserted the value after
-	// (Array.SetAnchor). Local only, never encoded: History reconciles
-	// stacked operations anchored on that slot to the new value.
+	// anchorAt is the slot this replica saw the element in when it produced
+	// the set, and so the slot the value is inserted after (Array.SetAnchor).
+	// Nil means the element's first slot. Never encoded: a received or stored
+	// ArraySet always means the first slot, on every SDK version, and a set
+	// that needs another one goes out lowered (Lower).
 	anchorAt *time.Ticket
 }
 
@@ -60,7 +62,7 @@ func NewArraySet(
 func (o *ArraySet) Execute(
 	root *crdt.Root,
 	source OpSource,
-	versionVector time.VersionVector,
+	_ time.VersionVector,
 ) (ExecutionResult, error) {
 	parent := root.FindByCreatedAt(o.parentCreatedAt)
 	if source == OpSourceUndoRedo && parent == nil {
@@ -128,15 +130,22 @@ func (o *ArraySet) Execute(
 		return ExecutionResult{}, err
 	}
 
-	// The anchor is the slot the producer saw the element in, recovered from
-	// the change's vector, not the element's first slot: once the element
-	// moved, the first slot is one the producer has seen dead and a peer may
-	// have collected it (see RGATreeList.SetAnchor).
-	anchorAt := obj.SetAnchor(o.createdAt, versionVector, o.executedAt)
+	// Only the producer picks a slot. Update pins it before this runs; an undo
+	// or redo replay pins it here, on the clone, which runs first, so the root
+	// reuses it. A set that arrives without one resolves to the first slot
+	// whatever its source or vector: stored changes and peers on other SDK
+	// versions depend on that. The source alone does not tell a replay this
+	// replica is producing from one it re-executes; the HistoryContext does.
+	if source == OpSourceUndoRedo && o.anchorAt == nil && root.HistoryContext() != nil {
+		o.anchorAt = obj.SetAnchor(o.createdAt, o.executedAt)
+	}
+	anchorAt := o.anchorAt
+	if anchorAt == nil {
+		anchorAt = o.createdAt
+	}
 	if err := obj.InsertAfter(anchorAt, value, o.executedAt); err != nil {
 		return ExecutionResult{}, err
 	}
-	o.anchorAt = anchorAt
 
 	removed, err := obj.DeleteByCreatedAt(o.createdAt, o.executedAt)
 	if err != nil {
@@ -167,6 +176,29 @@ func (o *ArraySet) Execute(
 	return ExecutionResult{Reverse: reverseOp, Observable: true}, nil
 }
 
+// Lower returns the operations that carry this set to other replicas.
+//
+// A set whose value goes after the element's first slot is sent as it is. Any
+// other anchor has no field on the wire, and an SDK that ignored a new one
+// would place the value elsewhere, so such a set is sent as what Execute does
+// with it: an Add after the anchor and a Remove of the element, both at the
+// set's own ticket. Every receiver builds the same slots and tombstones from
+// the pair as this replica built from the set.
+//
+// The pair needs the value's createdAt to be the set's ticket, because some
+// SDKs order an Add by the former and an ArraySet by the latter. Every set
+// this SDK produces or replays holds that; one that does not is sent as is.
+func (o *ArraySet) Lower() []Operation {
+	if o.anchorAt == nil || o.anchorAt.Key() == o.createdAt.Key() ||
+		o.value.CreatedAt().Key() != o.executedAt.Key() {
+		return []Operation{o}
+	}
+	return []Operation{
+		NewAdd(o.parentCreatedAt, o.anchorAt, o.value, o.executedAt),
+		NewRemove(o.parentCreatedAt, o.createdAt, o.executedAt),
+	}
+}
+
 // Value returns the value of this operation.
 func (o *ArraySet) Value() crdt.Element {
 	return o.value
@@ -192,10 +224,16 @@ func (o *ArraySet) SetExecutedAt(executedAt *time.Ticket) {
 	o.executedAt = executedAt
 }
 
-// AnchorAt returns the slot the last Execute inserted the value after, or nil
-// before the operation ran.
+// AnchorAt returns the slot this replica pinned for the set it produced, or
+// nil when the set resolves to the element's first slot.
 func (o *ArraySet) AnchorAt() *time.Ticket {
 	return o.anchorAt
+}
+
+// SetAnchorAt pins the slot the value is inserted after. Only for the replica
+// that produces the set; see Array.SetAnchor.
+func (o *ArraySet) SetAnchorAt(anchorAt *time.Ticket) {
+	o.anchorAt = anchorAt
 }
 
 // CreatedAt returns the creation time of the target element.

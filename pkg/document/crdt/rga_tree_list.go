@@ -34,9 +34,11 @@ type ElementEntry struct {
 
 	// deadSlots are the still-linked dead position nodes that belong to this
 	// element: the slots it was moved off, and the slots of moves that lost
-	// the position register to a later one. Together with positionNode they
-	// are every slot a producer may have seen the element in, which is what
-	// SetAnchor chooses from. A slot leaves this list when it is purged, so
+	// the position register to a later one. A producer reads them: an undo or
+	// redo replay to tell which slots a peer may have collected
+	// (HistoryContext.slotCovered), and SetAnchor to find the slot the element
+	// stood in before a move in the same change. They never decide where a
+	// received operation lands. A slot leaves this list when it is purged, so
 	// the list is bounded by the garbage the array already holds.
 	deadSlots []*RGATreeListNode
 }
@@ -303,7 +305,7 @@ func (a *RGATreeList) AddOwnedDeadPosition(posCreatedAt, removedAt, ownerCreated
 // removedAt is the move that took the element off it (or, for a losing move's
 // slot, the move that held the register), which is the createdAt of another
 // slot of the same element. A slot whose chain reaches a purged slot stays
-// unowned; SetAnchor then simply does not consider it.
+// unowned, and a replay then judges it by its own removedAt alone.
 //
 // Every slot on a walked chain resolves to the same owner, so the walk records
 // it for each of them and no chain is walked twice: linking is linear in the
@@ -819,82 +821,61 @@ func (a *RGATreeList) adoptDeadSlot(entry *ElementEntry, node *RGATreeListNode) 
 	entry.deadSlots = append(entry.deadSlots, node)
 }
 
-// SetAnchor returns the position identity a set on the element of the given
-// creation time inserts after, given the version vector of the change that
-// carries the set: the slot the producer saw the element in.
+// SetAnchor returns the position identity a set this replica is producing on
+// the element of the given creation time inserts after: the slot the element
+// stands in here. executedAt is the ticket of the set.
 //
-// A set must land where the element was when the set was produced, whatever
-// moves arrive concurrently. The element's first slot is that place only if
-// the producer had not seen the element move. Once it had, the first slot is a
-// slot the producer has seen dead, and naming it breaks "seen implies never
-// referenced again": a replica that already collected it resolves the set
-// through the element's current slot instead, and the replicas diverge (K2).
+// The element's first slot is that place only while the element has not moved.
+// Once it has, the first slot is one the producer has seen dead, and naming it
+// breaks "seen implies never referenced again": a peer that already collected
+// it resolves the set through the element's current slot instead, and the
+// replicas diverge.
 //
-// The producer's slot is recoverable from the vector alone. Its view of the
-// position register is the largest move of the element the vector covers,
-// because the register is last-writer-wins on the move ticket, and the slot
-// that move created is keyed by that ticket. With no covered move it is the
-// first slot. That slot was live to the producer, so the moves that killed it
-// are not covered by the vector, and no replica collects it before applying
-// this set (I3, I5). Every replica therefore sees the same candidate win, and
-// none needs a dead slot kept beyond the usual collection window.
+// Only the producer calls this. A receiver must not: the slot the element
+// stands in there depends on the moves it happens to have applied.
 //
-// Moves made earlier in the same change as the set (same actor, same lamport
-// as executedAt) do not count: a change applies atomically, so the slot such a
-// move kills is still linked when the set runs on every replica, and keeping
-// it as the anchor preserves main's result for a move and a set in one change,
-// whose undo relies on the old value returning to that slot.
-//
-// An empty vector (a change stored before changes carried one) keeps the
-// first-slot resolution.
-func (a *RGATreeList) SetAnchor(
-	createdAt *time.Ticket,
-	vector time.VersionVector,
-	executedAt *time.Ticket,
-) *time.Ticket {
+// Slots made earlier in the change that carries the set (same actor, same
+// lamport as executedAt) do not count. A change applies atomically, so the
+// slot such a move kills is still linked when the set runs on every replica,
+// and an undo of the change returns the old value to that slot.
+func (a *RGATreeList) SetAnchor(createdAt, executedAt *time.Ticket) *time.Ticket {
 	entry, ok := a.elementMapByCreatedAt[createdAt.Key()]
-	if !ok || len(vector) == 0 || (entry.posMovedAt == nil && len(entry.deadSlots) == 0) {
+	if !ok {
 		return createdAt
 	}
 
-	var best *RGATreeListNode
+	anchor := createdAt
 	consider := func(node *RGATreeListNode) {
-		if !vector.EqualToOrAfter(node.createdAt) {
-			return
-		}
-		if executedAt != nil && node.createdAt.Lamport() == executedAt.Lamport() &&
+		if node.createdAt.Lamport() == executedAt.Lamport() &&
 			node.createdAt.ActorID().Compare(executedAt.ActorID()) == 0 {
 			return
 		}
-		if best == nil || node.createdAt.After(best.createdAt) {
-			best = node
+		if node.createdAt.After(anchor) {
+			anchor = node.createdAt
 		}
 	}
 	consider(entry.positionNode)
 	for _, node := range entry.deadSlots {
 		consider(node)
 	}
-	if best == nil {
-		return createdAt
-	}
-	return best.createdAt
+	return anchor
 }
 
-// Set sets the given element at the given creation time. The new element is
-// inserted after the slot SetAnchor picks for the given vector.
+// Set replaces the element of the given creation time: it inserts the new
+// element after the slot of the given identity and removes the old one. The
+// producer picks anchorAt with SetAnchor.
 func (a *RGATreeList) Set(
 	createdAt *time.Ticket,
+	anchorAt *time.Ticket,
 	element Element,
 	executedAt *time.Ticket,
-	vector time.VersionVector,
 ) (*RGATreeListNode, error) {
 	if _, ok := a.elementMapByCreatedAt[createdAt.Key()]; !ok {
 		return nil, fmt.Errorf("set %s: %w", createdAt.Key(), ErrChildNotFound)
 	}
 
-	_, err := a.insertAfter(a.SetAnchor(createdAt, vector, executedAt), element, executedAt)
-	if err != nil {
-		return nil, nil
+	if _, err := a.insertAfter(anchorAt, element, executedAt); err != nil {
+		return nil, err
 	}
 
 	removed, err := a.DeleteByCreatedAt(createdAt, executedAt)

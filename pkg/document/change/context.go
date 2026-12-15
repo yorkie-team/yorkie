@@ -107,12 +107,6 @@ func (c *Context) NextID() ID {
 	return c.nextID.DeepCopy()
 }
 
-// VersionVector returns the version vector the change built by this context
-// will carry. Callers must not modify it.
-func (c *Context) VersionVector() time.VersionVector {
-	return c.nextID.versionVector
-}
-
 // ToChange creates a new change of this context.
 func (c *Context) ToChange() *Change {
 	id := c.nextID

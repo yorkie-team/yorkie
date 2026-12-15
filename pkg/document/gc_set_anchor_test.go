@@ -21,16 +21,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/yorkie-team/yorkie/api/converter"
-	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
-	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
-// These tests pin the set anchor for K2: an ArraySet resolves through the slot
-// its producer saw the element in, recovered from the change's version vector,
-// instead of the element's first slot. Once the element moved, the first slot
-// is one the producer has seen dead, and a peer may already have collected it.
+// These tests pin the set anchor for K2: a producer inserts the value after
+// the slot it sees the element in, and names that slot on the wire, instead of
+// the element's first slot. Once the element moved, the first slot is one the
+// producer has seen dead, and a peer may already have collected it.
 
 // TestSetAnchorAfterPeersCollectedTheFirstSlot is the K2 window: "a" moves,
 // peers collect its first slot while the mover still holds it, then the mover
@@ -76,90 +73,29 @@ func TestSetAnchorConcurrentWithMove(t *testing.T) {
 	require.Less(t, garbageOn, garbageOff, "the gc run must have collected some slots")
 }
 
-// TestSetAnchorSurvivesSnapshotAndDeepCopy: a replica rebuilt from a snapshot
-// or a deep copy picks the same anchor as the original for every vector, so it
-// resolves an in-flight set the same way.
-func TestSetAnchorSurvivesSnapshotAndDeepCopy(t *testing.T) {
-	srv, a, b, _ := prTrio(t, prABC)
+// TestSetAnchorSlotSurvivesCollectedSnapshot: a snapshot taken after collection
+// still holds the slot an in-flight set names, so a replica loaded from it
+// places the set as every other replica does. The slot is one the producer saw
+// live, so the move that killed it is not in any minVV yet.
+func TestSetAnchorSlotSurvivesCollectedSnapshot(t *testing.T) {
+	srv, a, b, c := prTrio(t, prABC)
+	// "a" moves to the end. Everyone sees it and collects its first slot.
 	prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 0) })
-	prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(0, 2) })
-	prUpdate(t, b, func(arr *json.Array) { arr.MoveAfterByIndex(1, 0) })
-	prSync(t, srv, false, a, b, a)
-	require.Equal(t, prArr(a), prArr(b))
+	prSync(t, srv, true, a, b, c, a, b, c)
+	require.Zero(t, c.doc.GarbageLen(), "the first slot must be collected")
 
-	full := a.doc.VersionVector()
-	var vectors []time.VersionVector
-	for _, actor := range []time.ActorID{a.id, b.id} {
-		for lamport := int64(0); lamport <= full.MaxLamport(); lamport++ {
-			vector := full.DeepCopy()
-			vector.Set(actor, lamport)
-			vectors = append(vectors, vector)
-		}
-	}
-	requireSetAnchorParity(t, a, vectors)
-}
+	// b sets it there. The set is in flight while a moves "a" to the front,
+	// which kills the slot the set names on a and c.
+	prUpdate(t, b, func(arr *json.Array) { arr.SetInteger(2, 7) })
+	prUpdate(t, a, func(arr *json.Array) { arr.MoveFront(arr.Get(2).CreatedAt()) })
+	prSync(t, srv, true, a, c, a, c, a, c)
+	require.Equal(t, `["a","b","c"]`, prArr(c))
 
-// TestSetAnchorSurvivesSnapshotAfterCollection: the same parity once
-// collection purged some of the moved element's slots, so a snapshot carries a
-// removedAt chain that reaches a purged slot. It checks every vector that a
-// set still in flight can carry: one at or after minVV on every actor.
-func TestSetAnchorSurvivesSnapshotAfterCollection(t *testing.T) {
-	run := func(gc bool) (*advServer, *advClient, *advClient, *advClient) {
-		srv, a, b, c := prTrio(t, prABC)
-		// Moves everyone has seen: their slots are collectable.
-		prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 0) })
-		prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(0, 2) })
-		prSync(t, srv, gc, a, b, c, a, b, c)
-		// Moves c has not seen: their slots stay.
-		prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 0) })
-		prUpdate(t, b, func(arr *json.Array) { arr.MoveAfterByIndex(1, 0) })
-		prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(0, 1) })
-		prSync(t, srv, gc, a, b, a)
-		require.Equal(t, prArr(a), prArr(b))
-		return srv, a, b, c
-	}
-	_, offA, _, _ := run(false)
-	srv, a, b, c := run(true)
-	require.Positive(t, a.doc.GarbageLen(), "a must still hold the slots c has not seen")
-	require.Less(t, a.doc.GarbageLen(), offA.doc.GarbageLen(), "a must have collected the slots everyone saw")
-
-	minVV := srv.minVV()
-	full := a.doc.VersionVector()
-	vectors := []time.VersionVector{full.DeepCopy()}
-	for _, actor := range []time.ActorID{a.id, b.id, c.id} {
-		var next []time.VersionVector
-		for _, vector := range vectors {
-			for lamport := minVV.VersionOf(actor); lamport <= full.VersionOf(actor); lamport++ {
-				v := vector.DeepCopy()
-				v.Set(actor, lamport)
-				next = append(next, v)
-			}
-		}
-		vectors = next
-	}
-	require.Greater(t, len(vectors), 1)
-	requireSetAnchorParity(t, a, vectors)
-}
-
-// requireSetAnchorParity checks that a replica rebuilt from the client's
-// snapshot, and a deep copy of its array, pick the client's set anchor for
-// every element under every given vector.
-func requireSetAnchorParity(t *testing.T, c *advClient, vectors []time.VersionVector) {
-	t.Helper()
-	orig := c.doc.RootObject().Get("arr").(*crdt.Array)
-	bytes, err := converter.ObjectToBytes(c.doc.RootObject())
-	require.NoError(t, err)
-	restoredRoot, err := converter.BytesToObject(bytes)
-	require.NoError(t, err)
-	restored := restoredRoot.Get("arr").(*crdt.Array)
-	copied, err := orig.DeepCopy()
-	require.NoError(t, err)
-
-	for _, elem := range orig.Elements() {
-		for _, vector := range vectors {
-			want := orig.SetAnchor(elem.CreatedAt(), vector, nil).Key()
-			require.Equal(t, want, restored.SetAnchor(elem.CreatedAt(), vector, nil).Key(), "snapshot")
-			require.Equal(t, want, copied.(*crdt.Array).SetAnchor(elem.CreatedAt(), vector, nil).Key(), "deep copy")
-		}
+	loaded := snapshotReader(t, c.doc)
+	d := &advClient{doc: loaded, id: loaded.ActorID(), cursor: c.cursor}
+	prSync(t, srv, true, b, a, c, d, b, a, c, d)
+	for _, reader := range []*advClient{a, b, c, d} {
+		require.Equal(t, `["b","c",7]`, prArr(reader), reader.id.String())
+		require.Equal(t, prArr(reader), reader.doc.RootObject().Get("arr").Marshal())
 	}
 }

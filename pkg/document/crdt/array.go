@@ -283,25 +283,21 @@ func (a *Array) DeleteByCreatedAt(createdAt *time.Ticket, deletedAt *time.Ticket
 	return node.Element(), nil
 }
 
-// SetAnchor returns the position identity a set on the given element inserts
-// after under the given change vector. See RGATreeList.SetAnchor.
-func (a *Array) SetAnchor(
-	createdAt *time.Ticket,
-	vector time.VersionVector,
-	executedAt *time.Ticket,
-) *time.Ticket {
-	return a.elements.SetAnchor(createdAt, vector, executedAt)
+// SetAnchor returns the position identity a set this replica is producing on
+// the given element inserts after. See RGATreeList.SetAnchor.
+func (a *Array) SetAnchor(createdAt, executedAt *time.Ticket) *time.Ticket {
+	return a.elements.SetAnchor(createdAt, executedAt)
 }
 
-// Set sets the given element at the given position of the creation time. The
-// vector is that of the change carrying the set; see RGATreeList.SetAnchor.
+// Set replaces the element of the given creation time with the given one,
+// inserted after the slot anchorAt names. See RGATreeList.Set.
 func (a *Array) Set(
 	createdAt *time.Ticket,
+	anchorAt *time.Ticket,
 	element Element,
 	executedAt *time.Ticket,
-	vector time.VersionVector,
 ) (Element, error) {
-	node, err := a.elements.Set(createdAt, element, executedAt, vector)
+	node, err := a.elements.Set(createdAt, anchorAt, element, executedAt)
 	if err != nil {
 		return nil, err
 	}

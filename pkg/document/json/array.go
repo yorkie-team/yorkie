@@ -642,16 +642,15 @@ func (p *Array) setByIndexInternal(
 	if err != nil {
 		panic(err)
 	}
-	p.context.Push(operations.NewArraySet(
-		p.Array.CreatedAt(),
-		createdAt,
-		copiedValue,
-		ticket,
-	))
 
-	// The vector is the one the change will carry, so the set lands on the
-	// slot ArraySet.Execute picks when the change is replayed or delivered.
-	removed, err := p.Set(createdAt, value, ticket, p.context.VersionVector())
+	// Pinned on the operation too, so the root and, through ArraySet.Lower,
+	// every peer insert the value after the slot used here.
+	anchorAt := p.SetAnchor(createdAt, ticket)
+	set := operations.NewArraySet(p.Array.CreatedAt(), createdAt, copiedValue, ticket)
+	set.SetAnchorAt(anchorAt)
+	p.context.Push(set)
+
+	removed, err := p.Set(createdAt, anchorAt, value, ticket)
 	if err != nil {
 		panic(err)
 	}
