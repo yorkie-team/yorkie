@@ -525,7 +525,10 @@ history replay, both older than this attempt and fixed with it:
 - A replayed `Remove` looked its target up by identity in the whole document
   and could find the member of a restored copy of a removed array, then name
   the removed original, which a peer had collected ("not applicable datatype",
-  seed 21526). It now asks the array.
+  seed 21526). It now asks its own container, array or object, and the check
+  for a removed ancestor walks up from the element found there. With an object
+  the same mistake also put another copy's removed member into the reverse, so
+  undoing the removal brought it back on every peer but not on the issuer.
 
 The `Text` receiver rules are not lowered. Server builds agree in both
 directions, 0 of about 2000 logs each. A reader that had collected the piece

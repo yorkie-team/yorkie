@@ -51,26 +51,25 @@ func NewRemove(
 func (o *Remove) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
 	parentElem := root.FindByCreatedAt(o.parentCreatedAt)
 
-	// A parent or target this replica collected is skipped during undo/redo
-	// as a removed one is.
-	target := root.FindByCreatedAt(o.createdAt)
-	if source == OpSourceUndoRedo && (parentElem == nil || target == nil) {
-		return ExecutionResult{}, ErrOperationSkipped
-	}
-
-	// The root can find another element by this identity than the array's own:
-	// a restored copy elsewhere shares its members' identities with the
-	// removed original. A replay asks the array, as Move and ArraySet do, and
-	// skips a target the array collected, or one a peer may have collected
-	// with the array itself.
-	if arr, ok := parentElem.(*crdt.Array); ok && source == OpSourceUndoRedo &&
-		(!arr.HoldsElement(o.createdAt) || root.RemovedInReplay(arr.GetByID(o.createdAt))) {
+	// A parent this replica collected is skipped during undo/redo as a
+	// removed one is.
+	if source == OpSourceUndoRedo && parentElem == nil {
 		return ExecutionResult{}, ErrOperationSkipped
 	}
 
 	parent, ok := parentElem.(crdt.Container)
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
+	}
+
+	// The target is looked up in its container, not in the root: a restored
+	// copy of a container shares the createdAt of every member with the
+	// removed original, and the root answers with whichever was registered
+	// last. Its removal would decide the skip below, and its value would go
+	// into the reverse.
+	target := parent.GetByID(o.createdAt)
+	if source == OpSourceUndoRedo && target == nil {
+		return ExecutionResult{}, ErrOperationSkipped
 	}
 
 	// During undo/redo, skip rather than execute when the target or any of

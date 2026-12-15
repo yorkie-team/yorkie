@@ -121,14 +121,18 @@ func (s OpSource) NeedsReverse() bool {
 //     DeregisterElement accounting already filed in
 //     docs/tasks/archive/2026/08/20260816-root-docsize-nested-container-gc-todo.md,
 //     so it belongs with that decision rather than ahead of it.
+//
+// Parents are looked up by the element itself, not by its createdAt: a
+// container restored by undo shares the createdAt of every member with the
+// removed original, so a createdAt can have a live and a removed parent.
 func isRemovedOrOrphaned(root *crdt.Root, elem crdt.Element) bool {
 	if elem == nil {
 		return false
 	}
 
-	parents := make(map[string]crdt.Container)
+	parents := make(map[crdt.Element]crdt.Container)
 	root.Object().Descendants(func(child crdt.Element, parent crdt.Container) bool {
-		parents[child.CreatedAt().Key()] = parent
+		parents[child] = parent
 		return false
 	})
 
@@ -136,7 +140,7 @@ func isRemovedOrOrphaned(root *crdt.Root, elem crdt.Element) bool {
 		if elem.RemovedAt() != nil {
 			return true
 		}
-		parent, ok := parents[elem.CreatedAt().Key()]
+		parent, ok := parents[elem]
 		if !ok {
 			return false
 		}

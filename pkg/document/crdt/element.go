@@ -36,6 +36,13 @@ type Container interface {
 	// Descendants returns all descendants of this container.
 	Descendants(callback func(elem Element, parent Container) bool)
 
+	// GetByID returns the element of the given creation time held by this
+	// container, removed or not, or nil when it holds none. Unlike
+	// Root.FindByCreatedAt it cannot answer with a member of another
+	// container: a container restored by undo shares the creation times of
+	// its members with the removed original.
+	GetByID(createdAt *time.Ticket) Element
+
 	// DeleteByCreatedAt removes the given element from this container.
 	DeleteByCreatedAt(createdAt *time.Ticket, deletedAt *time.Ticket) (Element, error)
 }
