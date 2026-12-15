@@ -21,6 +21,11 @@ once the implementation task and the "Still open" table below are done. Undo
 and redo anchors (the history producer) and `Text` and `Tree` undo remain
 open.
 
+**Update 2026-12-15.** [Attempt 6](#attempt-6--k2-and-the-history-producer)
+closes K2 and the `Array` history producer in Go, and narrows `Text` undo, with
+no wire change. It needs the JS port and decisions K2 and K4 before release;
+see the attempt for what it leaves open.
+
 ## Problem
 
 RGA decides where an insert lands by walking forward from its anchor, skipping
@@ -386,6 +391,8 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
       now sit in front of the trailing dead first slot. Against a plain-list
       model over 4000 seeds, sets are misplaced in 1756 runs on `main` and
       1890 with K1 (worse in 158, better in 24). K2 decides both.
+      Attempt 6 implements a third option, the newest slot the change's
+      vector covers; what remains is gating it across versions (with K4).
 - [ ] **K3** `DisableGC` contract: reject position ops from such attachments,
       or count them in `minVV`
 - [ ] **K4** Old SDKs: a server fence that holds back vectors while an old SDK
@@ -395,6 +402,64 @@ The I3, Go by-ID and stored-log rows are closed by phases 1-3 below
 - [ ] **K6** `insertAfter`'s fallback to `elementMapByCreatedAt` turns some
       failures into silent divergence: keep it or make it an error
 - [ ] **K7** `Tree` reverse-op position rebase across split and merge
+
+## Attempt 6 — K2 and the history producer
+
+Six designs ran in parallel worktrees (2026-12-15), each judged on the paired
+fuzz (`TestAdvArrayPaired`, collection on against off) and a new single-replica
+undo oracle (`gc_history_oracle_test.go`, `rgafuzz`). Three were combined:
+
+- **K2, pin the set to a seen slot.** `ArraySet` resolves its anchor to the
+  newest slot of the element that the change's version vector covers. Its
+  producer saw that slot live or saw the move that killed it, so no peer
+  collects it first (I2 by the producer's own vector). A change without a
+  vector keeps `main`'s first slot, and a move earlier in the same change does
+  not count. Snapshots carry no owner of a dead slot, so `LinkDeadSlots`
+  rebuilds it from the `removedAt` chain on load.
+- **History producer, resolved lazily.** A replayed `Add`, `Move` or `ArraySet`
+  keeps its anchor and resolves it at execution, after `main`'s renames. It is
+  rewritten only when a peer may have collected it: the slot was purged
+  locally, or the sent pack vector covers its removal. A dead anchor resolves
+  to the nearest live slot in front; a purged one to the slot recorded at
+  purge time. Placement records keep LIFO order when several replays name the
+  same dead anchor, and replays whose target or parent is dead are not run or
+  sent but still push their reverse, as on `main`.
+- **`Text` undo.** A restore that recreates a purged piece skips nodes the
+  restoring change's vector has not seen, cuts the span where the issuer's
+  chain is not contiguous, and the issuer sends node-relative positions.
+  Stacked reverses keep head-relative positions.
+
+Results, Go only:
+
+| Measure | `main` | Attempt 6 |
+|---|---|---|
+| Paired `Array`, failures only with collection, seeds 20000-23999, 3 / 5 clients | 1681 / 1993 | 0 / 0 |
+| Single-replica undo errors with collection | 983 | 0 |
+| Single-replica undo runs worse than `main` (4 configs) | - | 0 |
+| Paired `Text` undo, failures only with collection, 4000 seeds | 173 | 26 |
+| GC-off golden replay of `main`'s ops that diverges | - | 0 |
+
+Rejected: resolving a set by origin (`k2-resolve`, nondeterministic on stored
+logs), eager rebase (`history-eager`, inverted redo order with no collection,
+as in attempt 5) and origin-carrying ops (`origins`, redo lost after
+collection, needs a version bit). Review found and fixed a swapped order when
+two replays name slots of one dead run, a redo that inherited the issuer's
+`Text` anchors, quadratic snapshot load in `LinkDeadSlots` and unbounded
+forwarding records.
+
+Open before release:
+
+- **K2 / K4.** The set rule changes where every set with a vector lands after
+  a move, and nothing marks which producer used it: a v0.7.33 SDK places
+  `[a,b,c]`, move `a` last, `set(2, 7)` as `[7,b,c]`, the new code as
+  `[b,c,7]`, and a rebuild from seq 0 replays stored sets with the new rule.
+  It needs an op or protocol marker, or a minimum SDK version with a fence.
+  The `Text` receiver rules have the same mixed-version gap.
+- **JS port** of all three parts in the same release.
+- `Text`: 26 runs left, where live nodes sit between two pieces of one restore
+  (per-span anchors or per-span restores). `Tree` undo (K7).
+- K3 and K5 are unchanged. The server keeps not collecting its cached
+  document until these close.
 
 ## Plan
 
