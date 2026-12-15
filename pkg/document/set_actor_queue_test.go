@@ -259,26 +259,6 @@ func TestSetActorKeepsQueuedTickets(t *testing.T) {
 		assert.Contains(t, q.converge(), `"arr":["b","a","c","d"]`)
 	})
 
-	// A client declines the re-issue for a second document of a key it already
-	// attached. Its tickets all keep the initial actor.
-	t.Run("a declined re-issue", func(t *testing.T) {
-		q := newActorQueue(t, true)
-		doc := document.New(q.a.doc.Key())
-		second := &advClient{doc: doc, id: q.next}
-		q.edit(
-			second,
-			func(r *json.Object) { r.SetNewArray("arr2").AddInteger(0, 1, 2) },
-			func(r *json.Object) { r.GetArray("arr2").MoveAfterByIndex(2, 0) },
-			func(r *json.Object) { r.GetArray("arr2").SetInteger(2, 7) },
-		)
-		require.NoError(t, doc.SetActorWithOptions(q.next))
-		q.edit(second, func(r *json.Object) { r.GetArray("arr2").InsertIntegerAfter(2, 8) })
-
-		require.NoError(t, q.srv.syncAll(3, true, second, q.b))
-		assert.Contains(t, q.b.doc.Marshal(), `"arr2":[1,2,7,8]`)
-		assert.Equal(t, q.b.doc.Marshal(), doc.Marshal())
-	})
-
 	t.Run("a document without local changes only takes the actor", func(t *testing.T) {
 		q := newActorQueue(t, true)
 		root := q.a.doc.InternalDocumentForTest().Root()

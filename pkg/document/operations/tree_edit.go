@@ -936,6 +936,11 @@ func (e *TreeEdit) ToPos() *crdt.TreePos {
 	return e.to
 }
 
+// SetActor sets the given actor to this operation.
+func (e *TreeEdit) SetActor(actorID time.ActorID) {
+	e.executedAt = e.executedAt.SetActorID(actorID)
+}
+
 // SetExecutedAt sets the given execution time to this operation.
 func (e *TreeEdit) SetExecutedAt(executedAt *time.Ticket) {
 	e.executedAt = executedAt

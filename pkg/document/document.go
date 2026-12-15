@@ -1117,7 +1117,7 @@ func (d *Document) SetActor(actor time.ActorID) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.doc.SetActor(actor)
+	d.setActor(actor)
 }
 
 // SetActorOption configures SetActorWithOptions.
@@ -1171,21 +1171,28 @@ func (d *Document) SetActorWithOptions(actor time.ActorID, opts ...SetActorOptio
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	if !options.reissue {
-		d.doc.SetActor(actor)
+	if !options.reissue || !d.doc.canReissue(actor) {
+		d.setActor(actor)
 		return nil
 	}
 
-	reissued, err := d.doc.setActorWithReissue(actor)
-	if err != nil {
+	if err := d.doc.setActorWithReissue(actor); err != nil {
 		return err
 	}
-	if reissued {
-		d.invalidateClone()
-		d.history.ClearUndo()
-		d.history.ClearRedo()
-	}
+	d.invalidateClone()
+	d.history.ClearUndo()
+	d.history.ClearRedo()
 	return nil
+}
+
+// setActor is SetActor for a caller that holds d.mu.
+func (d *Document) setActor(actor time.ActorID) {
+	restamps := d.doc.setActor(actor)
+	if restamps == nil {
+		return
+	}
+	d.history.restamp(restamps, d.doc.root)
+	d.invalidateClone()
 }
 
 // ActorID returns ID of the actor currently editing the document.

@@ -202,6 +202,9 @@ type Operation interface {
 	// ExecutedAt returns execution time of this operation.
 	ExecutedAt() *time.Ticket
 
+	// SetActor sets the given actor to this operation.
+	SetActor(id time.ActorID)
+
 	// SetExecutedAt sets the given execution time to this operation.
 	SetExecutedAt(executedAt *time.Ticket)
 

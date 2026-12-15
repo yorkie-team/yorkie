@@ -203,6 +203,11 @@ func (o *Increase) ExecutedAt() *time.Ticket {
 	return o.executedAt
 }
 
+// SetActor sets the given actor to this operation.
+func (o *Increase) SetActor(actorID time.ActorID) {
+	o.executedAt = o.executedAt.SetActorID(actorID)
+}
+
 // SetExecutedAt sets the given execution time to this operation.
 func (o *Increase) SetExecutedAt(executedAt *time.Ticket) {
 	o.executedAt = executedAt

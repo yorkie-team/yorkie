@@ -158,12 +158,18 @@ func (c *Change) SetServerSeq(serverSeq int64) {
 	c.id = c.id.SetServerSeq(serverSeq)
 }
 
-// SetActor sets the actor this change is pushed under. The operations keep
-// every ticket they were minted with, executedAt included: the document that
-// made the change already holds state keyed by those tickets, and later
-// operations name it. See InternalDocument.SetActor.
+// SetActor sets the actor this change is pushed under. An operation minted
+// under the initial actor takes the new one as the actor of its executedAt,
+// because any number of clients mint the same tickets there; an operation
+// minted under a client's own actor keeps its ticket. Each operation is judged
+// by itself: a queue can hold both kinds. See InternalDocument.SetActor.
 func (c *Change) SetActor(actor time.ActorID) {
 	c.id = c.id.SetActor(actor)
+	for _, op := range c.operations {
+		if op.ExecutedAt().ActorID() == time.InitialActorID {
+			op.SetActor(actor)
+		}
+	}
 }
 
 // PresenceChange returns the presence change of this change.
