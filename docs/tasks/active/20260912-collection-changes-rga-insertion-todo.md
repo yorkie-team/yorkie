@@ -441,8 +441,9 @@ undo oracle (`gc_history_oracle_test.go`, `rgafuzz`). Three were combined:
   carry it, so `LinkDeadSlots` rebuilds it from the `removedAt` chain on load.
 - **`Text` undo.** A restore that recreates a purged piece skips nodes the
   restoring change's vector has not seen, cuts the span where the issuer's
-  chain is not contiguous, and the issuer sends node-relative positions.
-  Stacked reverses keep head-relative positions.
+  chain is not contiguous, and the issuer sends the nearest node before the
+  piece that it sees live, as both `from` and `to`. Stacked reverses keep
+  head-relative positions, and a remote restore does not shift them.
 
 Results, Go only:
 
@@ -451,7 +452,7 @@ Results, Go only:
 | Paired `Array`, failures only with collection, seeds 20000-23999, 3 / 5 clients | 1681 / 1993 | 0 / 0 |
 | Single-replica undo errors with collection | 983 | 0 |
 | Single-replica undo runs worse than `main` (4 configs) | - | 0 |
-| Paired `Text` undo, failures only with collection, 4000 seeds | 173 | 26 |
+| Paired `Text` undo, failures only with collection, 4000 seeds | 173 | 42 |
 | GC-off golden replay of `main`'s ops that diverges | - | 0 |
 
 Rejected: resolving a set by origin (`k2-resolve`, nondeterministic on stored
@@ -461,6 +462,25 @@ collection, needs a version bit). Review found and fixed a swapped order when
 two replays name slots of one dead run, a redo that inherited the issuer's
 `Text` anchors, quadratic snapshot load in `LinkDeadSlots` and unbounded
 forwarding records.
+
+The JS port found three more in the `Text` part, fixed on 2026-12-16:
+
+- The issuer sent the dead node right before the piece as `from` and the live
+  one as `to`. JS SDKs up to 0.7.33 resolve both positions of every remote
+  edit and throw when a node is gone, so one such change stopped a client that
+  had purged it, on every redelivery; iOS does the same (read, not run).
+  Passive readers on JS `5f4b81897`, whose document code is v0.7.33's, fed the
+  pulls and the collections of 8000 three-client runs (60 steps) got stuck in
+  583 runs. With the live node in both they got stuck in none. A receiver
+  still reads `from`, then `to`.
+- The live node says less about where the piece was, which costs placements:
+  paired failures went from 26 to 42 over 4 x 4000 seeds, and from 169 to 248
+  over 4 x 20000. Not stopping released clients comes first.
+- A remote restore shifted stacked entries when its `from` resolved to another
+  piece of a partly purged insertion, and the walks that place a recreated
+  piece cost 3.55 s for one undo of 4000 typed characters before 4000 dead
+  nodes. Restores now report no range, and an insertion with no earlier piece
+  is not searched for.
 
 ### Mixed versions
 
@@ -511,15 +531,17 @@ The `Text` receiver rules are not lowered. Server builds agree in both
 directions, 0 of about 2000 logs each. A reader that had collected the piece
 diverges in 12 of 1992 (new producer, v0.7.33 reader) and 1 of 1963 (the
 reverse; v0.7.33 with itself is also 1), while the editors of those runs
-diverge less often than on v0.7.33 (8 against 37 of 2000). No gate.
+diverge less often than on v0.7.33 (8 against 37 of 2000). No gate. These were
+measured while `from` was still the dead node, and not repeated since.
 
 ### Still open after attempt 6
 
 - **JS port** of all three parts. Convergence does not depend on releasing it
   together; until it ships, a JS set after a move keeps its K2 behaviour and
   its place at the first slot.
-- `Text`: 26 runs left, where live nodes sit between two pieces of one restore
-  (per-span anchors or per-span restores). `Tree` undo (K7).
+- `Text`: 42 runs left: live nodes between two pieces of one restore (per-span
+  anchors or per-span restores), and nodes that died between the issuer's live
+  anchor and the piece. `Tree` undo (K7).
 - K3 and K5 are unchanged. The server keeps not collecting its cached
   document until these and K4 close.
 

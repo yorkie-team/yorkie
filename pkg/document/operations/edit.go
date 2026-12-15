@@ -365,11 +365,11 @@ func (e *Edit) executeRestore(
 		// nearest node before the first revived piece that it now sees
 		// live. Read after both halves ran, so a node this operation
 		// re-removed is not chosen: a peer may purge it before a later
-		// replay of the same entry arrives. These anchors are for the
-		// wire only: reverseOp above already holds the stacked positions.
+		// replay of the same entry arrives. This anchor is for the wire
+		// only: reverseOp above already holds the stacked positions.
 		if source.NeedsReverse() {
-			if prev, live := obj.RestoreAnchorPos(toRestore); prev != nil {
-				e.from, e.to = prev, live
+			if anchor := obj.RestoreAnchorPos(toRestore); anchor != nil {
+				e.from, e.to = anchor, anchor
 			}
 		}
 	}
@@ -847,7 +847,17 @@ func (e *Edit) ContentLen() int {
 // skipped the check could reconcile every stacked entry in the document by
 // a bogus amount. The bool return makes "did not normalize" impossible to
 // mistake for "normalized to offset 0".
+//
+// An identity-preserving edit reports no range either, like JS, which returns
+// an empty one. It edits no positional range: its positions only anchor a
+// piece that has to be recreated, and they may name a node this replica
+// purged. The floor lookup would then land on another piece of that node's
+// insertion and report from < to, shifting every stacked entry behind it.
 func (e *Edit) NormalizePos(root *crdt.Root) (int, int, bool) {
+	if e.restoreMode != crdt.RestoreModeNone {
+		return 0, 0, false
+	}
+
 	parent := root.FindByCreatedAt(e.parentCreatedAt)
 	text, ok := parent.(*crdt.Text)
 	if !ok {

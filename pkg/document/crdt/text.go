@@ -544,12 +544,12 @@ func (t *Text) SplitRestoreSpans(spans []*RestoreSpan) []*RestoreSpan {
 	return out
 }
 
-// RestoreAnchorPos returns the issuer's anchors for a restore of spans (see
-// RGATreeSplit.restoreAnchorPos), or nils when this replica holds no piece
-// of the first span.
-func (t *Text) RestoreAnchorPos(spans []*RestoreSpan) (prev, live *RGATreeSplitNodePos) {
+// RestoreAnchorPos returns the issuer's anchor for a restore of spans (see
+// RGATreeSplit.restoreAnchorPos), or nil when this replica holds no piece of
+// the first span.
+func (t *Text) RestoreAnchorPos(spans []*RestoreSpan) *RGATreeSplitNodePos {
 	if len(spans) == 0 {
-		return nil, nil
+		return nil
 	}
 	return t.rgaTreeSplit.restoreAnchorPos(spans[0].CreatedAt, spans[0].Start)
 }

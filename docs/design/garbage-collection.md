@@ -120,8 +120,15 @@ Two more `Array` paths name an element's old slots:
   run or sent. A slot left by a move may be recorded dead under different
   moves on different replicas, so a replay also needs to know which element
   the slot belonged to. Snapshots do not carry that; loading one rebuilds it
-  from the `removedAt` chain (`LinkDeadSlots`). `Text` restores skip nodes the restoring change has not seen and
-  carry node-relative positions from the issuer.
+  from the `removedAt` chain (`LinkDeadSlots`).
+- **`Text` restores.** A restore that recreates a purged piece skips nodes the
+  restoring change has not seen. The issuer sends the nearest node before the
+  piece that it sees live, as both `from` and `to`. No peer can have purged
+  that node when the restore arrives. The dead node right before the piece
+  would place it more exactly, but a peer may have purged it, and released JS
+  and iOS SDKs reject a remote edit whose `from` or `to` names a missing node,
+  on every redelivery. A receiver still reads `from`, then `to`. A restore
+  edits no positional range, so it shifts no stacked undo entry.
 
 The server does not depend on I1, I2 and I4 for its own document, because it
 does not collect the document it builds and caches
