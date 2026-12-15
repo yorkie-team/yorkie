@@ -58,12 +58,13 @@ func (o *Remove) Execute(root *crdt.Root, source OpSource, _ time.VersionVector)
 		return ExecutionResult{}, ErrOperationSkipped
 	}
 
-	// The root can still find an element by an identity this array collected:
+	// The root can find another element by this identity than the array's own:
 	// a restored copy elsewhere shares its members' identities with the
-	// removed original. The array no longer holds it, so the replay skips it
-	// as a collected target, as Move and ArraySet do.
+	// removed original. A replay asks the array, as Move and ArraySet do, and
+	// skips a target the array collected, or one a peer may have collected
+	// with the array itself.
 	if arr, ok := parentElem.(*crdt.Array); ok && source == OpSourceUndoRedo &&
-		!arr.HoldsElement(o.createdAt) {
+		(!arr.HoldsElement(o.createdAt) || root.RemovedInReplay(arr.GetByID(o.createdAt))) {
 		return ExecutionResult{}, ErrOperationSkipped
 	}
 

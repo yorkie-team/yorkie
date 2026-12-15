@@ -17,17 +17,56 @@
 package document_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
+
+// slotDump lists every slot of arr in order with what collection and later
+// inserts read from it: its identity, its element's and both removals.
+func slotDump(arr *crdt.Array) []string {
+	key := func(ticket *time.Ticket) string {
+		if ticket == nil {
+			return "-"
+		}
+		return ticket.Key()
+	}
+	var dump []string
+	for _, n := range arr.AllRGANodes() {
+		line := fmt.Sprintf("slot=%s removed=%s", key(n.PositionCreatedAt()), key(n.RemovedAt()))
+		if elem := n.Element(); elem != nil {
+			line += fmt.Sprintf(" elem=%s=%s movedAt=%s removedAt=%s",
+				key(elem.CreatedAt()), elem.Marshal(), key(elem.MovedAt()), key(elem.RemovedAt()))
+		}
+		dump = append(dump, line)
+	}
+	return dump
+}
+
+// requireSameState checks that two replicas hold the same document, down to
+// the slots and the size accounting.
+func requireSameState(t *testing.T, want, got *document.Document) {
+	t.Helper()
+	require.Equal(t, want.Marshal(), got.Marshal())
+	require.Equal(t,
+		slotDump(want.RootObject().Get("arr").(*crdt.Array)),
+		slotDump(got.RootObject().Get("arr").(*crdt.Array)))
+	require.Equal(t, want.GarbageLen(), got.GarbageLen())
+	require.Equal(t, want.DocSize(), got.DocSize())
+	// The clone runs each operation apart from the root.
+	for _, doc := range []*document.Document{want, got} {
+		require.Equal(t, doc.RootObject().Get("arr").Marshal(), doc.Root().GetArray("arr").Marshal())
+	}
+}
 
 func historyAnchorUpdate(t *testing.T, d *document.Document, fn func(arr *json.Array)) {
 	t.Helper()
@@ -126,4 +165,53 @@ func TestHistoryReplayRewriteKeepsOrder(t *testing.T) {
 	for _, anchor := range anchors {
 		assert.NotEqual(t, dead.Key(), anchor.Key())
 	}
+}
+
+// TestHistoryReplaySkipsMemberOfRemovedArray: undoing the removal of an inner
+// array restores a copy whose members share the identities of the original's.
+// Another replica's undo of an insert into the original must not be sent: it
+// names the removed original, which a peer may have collected, although the
+// root finds the member by its identity alive in the copy.
+func TestHistoryReplaySkipsMemberOfRemovedArray(t *testing.T) {
+	srv, a, b, c := prTrio(t, func(r *json.Object) {
+		arr := r.SetNewArray("arr")
+		arr.AddNewArray().AddString("x")
+		arr.AddString("k")
+	})
+	prUpdate(t, a, func(arr *json.Array) { arr.GetArray(0).AddString("z") })
+	prSync(t, srv, true, a, b, c)
+	prUpdate(t, b, func(arr *json.Array) { arr.Delete(0) })
+	prSync(t, srv, true, b)
+	require.NoError(t, b.doc.Undo())
+	prUpdate(t, b, func(arr *json.Array) { arr.MoveAfterByIndex(1, 0) })
+	prSync(t, srv, true, b)
+	// a and c pull all of it. a reports them without having collected yet; c has.
+	prSync(t, srv, true, a, c, b, a, c)
+	require.Zero(t, c.doc.GarbageLen(), "c must have collected the original")
+	require.Positive(t, a.doc.GarbageLen(), "a must hold the original uncollected")
+
+	require.NoError(t, a.doc.Undo())
+	require.Empty(t, prPendingOps(a))
+	prDeliver(t, srv, a, b, c)
+	require.Equal(t, `["k",["x","z"]]`, prArr(c))
+}
+
+// TestHistoryReplayRestoresRemovedValueAlive: a set an undo replays may
+// replace an element a peer removed concurrently, and its redo restores that
+// element. The copy must not bring the removal back on this replica alone: the
+// wire does not carry it, so every other replica holds the value alive.
+func TestHistoryReplayRestoresRemovedValueAlive(t *testing.T) {
+	srv, a, b, c := prTrio(t, prABC)
+	prUpdate(t, a, func(arr *json.Array) { arr.SetString(1, "x") })
+	prSync(t, srv, false, a, b, c)
+	prUpdate(t, b, func(arr *json.Array) { arr.Delete(1) })
+	prSync(t, srv, false, b, a)
+	require.Equal(t, `["a","c"]`, prArr(a))
+
+	require.NoError(t, a.doc.Undo())
+	require.NoError(t, a.doc.Redo())
+	prSync(t, srv, false, a, b, c, a, b, c)
+	require.Equal(t, `["a","x","c"]`, prArr(c))
+	requireSameState(t, c.doc, a.doc)
+	requireSameState(t, c.doc, b.doc)
 }

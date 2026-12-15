@@ -641,11 +641,11 @@ func (d *Document) prepareReplayOp(
 	// (document.ts:2088-2110).
 	if addOp, ok := op.(*operations.Add); ok {
 		prev := addOp.Value().CreatedAt()
-		addOp.Value().SetCreatedAt(ticket)
+		renewElement(addOp.Value(), ticket)
 		d.history.ReconcileCreatedAt(prev, ticket)
 	} else if setOp, ok := op.(*operations.ArraySet); ok {
 		prev := setOp.CreatedAt()
-		setOp.Value().SetCreatedAt(ticket)
+		renewElement(setOp.Value(), ticket)
 		d.history.ReconcileCreatedAt(prev, ticket)
 	} else if treeOp, ok := op.(*operations.TreeEdit); ok {
 		// A reverse that re-inserts a copy of removed nodes carries their
@@ -684,6 +684,18 @@ func (d *Document) prepareReplayOp(
 	}
 
 	return nil
+}
+
+// renewElement makes the copy an undo or redo restores into an Array the new
+// element every peer decodes: under the given identity, never moved and not
+// removed. The copy keeps both times of the element it was taken from, and the
+// wire carries neither for a primitive or a counter. An element can be copied
+// after a concurrent removal, and the replica that restored it would then be
+// the only one to hold it as removed.
+func renewElement(elem crdt.Element, createdAt *time.Ticket) {
+	elem.SetCreatedAt(createdAt)
+	elem.SetMovedAt(nil)
+	elem.SetRemovedAt(nil)
 }
 
 // installHistoryContext gives both roots the context a replay resolves its

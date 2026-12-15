@@ -67,6 +67,9 @@ type Element interface {
 	// RemovedAt returns the removal time of this element.
 	RemovedAt() *time.Ticket
 
+	// SetRemovedAt sets the removal time of this element.
+	SetRemovedAt(*time.Ticket)
+
 	// Remove removes this element.
 	Remove(*time.Ticket) bool
 
