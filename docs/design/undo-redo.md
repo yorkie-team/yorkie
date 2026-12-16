@@ -179,7 +179,9 @@ This effectively swaps the new value back to the old one.
 
 **Set after Move**: the value goes after the slot the replica that sets or
 undoes sees the element in, not after the element's first slot, so undo
-restores it at the moved position. When the two slots differ, the change sends
+restores it at the moved position. Slots made by a move in the same change do
+not count: such a set lands where the element was before the change, so undoing
+the change restores both. When the two slots differ, the change sends
 the set as `Add` + `Remove`; the local operation and its reverse stay
 `ArraySetOperation`. See "Array Set + Move Undo" below. Implemented in the Go
 SDK; until the JS SDK ports it, a JS set or undo after a move still lands at
@@ -602,6 +604,16 @@ only involve index shifting, not range intersection.
       - Call history.reconcileCreatedAt(prevCreatedAt, currCreatedAt)
       - Update identity references in undo/redo stacks
 ```
+
+An undo or redo that restores an `Array` element gives it a new identity and
+renames the stacked references the same way. It does so after the replay and
+only for operations that ran. A replay can also decline an operation, because
+a peer removed the element it targets: it runs and sends nothing, but keeps a
+reverse on the other stack. A declined operation restored nothing, so nothing
+is renamed to its ticket. Its reverse still names that ticket, so when nothing
+else ran, the document moves its lamport clock one step and the next change
+cannot issue the ticket again. The client sequence does not move, since no
+change was made.
 
 ### Risks and Mitigation
 

@@ -83,7 +83,7 @@ operations replayed from the undo and redo stacks. Collecting with
 | I1 | A replica that applied removal `r` sees the node dead or no longer holds it | Holds for `Array` in the Go SDK (below) |
 | I2 | A replica never names a node it has seen dead, history included | Holds for `Array` in the Go SDK (below), sets and undo and redo included. `Text` undo still breaks it in rare cases, and so do `Tree` undo and SDKs that predate the rule |
 | I3 | An op created before its producer saw a removal reaches the log before that producer's row covers it, and no reply's vector covers a change the reply omits | Holds on the server ([below](#the-vector-never-covers-a-change-the-reply-omits)) |
-| I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments and clients whose row housekeeping deleted |
+| I4 | Every replica that can produce ops is in `minVersionVector` | Broken by `DisableGC` attachments (`Array` undo and redo allow for it, below) and clients whose row housekeeping deleted |
 | I5 | A replica applies pulled changes before it collects | Holds since #2096 / #2195 |
 
 For `Array` the Go SDK keeps I1 and I2 as follows:
@@ -107,7 +107,10 @@ Two more `Array` paths name an element's old slots:
   (`RGATreeList.SetAnchor`) and sends the set as an `Add` after that slot plus
   a `Remove` of the element, both at the set's ticket
   (`operations.ArraySet.Lower`). No peer collects that slot before the pair
-  arrives, because the producer has not seen it dead. Locally and in the undo
+  arrives, because the producer has not seen it dead. Slots made by a move in
+  the same change do not count: with `[a,b,c]`, moving `b` to the end and
+  setting it to `x` in one `Update` gives `[a,x,c]`, and the set is sent as an
+  `ArraySet` unless an earlier change moved `b`. Locally and in the undo
   stacks the set stays one `ArraySet`. A received or stored `ArraySet` is
   never resolved any other way than by the first slot, so stored changes keep
   their result and SDKs that predate the rule place such a set the same way. A
@@ -117,8 +120,11 @@ Two more `Array` paths name an element's old slots:
 - **Undo and redo anchors.** A stacked `Add`, `Move` or `ArraySet` keeps the
   anchor it captured and resolves it when replayed. If a peer may have
   collected it (this replica purged it, or the vector of a pack it sent covers
-  the removal, or its own vector once it is detached), the anchor becomes the nearest live slot in front, or the slot
-  recorded when it was purged. A replay whose target or parent is dead is not
+  the removal, or its own vector once it is detached), the anchor becomes the
+  nearest live slot in front, or the slot recorded when it was purged. A
+  document attached with `DisableGC` has no row in `minVersionVector`, so
+  nothing waits for it: there every removal made by someone else counts as
+  collected. A replay whose target or parent is dead is not
   run or sent. A slot left by a move may be recorded dead under different
   moves on different replicas, so a replay also needs to know which element
   the slot belonged to. Snapshots do not carry that; loading one rebuilds it

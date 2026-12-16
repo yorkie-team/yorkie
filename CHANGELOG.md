@@ -12,7 +12,9 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Send a set on a moved array element as an `Add` after the element's current
   slot plus a `Remove` by @hackerwins in
   https://github.com/yorkie-team/yorkie/pull/2458. The new value now lands
-  where the element is, not where it was before the move. Other clients
+  where the element is, not where it was before the move. Moving and setting
+  an element in one `Update` works as before: the value lands where the element
+  was before that `Update`. Other clients
   receive it as an `add` and a `remove` instead of an `array-set`, and
   `ListChanges` counts two operations. Stored documents need no migration: a
   stored or received `ArraySet` keeps its meaning.
@@ -22,7 +24,8 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Keep `Array` replicas converged when garbage collection runs during moves,
   sets, undo and redo by @hackerwins in
   https://github.com/yorkie-team/yorkie/pull/2458. Clients no longer send
-  positions that a peer may already have collected. While clients on v0.7.33
+  positions that a peer may already have collected, also from documents
+  attached with `DisableGC`. While clients on v0.7.33
   or earlier share a document, their own edits can still diverge as before.
   `Text` undo diverges less often, but is not fully fixed.
 - Keep queued array edits applicable when a document is attached under another

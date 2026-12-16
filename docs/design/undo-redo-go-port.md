@@ -259,10 +259,12 @@ stack is cleared on any new local operation. `ClearHistory` is called on attach
 
 `Undo` follows the same sequence as JS's `executeUndoRedo`: pop the stack,
 `ensureClone`, build a `change.Context`, then per operation issue a ticket and
-apply `reconcileCreatedAt` (for `ArraySet` and `Add`) or `reissueContentIDs`
-(for `TreeEdit`), execute the change against the clone, execute it against the
-real root while collecting reverse operations, push those onto the opposite
-stack, and skip appending to `localChanges` when nothing executed.
+renew the identity of the restored value (for `ArraySet` and `Add`) or apply
+`reissueContentIDs` (for `TreeEdit`), execute the change against the clone,
+execute it against the real root while collecting reverse operations, apply
+`reconcileCreatedAt` for the `ArraySet`s and `Add`s that ran, push the reverses
+onto the opposite stack, and skip appending to `localChanges` when nothing
+executed.
 
 ### Layer 4: Presence in history
 
