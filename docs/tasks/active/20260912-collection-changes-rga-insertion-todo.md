@@ -586,9 +586,9 @@ Known limits of undo, older than this attempt and left as they are:
 
 ### Still open after attempt 6
 
-- **JS port** of all three parts. Convergence does not depend on releasing it
-  together; until it ships, a JS set after a move keeps its K2 behaviour and
-  its place at the first slot.
+- **JS port** of all three parts: yorkie-team/yorkie-js-sdk#1606. Convergence
+  does not depend on releasing it together; until it ships, a JS set after a
+  move keeps its K2 behaviour and its place at the first slot.
 - `Text`: 42 runs left in the paired fuzz: live nodes between two pieces of one restore (per-span
   anchors or per-span restores), and nodes that died between the issuer's live
   anchor and the piece. `Tree` undo (K7).
