@@ -976,3 +976,33 @@ The value an undo restores is also renewed: the copy drops the `movedAt` and
 `removedAt` of the element it was taken from, which the wire does not carry for
 a primitive or a counter. A copy taken after a concurrent removal otherwise
 stayed removed on the undoing replica only.
+
+#### Following an element to its new slot
+
+A `createdAt` names an element and a `prevCreatedAt` names a slot. Bringing an
+element back puts it in a new slot, so the stacked operations anchored on the
+slot it held have to follow. Those anchored on a slot it had already left must
+not: they mean another place. With `[a, x, y, b]`, remove `y`, move `x` to the
+end and set it. The undo of the removal names the slot `x` had before the move.
+Only the undo of the move brings that place back; following the undo of the set
+would put `y` behind `x` at the end.
+
+| What runs | Slot the stacks follow | New slot |
+|-----------|------------------------|----------|
+| `ArraySet` | the one it was placed after (`AnchorAt`) | the new value's |
+| `Add` that undoes a removal | the one held when it was removed | the restored element's |
+| `Move` that undoes a move | the one held before that move | the one this move makes |
+
+The last two record that slot when the reverse is built (`RestoredSlot`). It is
+local and never sent. `TestUndoWalkFuzz` undoes random moves, sets, inserts and
+removals on one client and checks every state on the way back and forward.
+
+#### One identity, two containers
+
+Undoing the removal of a container gives the container a new `createdAt`, but
+what is below it keeps the old ones and shares them with the removed original.
+The root that ran the undo finds the restored copy, since it registered that one
+last. A root built from a whole document, such as a rebuilt clone or a loaded
+snapshot, registers in document order, where the original can come last.
+`NewRoot` therefore lets a live element win over a removed one
+(`preferLiveCopies`).

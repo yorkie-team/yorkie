@@ -110,62 +110,52 @@ func TestHistoryReplayResolvesCollectedAnchor(t *testing.T) {
 
 // TestHistoryReplayRewriteKeepsOrder pins that an undo replay which stops
 // naming a dead anchor restores the same state as one that names it. Two
-// stacked entries anchor on the same slot, which dies before they replay.
-// Building a change pack makes the removal one a peer may collect, so the
-// replay must resolve the anchor; without that the replay names the slot as
-// it always did. The two documents must agree at every step, and the
-// resolving one must not name the dead slot.
+// stacked entries anchor on the same slot, which a peer's move leaves dead
+// before they replay: had this document moved the element, undoing that move
+// would have given the entries its new slot. Building a change pack makes the
+// removal one a peer may collect, so the replay must resolve the anchor;
+// without that the replay names the slot as it always did. The two documents
+// must agree at every step, and the resolving one must not name the dead slot.
 func TestHistoryReplayRewriteKeepsOrder(t *testing.T) {
-	run := func(t *testing.T, sent bool) ([]string, []*time.Ticket, *time.Ticket) {
-		d := document.New("history-anchor-order")
-		require.NoError(t, d.Update(func(r *json.Object, _ *presence.Presence) error {
-			r.SetNewArray("arr").AddString("a", "b", "c")
-			return nil
-		}))
-		require.NoError(t, d.ClearHistory())
+	run := func(t *testing.T, sent bool) ([]string, []string, string) {
+		srv, a, b, _ := prTrio(t, slotOrderInit("a", "b", "c"))
+		require.NoError(t, a.doc.ClearHistory())
 		var dead *time.Ticket
-		historyAnchorUpdate(t, d, func(arr *json.Array) {
+		prUpdate(t, a, func(arr *json.Array) {
 			dead = arr.Get(0).CreatedAt()
 			arr.MoveLast(arr.Get(1).CreatedAt())
 		})
-		historyAnchorUpdate(t, d, func(arr *json.Array) { arr.MoveLast(arr.Get(1).CreatedAt()) })
-		historyAnchorUpdate(t, d, func(arr *json.Array) { arr.MoveLast(arr.Get(0).CreatedAt()) })
-		before := 0
+		prUpdate(t, a, func(arr *json.Array) { arr.MoveLast(arr.Get(1).CreatedAt()) })
+		prSync(t, srv, false, a, b)
+		prUpdate(t, b, func(arr *json.Array) { arr.MoveLast(arr.Get(0).CreatedAt()) })
+		prSync(t, srv, false, b, a)
 		if sent {
-			before = len(d.CreateChangePack().Changes)
+			a.doc.CreateChangePack()
 		}
 
-		states := []string{d.Marshal()}
-		for _, undo := range []bool{true, true, true, false, false, false} {
-			if undo {
-				require.NoError(t, d.Undo())
-			} else {
-				require.NoError(t, d.Redo())
-			}
-			states = append(states, d.Marshal())
+		states := []string{prArr(a)}
+		for _, replay := range []func() error{a.doc.Undo, a.doc.Undo, a.doc.Redo, a.doc.Redo} {
+			require.NoError(t, replay())
+			states = append(states, prArr(a))
 		}
 
-		if !sent {
-			return states, nil, dead
-		}
-		var anchors []*time.Ticket
-		for _, c := range d.CreateChangePack().Changes[before:] {
+		var anchors []string
+		for _, c := range a.doc.CreateChangePack().Changes {
 			for _, op := range c.Operations() {
 				if mv, ok := op.(*operations.Move); ok {
-					anchors = append(anchors, mv.PrevCreatedAt())
+					anchors = append(anchors, mv.PrevCreatedAt().Key())
 				}
 			}
 		}
-		return states, anchors, dead
+		return states, anchors, dead.Key()
 	}
 
-	want, _, _ := run(t, false)
+	want, unsent, dead := run(t, false)
+	assert.Contains(t, unsent, dead)
 	got, anchors, dead := run(t, true)
 	assert.Equal(t, want, got)
-	assert.Equal(t, `{"arr":["a","b","c"]}`, got[3])
-	for _, anchor := range anchors {
-		assert.NotEqual(t, dead.Key(), anchor.Key())
-	}
+	assert.Equal(t, []string{`["b","c","a"]`, `["c","b","a"]`, `["b","c","a"]`}, got[:3])
+	assert.NotContains(t, anchors, dead)
 }
 
 // TestHistoryAnchorSurvivesSnapshotAndDeepCopy: which slots a peer may have

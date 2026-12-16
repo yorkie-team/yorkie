@@ -134,9 +134,11 @@ func restampOperation(op operations.Operation, s *crdt.Restamps, root *crdt.Root
 	switch o := op.(type) {
 	case *operations.Add:
 		o.SetPrevCreatedAt(slot(o.PrevCreatedAt()))
+		o.SetRestoredSlot(slot(o.RestoredSlot()))
 		s.Element(o.Value())
 	case *operations.Move:
 		o.SetPrevCreatedAt(slot(o.PrevCreatedAt()))
+		o.SetRestoredSlot(slot(o.RestoredSlot()))
 	case *operations.ArraySet:
 		o.SetAnchorAt(slot(o.AnchorAt()))
 		s.Element(o.Value())

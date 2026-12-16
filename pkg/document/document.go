@@ -376,8 +376,7 @@ func (d *Document) Update(
 		// tombstone the next time it runs (document.ts:744-752).
 		for _, op := range result.Executed {
 			if set, ok := op.(*operations.ArraySet); ok {
-				d.history.ReconcileCreatedAt(set.CreatedAt(), set.Value().CreatedAt())
-				d.reconcileSetAnchor(set)
+				d.history.ReconcileCreatedAt(set.CreatedAt(), set.Value().CreatedAt(), set.AnchorAt())
 			}
 		}
 
@@ -742,11 +741,15 @@ func (d *Document) settleReplay(
 	renewed map[operations.Operation]*time.Ticket,
 ) *change.Change {
 	for _, op := range result.Executed {
-		if prev, ok := renewed[op]; ok {
-			d.history.ReconcileCreatedAt(prev, op.ExecutedAt())
-		}
-		if set, ok := op.(*operations.ArraySet); ok {
-			d.reconcileSetAnchor(set)
+		switch o := op.(type) {
+		case *operations.ArraySet:
+			d.history.ReconcileCreatedAt(renewed[op], o.ExecutedAt(), o.AnchorAt())
+		case *operations.Add:
+			d.history.ReconcileCreatedAt(renewed[op], o.ExecutedAt(), o.RestoredSlot())
+		case *operations.Move:
+			if slot := o.RestoredSlot(); slot != nil {
+				d.history.ReconcileSlot(slot, o.ExecutedAt())
+			}
 		}
 	}
 	if len(result.Executed) != len(c.Operations()) {
@@ -1674,21 +1677,6 @@ func messageFromMsgAndArgs(msgAndArgs ...any) string {
 		return fmt.Sprintf(msgAndArgs[0].(string), msgAndArgs[1:]...)
 	}
 	return ""
-}
-
-// reconcileSetAnchor follows a set on a moved element in the history stacks.
-// The value is inserted after the slot the element held (its current one on
-// this replica), whose identity is a move ticket rather than the element's
-// createdAt, so ReconcileCreatedAt on the element alone misses the stacked
-// operations that captured that slot as their anchor ("after the element").
-// They now mean "after the value that replaced it", as they do for an element
-// that never moved, whose slot shares the element's identity.
-func (d *Document) reconcileSetAnchor(set *operations.ArraySet) {
-	anchor := set.AnchorAt()
-	if anchor == nil || anchor.Key() == set.CreatedAt().Key() {
-		return
-	}
-	d.history.ReconcileCreatedAt(anchor, set.Value().CreatedAt())
 }
 
 // lowerArraySets returns the change to buffer for a change this document just

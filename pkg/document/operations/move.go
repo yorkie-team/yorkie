@@ -34,6 +34,11 @@ type Move struct {
 
 	// executedAt is the time the operation was executed.
 	executedAt *time.Ticket
+
+	// restoredSlot is the slot the element held when the operation this one
+	// reverses ran. It is local: peers get only the place this operation puts
+	// the element in.
+	restoredSlot *time.Ticket
 }
 
 // NewMove creates a new instance of Move.
@@ -76,14 +81,11 @@ func (o *Move) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (
 			return ExecutionResult{}, ErrOperationSkipped
 		}
 		if root.RemovedInReplay(obj.GetByID(o.createdAt)) {
-			prevCreatedAt, err := obj.FindPrevCreatedAt(o.createdAt)
+			reverseOp, err := o.toReverseOperation(obj)
 			if err != nil {
 				return ExecutionResult{}, err
 			}
-			return ExecutionResult{
-				Reverse:  NewMove(o.parentCreatedAt, prevCreatedAt, o.createdAt, o.executedAt),
-				Declined: true,
-			}, nil
+			return ExecutionResult{Reverse: reverseOp, Declined: true}, nil
 		}
 		prev, ok, rewritten := obj.ResolveHistoryAnchor(o.prevCreatedAt, root.HistoryContext(), false)
 		if !ok {
@@ -106,11 +108,10 @@ func (o *Move) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (
 	// reverse. The move and its GC bookkeeping below stay unconditional.
 	var reverseOp Operation
 	if source.NeedsReverse() {
-		prevCreatedAt, err := obj.FindPrevCreatedAt(o.createdAt)
-		if err != nil {
+		var err error
+		if reverseOp, err = o.toReverseOperation(obj); err != nil {
 			return ExecutionResult{}, err
 		}
-		reverseOp = NewMove(o.parentCreatedAt, prevCreatedAt, o.createdAt, o.executedAt)
 	}
 
 	deadNode, diff, err := obj.MoveAfter(o.prevCreatedAt, o.createdAt, o.executedAt)
@@ -144,6 +145,33 @@ func (o *Move) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (
 	}
 
 	return ExecutionResult{Reverse: reverseOp, Observable: true}, nil
+}
+
+// toReverseOperation returns the move that puts the target back where it is now.
+func (o *Move) toReverseOperation(array *crdt.Array) (Operation, error) {
+	prevCreatedAt, err := array.FindPrevCreatedAt(o.createdAt)
+	if err != nil {
+		return nil, err
+	}
+	slot, err := array.PosCreatedAt(o.createdAt)
+	if err != nil {
+		return nil, err
+	}
+	reverseOp := NewMove(o.parentCreatedAt, prevCreatedAt, o.createdAt, o.executedAt)
+	reverseOp.SetRestoredSlot(slot)
+	return reverseOp, nil
+}
+
+// RestoredSlot returns the slot this operation brings back, or nil when it does
+// not reverse another one.
+func (o *Move) RestoredSlot() *time.Ticket {
+	return o.restoredSlot
+}
+
+// SetRestoredSlot records the slot the element held before the operation that
+// this one reverses.
+func (o *Move) SetRestoredSlot(slot *time.Ticket) {
+	o.restoredSlot = slot
 }
 
 // CreatedAt returns the creation time of the target element.

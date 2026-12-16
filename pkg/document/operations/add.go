@@ -34,6 +34,11 @@ type Add struct {
 
 	// executedAt is the time the operation was executed.
 	executedAt *time.Ticket
+
+	// restoredSlot is the slot the element held when the operation this one
+	// reverses ran. It is local: peers get only the place this operation puts
+	// the element in.
+	restoredSlot *time.Ticket
 }
 
 // NewAdd creates a new instance of Add.
@@ -134,6 +139,18 @@ func (o *Add) SetActor(actorID time.ActorID) {
 // SetExecutedAt sets the given execution time to this operation.
 func (o *Add) SetExecutedAt(executedAt *time.Ticket) {
 	o.executedAt = executedAt
+}
+
+// RestoredSlot returns the slot this operation brings back, or nil when it does
+// not reverse another one.
+func (o *Add) RestoredSlot() *time.Ticket {
+	return o.restoredSlot
+}
+
+// SetRestoredSlot records the slot the element held before the operation that
+// this one reverses.
+func (o *Add) SetRestoredSlot(slot *time.Ticket) {
+	o.restoredSlot = slot
 }
 
 // PrevCreatedAt returns the creation time of previous element.

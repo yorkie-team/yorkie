@@ -28,6 +28,10 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   attached with `DisableGC`. While clients on v0.7.33
   or earlier share a document, their own edits can still diverge as before.
   `Text` undo diverges less often, but is not fully fixed.
+- Bring array elements back in their original order when several moves, sets and
+  removals are undone one after another, and keep `Root()` in step with the
+  document when an undo runs below a restored container, by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2458.
 - Keep queued array edits applicable when a document is attached under another
   actor by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2458.
 

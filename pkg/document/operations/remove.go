@@ -127,7 +127,13 @@ func (o *Remove) toReverseOperation(parent crdt.Container, value crdt.Element) (
 		if err != nil {
 			return nil, err
 		}
-		return NewAdd(o.parentCreatedAt, prevCreatedAt, copied, o.executedAt), nil
+		slot, err := p.PosCreatedAt(o.createdAt)
+		if err != nil {
+			return nil, err
+		}
+		reverseOp := NewAdd(o.parentCreatedAt, prevCreatedAt, copied, o.executedAt)
+		reverseOp.SetRestoredSlot(slot)
+		return reverseOp, nil
 	case *crdt.Object:
 		key, ok := p.SubPathOf(o.createdAt)
 		if !ok {

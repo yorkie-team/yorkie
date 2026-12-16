@@ -187,7 +187,12 @@ func (h *History) Forward() crdt.SlotForwarding {
 // stacked operation that still targets the old identity must be updated to
 // the new one, or it will target a tombstone (or a since-repurposed
 // identity) the next time it runs.
-func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt *time.Ticket) {
+//
+// A createdAt names an element and a prevCreatedAt names a slot. The two differ
+// once the element has moved: slot is the one the replaced element held, or nil
+// for its first one. An operation anchored on a slot the element has left keeps
+// its anchor, since the new element is not there.
+func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt, slot *time.Ticket) {
 	replace := func(stack [][]HistoryOperation) {
 		// TODO(hackerwins): Optimize by indexing operations.
 		for _, entries := range stack {
@@ -205,19 +210,38 @@ func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt *time.Ticket) 
 					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
 						op.SetCreatedAt(currCreatedAt)
 					}
-					if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
-						op.SetPrevCreatedAt(currCreatedAt)
-					}
-				case *operations.Add:
-					if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
-						op.SetPrevCreatedAt(currCreatedAt)
-					}
 				}
 			}
 		}
 	}
 	replace(h.undoStack)
 	replace(h.redoStack)
+
+	if slot == nil {
+		slot = prevCreatedAt
+	}
+	h.ReconcileSlot(slot, currCreatedAt)
+}
+
+// ReconcileSlot re-points the operations anchored on a slot to the one that took
+// its place: an undo of a move puts the element back in a new slot.
+func (h *History) ReconcileSlot(prevSlot, currSlot *time.Ticket) {
+	for _, stack := range [][][]HistoryOperation{h.undoStack, h.redoStack} {
+		for _, entries := range stack {
+			for _, entry := range entries {
+				switch op := entry.Op.(type) {
+				case *operations.Move:
+					if at := op.PrevCreatedAt(); at != nil && at.Compare(prevSlot) == 0 {
+						op.SetPrevCreatedAt(currSlot)
+					}
+				case *operations.Add:
+					if at := op.PrevCreatedAt(); at != nil && at.Compare(prevSlot) == 0 {
+						op.SetPrevCreatedAt(currSlot)
+					}
+				}
+			}
+		}
+	}
 }
 
 // ReconcileTextEdit rewrites the from/to positions of any stacked Edit
