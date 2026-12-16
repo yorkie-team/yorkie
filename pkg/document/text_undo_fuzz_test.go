@@ -158,6 +158,9 @@ func undoFuzzSeed(t *testing.T, seed int64, gc, disableGC bool, insertPct, clien
 	for step := range steps {
 		c := cs[rnd.Intn(len(cs))]
 		k := rnd.Intn(10)
+		if k < 2 && rnd.Intn(100) >= insertPct {
+			k = 2
+		}
 		if disableGC && !c.noRow && k >= 2 && k < 8 {
 			k = 8 * rnd.Intn(2)
 		}
@@ -165,9 +168,6 @@ func undoFuzzSeed(t *testing.T, seed int64, gc, disableGC bool, insertPct, clien
 			if err := s.sync(c, gc); err != nil {
 				return fmt.Sprintf("step %d: %v", step, err)
 			}
-		}
-		if k < 2 && rnd.Intn(100) >= insertPct {
-			k = 2
 		}
 		var err error
 		switch {
