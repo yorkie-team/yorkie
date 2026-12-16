@@ -63,7 +63,9 @@ type Config struct {
 	// empty key is rejected whatever this says.
 	UseDefaultProject bool `yaml:"UseDefaultProject"`
 
-	// SnapshotDisableGC is whether to disable garbage collection of snapshots.
+	// SnapshotDisableGC is whether to disable garbage collection of the cached
+	// documents and of the snapshots sent to clients. Stored snapshots are never
+	// collected.
 	SnapshotDisableGC bool `yaml:"SnapshotDisableGC"`
 
 	// AuthWebhookCacheSize is the cache size of the authorization webhook.

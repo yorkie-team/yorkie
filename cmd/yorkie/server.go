@@ -581,7 +581,7 @@ func init() {
 		&conf.Backend.SnapshotDisableGC,
 		"backend-snapshot-disable-gc",
 		server.DefaultSnapshotDisableGC,
-		"Whether to disable garbage collection of snapshots.",
+		"Whether to disable garbage collection of cached documents and of the snapshots sent to clients.",
 	)
 	cmd.Flags().IntVar(
 		&conf.Backend.SnapshotCacheSize,

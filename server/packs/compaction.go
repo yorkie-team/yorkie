@@ -81,7 +81,7 @@ func Compact(
 	}
 
 	// 3. Build compacted changes and check if the content is the same.
-	doc, err := BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+	doc, err := BuildUncollectedDoc(ctx, be, docInfo, docInfo.ServerSeq)
 	if err != nil {
 		logging.DefaultLogger().Errorf("[CD] Document %s failed to apply changes: %v\n", docInfo.ID, err)
 		return err

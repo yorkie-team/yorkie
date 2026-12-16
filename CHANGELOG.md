@@ -7,6 +7,20 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Add `yorkie_snapshot_rebuilds_total{reason}`, which counts documents whose
+  cached or stored base was dropped, by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2460.
+
+### Changed
+
+- Garbage-collect the documents in the snapshot cache again by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2460. Since v0.7.31 they kept every tombstone. A cached document
+  that a stored change cannot be applied on, or that differs from the stored
+  changes when a snapshot is stored, is dropped and rebuilt from the stored
+  snapshot. Compaction and `CreateRevision` no longer use the cache. Use
+  `--backend-snapshot-disable-gc` to turn this off.
+
 ## [v0.7.33] - 2026-12-14
 
 ### Added

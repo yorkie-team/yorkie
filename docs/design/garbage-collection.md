@@ -116,7 +116,7 @@ Two `Array` producer paths still break I2:
 
 The server does not depend on I1, I2 and I4 for its own document, because it
 does not collect the document it builds and caches
-([below](#the-server-document-is-not-collected)). Clients still do: I4
+([below](#the-cached-document-is-collected-the-stored-one-is-not)). Clients still do: I4
 (`DisableGC` attachments, returning clients), undo and redo anchors in every
 type and SDKs that predate the rule are tracked separately.
 
@@ -145,31 +145,47 @@ anchors on (yorkie#2443, I3 above):
   with, then brings the snapshot up to the server seq stored at that point,
   and only then collects and serializes it.
 
-### The server document is not collected
+### The cached document is collected, the stored one is not
 
-The document `BuildInternalDocForServerSeq` builds and keeps in the snapshot
-cache is not garbage-collected. A stored change can anchor on a node that
-`minVersionVector` already covers: its producer had seen the removal but had
-not purged the node (an SDK without the producer rule, or a stored log such as
-yorkie#2443). A collected base cannot apply such a change, and every later
-build from it would fail. Without collection, every server build equals a
-replay of the stored changes from serverSeq 0, whatever the timing of earlier
-builds. Only copies handed out are collected: the snapshot response above and
-the document the server edits as a producer (`BuildDocForCheckpoint`). Stored
-snapshots have not been collected since v0.6.13. If stored changes still fail
-on the cached document or on a stored snapshot (for example one collected by
-an older server), the server evicts the cache entry and rebuilds once from
-serverSeq 0; database errors and cancelled requests do not trigger this. The
-rebuild reads the stored changes with the same range query as any build and
+`BuildInternalDocForServerSeq` collects the document it keeps in the snapshot
+cache with `minVersionVector`. Stored snapshots have not been collected since
+v0.6.13, so they always equal a replay of the stored changes from serverSeq 0.
+The cache can therefore be wrong without anything being lost, and it is treated
+that way. v0.7.31 to v0.7.33 did not collect it either, and held every
+tombstone of a long-lived document in memory.
+
+A stored change can anchor on a node that `minVersionVector` already covers: its
+producer had seen the removal but had not purged the node (an SDK without the
+producer rule, or a stored log such as yorkie#2443). On the collected copy such
+a change fails, or rarely lands elsewhere without an error:
+
+| What happens | What the server does | `reason` |
+|---|---|---|
+| A change fails on the cached document | evicts it and rebuilds from the closest stored snapshot | `cache` |
+| The cached document differs from the one built for a snapshot | evicts it | `mismatch` |
+| A change fails on a stored snapshot (collected before v0.6.13) | rebuilds from serverSeq 0 | `stored` |
+
+Each is logged and counted in `yorkie_snapshot_rebuilds_total{reason}`. Database
+errors and cancelled requests do not trigger a rebuild. The comparison runs once
+per stored snapshot, so a copy that differs can be read, and sent in a snapshot
+response, until then.
+
+- The document is not collected while changes are stored after it. One of them
+  may name a node the vector covers, because the vector counts what a producer
+  saw by the time it pushed, not by the time it made the change.
+- What is written back, the compacted document and a revision made on request,
+  is built with `BuildUncollectedDoc`, which does not use the cache.
+- `--backend-snapshot-disable-gc` turns collection of the cached document off,
+  along with that of the snapshots sent to clients.
+
+A rebuild reads the stored changes with the same range query as any build and
 does not expect `serverSeq` of them: a presence-only change takes a server seq
 but is not stored, so the #2443 document has server_seq 407 and 83 stored
 changes.
 
-Since the cached document keeps its tombstones, `DocSize.GC` in the admin and
-cluster document summaries, which read `DocSize` from a document built here,
-now counts tombstones that clients may already have collected. Before, the cache was collected with `minVersionVector`, so it
-counted only what that vector could not collect yet. `DocSize.Live`, which
-`MaxSizeLimit` checks, is unchanged.
+`DocSize.GC` in the admin and cluster document summaries is read from the cached
+document, so it counts only what `minVersionVector` cannot collect yet.
+`DocSize.Live`, which `MaxSizeLimit` checks, does not depend on collection.
 
 ## An example of garbage collection:
 

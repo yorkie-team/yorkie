@@ -68,6 +68,7 @@ type Metrics struct {
 	pushPullErrorsTotal             *prometheus.CounterVec
 	pushPullSnapshotDurationSeconds prometheus.Histogram
 	pushPullSnapshotBytesTotal      *prometheus.CounterVec
+	snapshotRebuildsTotal           *prometheus.CounterVec
 
 	backgroundGoroutinesTotal *prometheus.GaugeVec
 
@@ -185,6 +186,13 @@ func NewMetrics() (*Metrics, error) {
 			projectNameLabel,
 			hostnameLabel,
 		}),
+		snapshotRebuildsTotal: promauto.With(reg).NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace,
+			Subsystem: "snapshot",
+			Name:      "rebuilds_total",
+			Help: "The total count of documents whose cached or stored base was dropped, " +
+				"by reason: cache, stored or mismatch.",
+		}, []string{"reason"}),
 		backgroundGoroutinesTotal: promauto.With(reg).NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: namespace,
 			Subsystem: "background",
@@ -335,6 +343,21 @@ func (m *Metrics) AddPushPullErrors(hostname string, project *types.Project, cou
 // for creating snapshot for the response pack.
 func (m *Metrics) ObservePushPullSnapshotDurationSeconds(seconds float64) {
 	m.pushPullSnapshotDurationSeconds.Observe(seconds)
+}
+
+// The reasons AddSnapshotRebuild counts.
+const (
+	// SnapshotRebuildCache is a stored change that failed on the cached document.
+	SnapshotRebuildCache = "cache"
+	// SnapshotRebuildStored is a stored change that failed on a stored snapshot.
+	SnapshotRebuildStored = "stored"
+	// SnapshotRebuildMismatch is a cached document that differed from the stored changes.
+	SnapshotRebuildMismatch = "mismatch"
+)
+
+// AddSnapshotRebuild counts a document whose base was dropped for the reason.
+func (m *Metrics) AddSnapshotRebuild(reason string) {
+	m.snapshotRebuildsTotal.With(prometheus.Labels{"reason": reason}).Inc()
 }
 
 // AddPushPullSnapshotBytes adds the snapshot byte size of response pack.
