@@ -140,6 +140,17 @@ func (id ID) SyncLamport(other ID) ID {
 	return newID
 }
 
+// AdvanceLamport moves the clock one step without starting a change: the client
+// sequence stays, so the next change still follows the last one. A document
+// calls it when tickets it issued for a change it did not make stay in use, so
+// that the next change cannot issue them again.
+func (id ID) AdvanceLamport() ID {
+	next := id.DeepCopy()
+	next.lamport++
+	next.versionVector.Set(id.actorID, next.lamport)
+	return next
+}
+
 // SetClocks sets the given clocks to this ID. This is used when the snapshot is
 // given from the server.
 func (id ID) SetClocks(otherLamport int64, vector time.VersionVector) ID {

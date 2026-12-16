@@ -51,12 +51,26 @@ func NewRemove(
 func (o *Remove) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (ExecutionResult, error) {
 	parentElem := root.FindByCreatedAt(o.parentCreatedAt)
 
+	// A parent this replica collected is skipped during undo/redo as a
+	// removed one is.
+	if source == OpSourceUndoRedo && parentElem == nil {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
+
 	parent, ok := parentElem.(crdt.Container)
 	if !ok {
 		return ExecutionResult{}, ErrNotApplicableDataType
 	}
 
-	target := root.FindByCreatedAt(o.createdAt)
+	// The target is looked up in its container, not in the root: a restored
+	// copy of a container shares the createdAt of every member with the
+	// removed original, and the root answers with whichever was registered
+	// last. Its removal would decide the skip below, and its value would go
+	// into the reverse.
+	target := parent.GetByID(o.createdAt)
+	if source == OpSourceUndoRedo && target == nil {
+		return ExecutionResult{}, ErrOperationSkipped
+	}
 
 	// During undo/redo, skip rather than execute when the target or any of
 	// its ancestors has been concurrently removed (remove_operation.ts:
@@ -113,7 +127,13 @@ func (o *Remove) toReverseOperation(parent crdt.Container, value crdt.Element) (
 		if err != nil {
 			return nil, err
 		}
-		return NewAdd(o.parentCreatedAt, prevCreatedAt, copied, o.executedAt), nil
+		slot, err := p.PosCreatedAt(o.createdAt)
+		if err != nil {
+			return nil, err
+		}
+		reverseOp := NewAdd(o.parentCreatedAt, prevCreatedAt, copied, o.executedAt)
+		reverseOp.SetRestoredSlot(slot)
+		return reverseOp, nil
 	case *crdt.Object:
 		key, ok := p.SubPathOf(o.createdAt)
 		if !ok {

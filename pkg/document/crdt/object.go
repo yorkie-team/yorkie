@@ -71,6 +71,13 @@ func (o *Object) Get(k string) Element {
 	return o.memberNodes.Get(k)
 }
 
+// GetByID returns the member of the given creation time, removed or not, or
+// nil when this object does not hold it. It mirrors CRDTObject.getByID in the
+// JS SDK (object.ts).
+func (o *Object) GetByID(createdAt *time.Ticket) Element {
+	return o.memberNodes.GetByID(createdAt)
+}
+
 // Has returns whether the element exists of the given key or not.
 func (o *Object) Has(k string) bool {
 	return o.memberNodes.Has(k)

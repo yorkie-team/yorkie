@@ -92,6 +92,15 @@ func (rht *ElementRHT) Get(key string) Element {
 	return nil
 }
 
+// GetByID returns the element of the given creation time, removed or not, or
+// nil when there is none.
+func (rht *ElementRHT) GetByID(createdAt *time.Ticket) Element {
+	if node, ok := rht.nodeMapByCreatedAt[createdAt.Key()]; ok {
+		return node.elem
+	}
+	return nil
+}
+
 // Has returns whether the element exists of the given key or not.
 func (rht *ElementRHT) Has(key string) bool {
 	if node, ok := rht.nodeMapByKey[key]; ok {

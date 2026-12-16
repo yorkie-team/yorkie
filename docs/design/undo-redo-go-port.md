@@ -39,6 +39,9 @@ document breaks in production.
 - Fixing the open items listed in [undo-redo.md](undo-redo.md) — overlapping
   undo content duplication, Tree reconciliation Cases 3–6, `ArraySet` + `Move`
   undo, GC vs. undo (#664). These stay broken identically in both SDKs.
+  `ArraySet` + `Move` undo has since been fixed in Go
+  ([undo-redo.md](undo-redo.md#resolution-lower-the-set-on-the-wire)), and its
+  4 cases in `history_array_test.go` are no longer skipped.
 - Emitting local change events from `Undo` / `Redo`. The Go SDK's `Update` does
   not emit local events today; that pre-existing difference is out of scope.
 - Fixing defects found while porting Task 7 (presence in the history) that
@@ -256,10 +259,12 @@ stack is cleared on any new local operation. `ClearHistory` is called on attach
 
 `Undo` follows the same sequence as JS's `executeUndoRedo`: pop the stack,
 `ensureClone`, build a `change.Context`, then per operation issue a ticket and
-apply `reconcileCreatedAt` (for `ArraySet` and `Add`) or `reissueContentIDs`
-(for `TreeEdit`), execute the change against the clone, execute it against the
-real root while collecting reverse operations, push those onto the opposite
-stack, and skip appending to `localChanges` when nothing executed.
+renew the identity of the restored value (for `ArraySet` and `Add`) or apply
+`reissueContentIDs` (for `TreeEdit`), execute the change against the clone,
+execute it against the real root while collecting reverse operations, apply
+`reconcileCreatedAt` for the `ArraySet`s and `Add`s that ran, push the reverses
+onto the opposite stack, and skip appending to `localChanges` when nothing
+executed.
 
 ### Layer 4: Presence in history
 

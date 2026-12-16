@@ -367,8 +367,8 @@ func TestSetActorWithReissue(t *testing.T) {
 		for _, actor := range localActorsOf(t, doc) {
 			assert.Equal(t, actorA, actor)
 		}
-		// The tickets inside the operations and the root keep the initial
-		// actor, exactly as SetActor leaves them.
+		// Only executedAt takes the actor. The other tickets inside the
+		// operations, and the root, keep the initial one.
 		assert.NotZero(t, actorsOf(t, doc)[time.InitialActorID])
 		assert.Less(t, actorsOf(t, doc)[time.InitialActorID], initial)
 	})

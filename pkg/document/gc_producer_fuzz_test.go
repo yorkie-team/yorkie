@@ -33,7 +33,7 @@
 //	ADV_LATE=1          clients from the third on attach at a random round
 //	ADV_INFLIGHT=1      some syncs edit between the request and its reply
 //	ADV_DISABLEGC=0     the last N clients attach without a row (decision K3)
-//	ADV_NOSET=0         1 drops the set ops, the producers left open by K2
+//	ADV_NOSET=0         1 drops the set ops
 //	ADV_STACK=1         add the stack to a panic in a local op
 //
 // TestAdvArrayPairedTrace replays one seed (ADV_SEED, with the same knobs) and
@@ -462,11 +462,10 @@ func TestAdvDisableGCProducer(t *testing.T) {
 	})
 }
 
-// TestAdvSetOnMovedElementGap: a set on a moved element is an ArraySet, which
-// names the element's first slot. Its producer has seen that slot dead, and a
-// peer that collected it places the value elsewhere and diverges. Without
-// collection the value lands at that first slot, not where the element is. Expected to fail until decision
-// K2 (replace at the current slot, or keep ArraySet and fence its slot).
+// TestAdvSetOnMovedElementGap: a set on a moved element after peers collected
+// its first slot, the gap K2 named. It diverged while the set was sent as an
+// ArraySet, which names that slot. The producer now sends the slot it saw the
+// element in (operations.ArraySet.Lower).
 func TestAdvSetOnMovedElementGap(t *testing.T) {
 	seenPaired(t, func(t *testing.T, gc bool) error {
 		srv := newAdvServer()
@@ -493,8 +492,8 @@ func TestAdvSetOnMovedElementGap(t *testing.T) {
 		if err := srv.syncAll(2, gc, a, b, c); err != nil {
 			return err
 		}
-		// As on main, the value lands after the first slot: [7,"b","c"].
-		require.Equal(t, `{"arr":[7,"b","c"]}`, a.doc.Marshal())
+		// The value lands where the element is, not at its first slot.
+		require.Equal(t, `{"arr":["b","c",7]}`, a.doc.Marshal())
 		return seenConverged(a, b, c)
 	})
 }

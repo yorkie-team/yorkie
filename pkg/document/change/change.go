@@ -99,6 +99,12 @@ func (c *Change) Execute(
 			}
 			return ExecutionResult{}, err
 		}
+		if opResult.Declined {
+			if opResult.Reverse != nil {
+				result.ReverseOps = append(result.ReverseOps, opResult.Reverse)
+			}
+			continue
+		}
 		result.Executed = append(result.Executed, op)
 		result.Observable = result.Observable || opResult.Observable
 
@@ -152,11 +158,17 @@ func (c *Change) SetServerSeq(serverSeq int64) {
 	c.id = c.id.SetServerSeq(serverSeq)
 }
 
-// SetActor sets the given actorID.
+// SetActor sets the actor this change is pushed under. An operation minted
+// under the initial actor takes the new one as the actor of its executedAt,
+// because any number of clients mint the same tickets there; an operation
+// minted under a client's own actor keeps its ticket. Each operation is judged
+// by itself: a queue can hold both kinds. See InternalDocument.SetActor.
 func (c *Change) SetActor(actor time.ActorID) {
 	c.id = c.id.SetActor(actor)
 	for _, op := range c.operations {
-		op.SetActor(actor)
+		if op.ExecutedAt().ActorID() == time.InitialActorID {
+			op.SetActor(actor)
+		}
 	}
 }
 

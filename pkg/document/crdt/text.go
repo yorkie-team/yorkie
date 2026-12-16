@@ -469,13 +469,29 @@ func (t *Text) Edit(
 }
 
 // Restore revives the characters described by spans under their original
-// identities. Returns (untombstoned, recreated, stillTombstoned); see
+// identities. Returns (untombstoned, recreated, stillTombstoned, diff); see
 // RGATreeSplit.restore.
 func (t *Text) Restore(
 	spans []*RestoreSpan,
 	executedAt *time.Ticket,
 	from *RGATreeSplitNodePos,
-) (untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, err error) {
+) (
+	untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, diff resource.DataSize, err error,
+) {
+	return t.RestoreInView(spans, executedAt, from, nil, nil)
+}
+
+// RestoreInView is Restore for a change whose version vector is known. A
+// recreated piece is placed after the nodes the change had not seen that a
+// replica still holding the piece placed before it.
+func (t *Text) RestoreInView(
+	spans []*RestoreSpan,
+	executedAt *time.Ticket,
+	from, to *RGATreeSplitNodePos,
+	vector time.VersionVector,
+) (
+	untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, diff resource.DataSize, err error,
+) {
 	internal := make([]restoreSpanValue[*TextValue], 0, len(spans))
 	for _, s := range spans {
 		attrs := NewRHT()
@@ -492,7 +508,54 @@ func (t *Text) Restore(
 	// `from` is the op's left boundary; it anchors a fragment whose whole
 	// insertion was purged (fallback rung in findRestoreAnchor). Identity
 	// (createdAt+offset) still addresses every surviving piece first.
-	return t.rgaTreeSplit.restore(internal, from, executedAt)
+	return t.rgaTreeSplit.restore(internal, from, to, executedAt, vector)
+}
+
+// SplitRestoreSpans returns spans addressing the same characters, cut where
+// the pieces this replica holds are not contiguous in its chain, so a replica
+// that purged them recreates each piece next to its own neighbours instead of
+// the whole range as one run. Spans whose content does not measure their
+// range are kept as they are.
+func (t *Text) SplitRestoreSpans(spans []*RestoreSpan) []*RestoreSpan {
+	var out []*RestoreSpan
+	for i, span := range spans {
+		cuts := t.rgaTreeSplit.restoreCuts(span.CreatedAt, span.Start, span.End)
+		content := utf16.Encode([]rune(span.Content))
+		if len(cuts) == 0 || span.End-span.Start != len(content) {
+			if out != nil {
+				out = append(out, span)
+			}
+			continue
+		}
+		if out == nil {
+			out = append(make([]*RestoreSpan, 0, len(spans)+len(cuts)), spans[:i]...)
+		}
+		from := span.Start
+		for _, to := range append(cuts, span.End) {
+			out = append(out, &RestoreSpan{
+				CreatedAt:  span.CreatedAt,
+				Start:      from,
+				End:        to,
+				Content:    string(utf16.Decode(content[from-span.Start : to-span.Start])),
+				Attributes: span.Attributes,
+			})
+			from = to
+		}
+	}
+	if out == nil {
+		return spans
+	}
+	return out
+}
+
+// RestoreAnchorPos returns the issuer's anchor for a restore of spans (see
+// RGATreeSplit.restoreAnchorPos), or nil when this replica holds no piece of
+// the first span.
+func (t *Text) RestoreAnchorPos(spans []*RestoreSpan, ctx *HistoryContext) *RGATreeSplitNodePos {
+	if len(spans) == 0 {
+		return nil
+	}
+	return t.rgaTreeSplit.restoreAnchorPos(spans[0].CreatedAt, spans[0].Start, ctx)
 }
 
 // Retombstone re-removes a previously restored range under its original

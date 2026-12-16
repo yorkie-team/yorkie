@@ -142,19 +142,27 @@ func TestProducerRuleSetOnMovedElement(t *testing.T) {
 		require.IsType(t, &operations.ArraySet{}, ops[0])
 	})
 
-	// A set on a moved element stays an ArraySet, as on main, although it
-	// names the element's first slot, which is dead. Whether it should become
-	// a replace at the current slot is the open decision K2; until then a peer
-	// that collected that slot cannot apply it (TestAdvSetOnMovedElementGap,
-	// rgafuzz).
-	t.Run("set on a moved element stays ArraySet", func(t *testing.T) {
+	// Once the element moved, ArraySet would name its first slot, which is
+	// dead, so the change names the element's current slot with an Add and
+	// removes the element. Both carry the set's ticket, as does the value:
+	// SDKs that order an Add by its value's createdAt place it alike.
+	t.Run("set on a moved element is sent as Add and Remove", func(t *testing.T) {
 		_, a, _, _ := prTrio(t, prABC)
 		prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 0) })
+		moved := a.doc.Root().GetArray("arr").Get(2).CreatedAt()
 		prUpdate(t, a, func(arr *json.Array) { arr.SetInteger(2, 7) })
 		ops := prPendingOps(a)
-		require.Len(t, ops, 2)
-		require.IsType(t, &operations.Move{}, ops[0])
-		require.IsType(t, &operations.ArraySet{}, ops[1])
+		require.Len(t, ops, 3)
+		move, ok := ops[0].(*operations.Move)
+		require.True(t, ok)
+		add, ok := ops[1].(*operations.Add)
+		require.True(t, ok)
+		remove, ok := ops[2].(*operations.Remove)
+		require.True(t, ok)
+		require.Equal(t, move.ExecutedAt().Key(), add.PrevCreatedAt().Key(), "the slot the move made")
+		require.Equal(t, moved.Key(), remove.CreatedAt().Key())
+		require.Equal(t, add.ExecutedAt().Key(), remove.ExecutedAt().Key())
+		require.Equal(t, add.ExecutedAt().Key(), add.Value().CreatedAt().Key())
 	})
 }
 

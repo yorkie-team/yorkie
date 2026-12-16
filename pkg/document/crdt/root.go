@@ -103,6 +103,10 @@ type Root struct {
 	gcNodePairMap    map[gcPairKey]GCPair
 	docSize          resource.DocSize
 
+	// sharesCreatedAt is whether two registered elements had one createdAt, as
+	// a container an undo restored and the removed original do.
+	sharesCreatedAt bool
+
 	// ledgerHolders are the elements whose removal ledgers hold cancels that
 	// GarbageCollect may prune once every replica knows them.
 	ledgerHolders map[LedgerHolder]struct{}
@@ -134,6 +138,11 @@ type Root struct {
 	// lives only as long as its element is addressable: index retires it when
 	// a restored copy takes the element's elementMap slot over.
 	sizeInGC map[Element]resource.DataSize
+
+	// historyCtx and purges serve undo and redo replays of a local document;
+	// see history_anchor.go. Both are nil on every other root.
+	historyCtx *HistoryContext
+	purges     *purgeRecorder
 }
 
 // NewRoot creates a new instance of Root.
@@ -162,8 +171,31 @@ func NewRoot(root *Object) *Root {
 	// RegisterElement books every one of them into GC, along with the
 	// tombstones its elements carry inside themselves.
 	r.RegisterElement(root, nil)
+	r.preferLiveCopies()
 
 	return r
+}
+
+// preferLiveCopies makes a createdAt that several elements share find the live
+// one. A container an undo restored shares the createdAt of everything below it
+// with the removed original. The root that ran the undo registered the restored
+// copy last, so it finds that one; a root built from the whole document
+// registers in document order, where the original can come last.
+func (r *Root) preferLiveCopies() {
+	if !r.sharesCreatedAt {
+		return
+	}
+
+	dead := make(map[Element]struct{})
+	r.object.Descendants(func(elem Element, parent Container) bool {
+		_, under := dead[parent]
+		if under || elem.RemovedAt() != nil {
+			dead[elem] = struct{}{}
+		} else {
+			r.index(elem)
+		}
+		return false
+	})
 }
 
 // Object returns the root object of the JSON.
@@ -284,6 +316,7 @@ func (r *Root) registerLive(element Element) {
 func (r *Root) index(elem Element) {
 	key := elem.CreatedAt().Key()
 	if prev, ok := r.elementMap[key]; ok && prev != elem {
+		r.sharesCreatedAt = true
 		if charged, ok := r.sizeInGC[prev]; ok && charged == (resource.DataSize{}) {
 			delete(r.sizeInGC, prev)
 		}
@@ -667,6 +700,7 @@ func (r *Root) collect(vector time.VersionVector) (int, int, error) {
 			}
 		}
 
+		r.purges.recordElement(pair.parent, pair.elem)
 		if err := pair.parent.Purge(pair.elem); err != nil {
 			return 0, 0, err
 		}
@@ -714,6 +748,7 @@ func (r *Root) collect(vector time.VersionVector) (int, int, error) {
 			}
 		}
 
+		r.purges.recordNode(pair.Parent, pair.Child)
 		if err := pair.Parent.Purge(pair.Child); err != nil {
 			return 0, 0, err
 		}

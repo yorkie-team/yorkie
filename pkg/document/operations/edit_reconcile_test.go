@@ -200,10 +200,11 @@ func TestEditReconcileOperationRealistic(t *testing.T) {
 	assert.True(t, reverseEdit.isUndoOp)
 	assert.NotEmpty(t, reverseEdit.RestoreSpans(), "delete of live content restores by identity")
 
-	from, to, ok := reverseEdit.NormalizePos(root)
-	assert.True(t, ok)
+	from, to := reverseEdit.From().RelativeOffset(), reverseEdit.To().RelativeOffset()
 	assert.Equal(t, 4, from, "pending undo anchors at the deleted range's start")
 	assert.Equal(t, from, to, "a restore-mode reverse is always zero-width")
+	_, _, ok = reverseEdit.NormalizePos(root)
+	assert.False(t, ok, "an identity edit reports no range to reconcile others against")
 
 	// Remote: replace [2,4) ("23") with "Q" -- delete 2, insert 1.
 	remoteOp := NewEdit(text.CreatedAt(), remoteFromPos, remoteToPos, "Q", nil, time.NewTicket(3, 0, actor))

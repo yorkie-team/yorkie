@@ -17,6 +17,7 @@
 package document
 
 import (
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/operations"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
@@ -46,6 +47,11 @@ type HistoryOperation struct {
 type History struct {
 	undoStack [][]HistoryOperation
 	redoStack [][]HistoryOperation
+
+	// forward holds where each slot a local collection purged stood, for the
+	// anchors stacked operations captured before the purge. It only holds
+	// records for keys some stacked anchor names; see PruneForward.
+	forward crdt.SlotForwarding
 }
 
 // NewHistory creates a new instance of History.
@@ -105,11 +111,70 @@ func (h *History) PopRedo() []HistoryOperation {
 	return ops
 }
 
-// ClearUndo empties the undo stack.
-func (h *History) ClearUndo() { h.undoStack = nil }
+// ClearUndo empties the undo stack and drops the forwarding records only its
+// operations named.
+func (h *History) ClearUndo() {
+	h.undoStack = nil
+	h.PruneForward()
+}
 
-// ClearRedo empties the redo stack.
-func (h *History) ClearRedo() { h.redoStack = nil }
+// ClearRedo empties the redo stack and drops the forwarding records only its
+// operations named.
+func (h *History) ClearRedo() {
+	h.redoStack = nil
+	h.PruneForward()
+}
+
+// PruneForward drops every forwarding record no stacked anchor names and points
+// the ones that stay past the dropped ones. It runs whenever a collection adds
+// records and whenever the stacks lose operations -- after a replay and when a
+// stack is cleared -- so the records are bounded by the anchors the stacks
+// hold, not by how many slots were ever purged. A record no stacked anchor
+// names is never needed again: an anchor pushed later names a slot the document
+// holds at that point.
+func (h *History) PruneForward() {
+	if len(h.forward) == 0 {
+		return
+	}
+	h.forward.Compress(h.namedAnchors())
+	if len(h.forward) == 0 {
+		h.forward = nil
+	}
+}
+
+// namedAnchors returns the keys of the anchors the stacked Add and Move
+// operations name.
+func (h *History) namedAnchors() map[string]struct{} {
+	keep := make(map[string]struct{})
+	collect := func(stack [][]HistoryOperation) {
+		for _, entries := range stack {
+			for _, entry := range entries {
+				var prev *time.Ticket
+				switch op := entry.Op.(type) {
+				case *operations.Add:
+					prev = op.PrevCreatedAt()
+				case *operations.Move:
+					prev = op.PrevCreatedAt()
+				}
+				if prev != nil {
+					keep[prev.Key()] = struct{}{}
+				}
+			}
+		}
+	}
+	collect(h.undoStack)
+	collect(h.redoStack)
+	return keep
+}
+
+// Forward returns the forwarding records undo and redo replays resolve
+// anchors with, allocating them so a replay can add to them.
+func (h *History) Forward() crdt.SlotForwarding {
+	if h.forward == nil {
+		h.forward = make(crdt.SlotForwarding)
+	}
+	return h.forward
+}
 
 // ReconcileCreatedAt rewrites any stacked operation's createdAt or
 // prevCreatedAt that still points at prevCreatedAt, replacing it with
@@ -122,11 +187,23 @@ func (h *History) ClearRedo() { h.redoStack = nil }
 // stacked operation that still targets the old identity must be updated to
 // the new one, or it will target a tombstone (or a since-repurposed
 // identity) the next time it runs.
-func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt *time.Ticket) {
+//
+// A createdAt names an element and a prevCreatedAt names a slot. The two differ
+// once the element has moved: slot is the one the replaced element held, or nil
+// for its first one. An operation anchored on a slot the element has left keeps
+// its anchor, since the new element is not there.
+//
+// Only operations on the same parent are touched. A container an undo restored
+// shares the identities below it with the removed original, and an operation
+// that ran in one of the two says nothing about the other.
+func (h *History) ReconcileCreatedAt(parent, prevCreatedAt, currCreatedAt, slot *time.Ticket) {
 	replace := func(stack [][]HistoryOperation) {
 		// TODO(hackerwins): Optimize by indexing operations.
 		for _, entries := range stack {
 			for _, entry := range entries {
+				if entry.Op == nil || entry.Op.ParentCreatedAt().Compare(parent) != 0 {
+					continue
+				}
 				switch op := entry.Op.(type) {
 				case *operations.ArraySet:
 					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
@@ -140,19 +217,42 @@ func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt *time.Ticket) 
 					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
 						op.SetCreatedAt(currCreatedAt)
 					}
-					if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
-						op.SetPrevCreatedAt(currCreatedAt)
-					}
-				case *operations.Add:
-					if op.PrevCreatedAt() != nil && op.PrevCreatedAt().Key() == prevCreatedAt.Key() {
-						op.SetPrevCreatedAt(currCreatedAt)
-					}
 				}
 			}
 		}
 	}
 	replace(h.undoStack)
 	replace(h.redoStack)
+
+	if slot == nil {
+		slot = prevCreatedAt
+	}
+	h.ReconcileSlot(parent, slot, currCreatedAt)
+}
+
+// ReconcileSlot re-points the operations anchored on a slot to the one that took
+// its place in the array parent: an undo of a move puts the element back in a new
+// slot.
+func (h *History) ReconcileSlot(parent, prevSlot, currSlot *time.Ticket) {
+	for _, stack := range [][][]HistoryOperation{h.undoStack, h.redoStack} {
+		for _, entries := range stack {
+			for _, entry := range entries {
+				if entry.Op == nil || entry.Op.ParentCreatedAt().Compare(parent) != 0 {
+					continue
+				}
+				switch op := entry.Op.(type) {
+				case *operations.Move:
+					if at := op.PrevCreatedAt(); at != nil && at.Compare(prevSlot) == 0 {
+						op.SetPrevCreatedAt(currSlot)
+					}
+				case *operations.Add:
+					if at := op.PrevCreatedAt(); at != nil && at.Compare(prevSlot) == 0 {
+						op.SetPrevCreatedAt(currSlot)
+					}
+				}
+			}
+		}
+	}
 }
 
 // ReconcileTextEdit rewrites the from/to positions of any stacked Edit
