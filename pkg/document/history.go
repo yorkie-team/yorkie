@@ -192,11 +192,18 @@ func (h *History) Forward() crdt.SlotForwarding {
 // once the element has moved: slot is the one the replaced element held, or nil
 // for its first one. An operation anchored on a slot the element has left keeps
 // its anchor, since the new element is not there.
-func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt, slot *time.Ticket) {
+//
+// Only operations on the same parent are touched. A container an undo restored
+// shares the identities below it with the removed original, and an operation
+// that ran in one of the two says nothing about the other.
+func (h *History) ReconcileCreatedAt(parent, prevCreatedAt, currCreatedAt, slot *time.Ticket) {
 	replace := func(stack [][]HistoryOperation) {
 		// TODO(hackerwins): Optimize by indexing operations.
 		for _, entries := range stack {
 			for _, entry := range entries {
+				if entry.Op == nil || entry.Op.ParentCreatedAt().Compare(parent) != 0 {
+					continue
+				}
 				switch op := entry.Op.(type) {
 				case *operations.ArraySet:
 					if op.CreatedAt() != nil && op.CreatedAt().Key() == prevCreatedAt.Key() {
@@ -220,15 +227,19 @@ func (h *History) ReconcileCreatedAt(prevCreatedAt, currCreatedAt, slot *time.Ti
 	if slot == nil {
 		slot = prevCreatedAt
 	}
-	h.ReconcileSlot(slot, currCreatedAt)
+	h.ReconcileSlot(parent, slot, currCreatedAt)
 }
 
 // ReconcileSlot re-points the operations anchored on a slot to the one that took
-// its place: an undo of a move puts the element back in a new slot.
-func (h *History) ReconcileSlot(prevSlot, currSlot *time.Ticket) {
+// its place in the array parent: an undo of a move puts the element back in a new
+// slot.
+func (h *History) ReconcileSlot(parent, prevSlot, currSlot *time.Ticket) {
 	for _, stack := range [][][]HistoryOperation{h.undoStack, h.redoStack} {
 		for _, entries := range stack {
 			for _, entry := range entries {
+				if entry.Op == nil || entry.Op.ParentCreatedAt().Compare(parent) != 0 {
+					continue
+				}
 				switch op := entry.Op.(type) {
 				case *operations.Move:
 					if at := op.PrevCreatedAt(); at != nil && at.Compare(prevSlot) == 0 {

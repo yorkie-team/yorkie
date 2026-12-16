@@ -36,11 +36,10 @@
 // ADV_ORACLE_TRACE=<seed> to log the state before every step of that seed.
 // ADV_SINGLE_GOLDEN_WRITE=<path> appends each seed's outcome to a golden file
 // and ADV_SINGLE_GOLDEN=<path> compares against one, adding
-// "regress=N fixed=N changed=N missing=N" to the line. Main itself is not at
-// mismatch=0: an Array element is named by identity, not by slot, so a set
-// on a moved element (K2), or a reverse whose anchor element moved since it
-// was captured, does not always land where the element was. The golden is
-// what separates a regression from those.
+// "regress=N fixed=N changed=N missing=N" to the line. A flat array has
+// mismatch=0. A nested one does not: a container an undo restored has a new
+// identity, and the stacked edits below it still name the old one. The golden
+// is what separates a regression from those.
 //
 // TestAdvUndoGolden runs the TestAdvArrayPaired seed loop (same knobs, same
 // draws) with collection off and records every replica's final Marshal() per

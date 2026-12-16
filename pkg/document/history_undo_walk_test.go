@@ -114,6 +114,26 @@ func TestUndoWalkFuzz(t *testing.T) {
 	}
 }
 
+// TestUndoInRemovedContainerLeavesRestoredCopyAlone: a restored container shares
+// the slots below it with the removed original. The undo of the move runs in the
+// original, where it gives c a new slot. The redo of the insert anchors on the
+// slot c still has in the restored one.
+func TestUndoInRemovedContainerLeavesRestoredCopyAlone(t *testing.T) {
+	doc := undoWalkDoc(t, func(arr *json.Array) { arr.AddNewArray().AddString("a", "b", "c") })
+	historyAnchorUpdate(t, doc, func(arr *json.Array) {
+		inner := arr.GetArray(0)
+		inner.MoveLast(inner.Get(2).CreatedAt())
+	})
+	historyAnchorUpdate(t, doc, func(arr *json.Array) { arr.Delete(0) })
+	require.NoError(t, doc.Undo())
+	historyAnchorUpdate(t, doc, func(arr *json.Array) { arr.GetArray(0).AddString("d") })
+	require.NoError(t, doc.Undo())
+	require.NoError(t, doc.Undo())
+	require.NoError(t, doc.Redo())
+	require.NoError(t, doc.Redo())
+	require.Equal(t, `{"arr":[["a","b","c","d"]]}`, doc.Marshal())
+}
+
 // The clone serves Root() and runs every operation apart from the root. A
 // container an undo restored shares the createdAt of what is below it with the
 // removed original. A rebuilt clone has to find the restored one, as the root

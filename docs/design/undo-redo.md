@@ -1004,7 +1004,9 @@ would put `y` behind `x` at the end.
 | `Move` that undoes a move | the one held before that move | the one this move makes |
 
 The last two record that slot when the reverse is built (`RestoredSlot`). It is
-local and never sent. `TestUndoWalkFuzz` undoes random moves, sets, inserts and
+local and never sent. Only operations on the same array follow: a restored
+container shares the slots below it with the removed original (see below), and
+what ran in one says nothing about the other. `TestUndoWalkFuzz` undoes random moves, sets, inserts and
 removals on one client and checks every state on the way back and forward.
 
 #### One identity, two containers

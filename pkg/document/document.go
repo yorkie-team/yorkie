@@ -376,7 +376,9 @@ func (d *Document) Update(
 		// tombstone the next time it runs (document.ts:744-752).
 		for _, op := range result.Executed {
 			if set, ok := op.(*operations.ArraySet); ok {
-				d.history.ReconcileCreatedAt(set.CreatedAt(), set.Value().CreatedAt(), set.AnchorAt())
+				d.history.ReconcileCreatedAt(
+					set.ParentCreatedAt(), set.CreatedAt(), set.Value().CreatedAt(), set.AnchorAt(),
+				)
 			}
 		}
 
@@ -743,12 +745,12 @@ func (d *Document) settleReplay(
 	for _, op := range result.Executed {
 		switch o := op.(type) {
 		case *operations.ArraySet:
-			d.history.ReconcileCreatedAt(renewed[op], o.ExecutedAt(), o.AnchorAt())
+			d.history.ReconcileCreatedAt(o.ParentCreatedAt(), renewed[op], o.ExecutedAt(), o.AnchorAt())
 		case *operations.Add:
-			d.history.ReconcileCreatedAt(renewed[op], o.ExecutedAt(), o.RestoredSlot())
+			d.history.ReconcileCreatedAt(o.ParentCreatedAt(), renewed[op], o.ExecutedAt(), o.RestoredSlot())
 		case *operations.Move:
 			if slot := o.RestoredSlot(); slot != nil {
-				d.history.ReconcileSlot(slot, o.ExecutedAt())
+				d.history.ReconcileSlot(o.ParentCreatedAt(), slot, o.ExecutedAt())
 			}
 		}
 	}
