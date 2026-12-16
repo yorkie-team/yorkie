@@ -114,11 +114,12 @@ Two `Array` producer paths still break I2:
   fails locally ("child not found"), as on `main`. Rebasing those anchors is
   the history producer follow-up, open next to `Text` and `Tree` undo.
 
-The server does not depend on I1, I2 and I4 for its own document, because it
-does not collect the document it builds and caches
-([below](#the-cached-document-is-collected-the-stored-one-is-not)). Clients still do: I4
-(`DisableGC` attachments, returning clients), undo and redo anchors in every
-type and SDKs that predate the rule are tracked separately.
+The server does not lose anything when I1, I2 or I4 is broken: its stored
+snapshots are not collected, and a cached document that breaks is rebuilt from
+them ([below](#the-cached-document-is-collected-the-stored-one-is-not)).
+Clients have no such copy: I4 (`DisableGC` attachments, returning clients), undo
+and redo anchors in every type and SDKs that predate the rule are tracked
+separately.
 
 ## GC Responsibility by Response Type
 

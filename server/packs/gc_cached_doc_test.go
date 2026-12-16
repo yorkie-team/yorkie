@@ -171,7 +171,10 @@ type cacheFuzzClient struct {
 	attached bool
 }
 
+// sync pushes and pulls. Only applying the reply may fail, and only that error
+// is returned: the server has to answer whatever its cached document is.
 func (c *cacheFuzzClient) sync(
+	t *testing.T,
 	ctx context.Context,
 	be *backend.Backend,
 	project *types.Project,
@@ -181,24 +184,17 @@ func (c *cacheFuzzClient) sync(
 	info := c.info
 	if c.attached {
 		var err error
-		if info, err = clients.FindActiveClientInfo(ctx, be, c.info.RefKey()); err != nil {
-			return err
-		}
+		info, err = clients.FindActiveClientInfo(ctx, be, c.info.RefKey())
+		require.NoError(t, err)
 	}
 	c.attached = true
 	res, err := packs.PushPull(ctx, be, project, info, ref, c.doc.CreateChangePack(),
 		packs.PushPullOptions{Mode: types.SyncModePushPull, Status: document.StatusAttached})
-	if err != nil {
-		return err
-	}
+	require.NoError(t, err)
 	pb, err := res.ToPBChangePack()
-	if err != nil {
-		return err
-	}
+	require.NoError(t, err)
 	pack, err := converter.FromChangePack(pb)
-	if err != nil {
-		return err
-	}
+	require.NoError(t, err)
 	return c.doc.ApplyChangePack(pack)
 }
 
@@ -279,12 +275,12 @@ func TestCachedDocServesEveryBuild(t *testing.T) {
 			return nil
 		}))
 		require.NoError(t, first.doc.ClearHistory())
-		require.NoError(t, first.sync(ctx, be, project, ref))
-		require.NoError(t, attach().sync(ctx, be, project, ref))
+		require.NoError(t, first.sync(t, ctx, be, project, ref))
+		require.NoError(t, attach().sync(t, ctx, be, project, ref))
 
 		for step := range 60 {
 			if step == 30 {
-				if err := attach().sync(ctx, be, project, ref); err != nil {
+				if err := attach().sync(t, ctx, be, project, ref); err != nil {
 					t.Logf("seed %d step %d attach: %v", seed, step, err)
 					stopped++
 					break
@@ -295,7 +291,7 @@ func TestCachedDocServesEveryBuild(t *testing.T) {
 			if rnd.Intn(3) > 0 {
 				err = c.edit(rnd, fmt.Sprintf("s%d", step))
 			} else {
-				err = c.sync(ctx, be, project, ref)
+				err = c.sync(t, ctx, be, project, ref)
 			}
 			if err != nil {
 				// The client itself had collected a node an undo or a peer
