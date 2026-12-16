@@ -92,10 +92,10 @@ func deliverFrom(t *testing.T, c, peer *advClient, from *crdt.RGATreeSplitNode[*
 		change.NewPack(peer.doc.Key(), peer.doc.Checkpoint(), pack.Changes, nil, nil)))
 }
 
-// TestTextRestoreAnchorsOnLiveNode: an outgoing restore must name only nodes
-// the issuer sees live. A peer may have purged the dead node right before the
-// revived piece, and released JS and iOS SDKs resolve both positions of every
-// remote edit and reject the change when one is gone, on every redelivery.
+// TestTextRestoreAnchorsOnLiveNode: an outgoing restore must not name a dead
+// node whose removal the issuer has reported. A peer may have purged it, and
+// released JS and iOS SDKs resolve both positions of every remote edit and
+// reject the change when one is gone, on every redelivery.
 func TestTextRestoreAnchorsOnLiveNode(t *testing.T) {
 	s, a, b := textPair(t, "a")
 	textEdit(t, a, 1, 1, "b")

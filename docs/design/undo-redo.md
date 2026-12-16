@@ -359,25 +359,34 @@ server drops `removal_events` when it re-encodes a document. An older
 reader of a snapshot ignores `removal_events` and sees `removed_at` as
 before.
 
-A recreated piece is anchored before the nearest surviving piece of its
-insertion after the gap. Anchoring before a later piece put the gap after the
-pieces in between, and a deletion that then spanned from the gap to one of
-them ran from its start to the end of the text.
+The undo tells a replica that collected the piece where it stood. Its `from`
+and `to` name the nearest earlier node that no peer can have collected: a live
+one, or a dead one whose removal the undoing client has not reported yet. The
+receiver puts the piece after that node, or after an earlier piece of the same
+insertion if one comes later, and skips what the undo had not seen. Each later
+piece of the same undo goes after the one before it.
 
-Not covered: that anchor can still land after text another insertion placed
-between the gap and that piece, so a replica that collected and one that did
-not can order the recreated piece differently. A tombstone held by two
-concurrent deletions that are never undone is never collected, whether or
-not anyone uses undo: either could still be undone, and only the tombstone
-can say that the other holds it. Such a tombstone stays registered, so it
-keeps counting toward `GarbageLen` and `docSize.GC` for the life of the
-document; releasing it needs a restore that can answer without the piece,
-which is a change to what the operation carries rather than to the ledger.
-Ledger tickets are also outside `DataSize`, so they do not count against
-`MaxSizePerDocument`: the size a node reports is charged once at
-registration and subtracted once at purge, while `recordRemoval` and
-`pruneStable` change a registered node's ledger in between, so charging it
-there would leave `docSize.GC` short or over by the difference.
+Without such an anchor, as from an older client, a recreated piece is anchored
+before the nearest surviving piece of its insertion after the gap. Anchoring
+before a later piece put the gap after the pieces in between, and a deletion
+that then spanned from the gap to one of them ran from its start to the end of
+the text.
+
+Not covered: a dead neighbour whose removal was already reported cannot be
+named, so a replica that still holds it may order it and the recreated piece
+differently. A later piece of the same undo has no anchor of its own, so it can
+land on the wrong side of text typed between two restored pieces. A tombstone
+held by two concurrent deletions that are never undone is never collected,
+whether or not anyone uses undo: either could still be undone, and only the
+tombstone can say that the other holds it. Such a tombstone stays registered,
+so it keeps counting toward `GarbageLen` and `docSize.GC` for the life of the
+document; releasing it needs a restore that can answer without the piece, which
+is a change to what the operation carries rather than to the ledger. Ledger
+tickets are also outside `DataSize`, so they do not count against
+`MaxSizePerDocument`: the size a node reports is charged once at registration
+and subtracted once at purge, while `recordRemoval` and `pruneStable` change a
+registered node's ledger in between, so charging it there would leave
+`docSize.GC` short or over by the difference.
 
 The held tombstone is a regression against `main`, which collects it, and
 is accepted here: it costs memory per overlapping deletion, where the ledger

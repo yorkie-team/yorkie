@@ -1258,14 +1258,11 @@ func (s *RGATreeSplit[V]) restore(
 	executedAt *time.Ticket,
 	vector time.VersionVector,
 ) (untombstoned, recreated []*RGATreeSplitNode[V], stillTombstoned []GCPair, err error) {
-	// chainAnchor is the node last placed at the current cursor (un-tombstoned
-	// or recreated), in document order. When a recreated fragment has no
-	// surviving same-insertion anchor, chaining after this keeps a purged
-	// multi-fragment run in left-to-right order instead of each fragment
-	// prepending at the same fixed fallback (initialHead), which would rebuild
-	// the run reversed. Spans arrive in document order, so this is always the
-	// recreated fragment's left neighbour.
-	var chainAnchor *RGATreeSplitNode[V]
+	// When a recreated fragment has no surviving same-insertion anchor,
+	// chaining after the node placed last keeps a purged multi-fragment run in
+	// left-to-right order instead of each fragment prepending at the same fixed
+	// fallback (initialHead), which would rebuild the run reversed.
+	var chain restoreChain[V]
 	for _, span := range spans {
 		pieces := s.findPiecesOverlapping(span.createdAt, span.start, span.end)
 
@@ -1300,9 +1297,9 @@ func (s *RGATreeSplit[V]) restore(
 						s.treeByIndex.Splay(target.indexNode)
 						untombstoned = append(untombstoned, target)
 					}
-					chainAnchor = target
+					chain.last = target
 				} else {
-					chainAnchor = piece
+					chain.last = piece
 				}
 				cursor = overlapEnd
 				if overlapEnd >= pieceEnd {
@@ -1328,7 +1325,7 @@ func (s *RGATreeSplit[V]) restore(
 				newNode.cancelRemoval(stable, executedAt)
 				s.trackCancelled(newNode)
 				prev := s.findRestoreAnchor(
-					span.createdAt, cursor, gapEnd, chainAnchor, fromPos, toPos, executedAt, vector)
+					span.createdAt, cursor, gapEnd, &chain, fromPos, toPos, executedAt, vector)
 				s.InsertAfter(prev, newNode)
 				// InsertAfter only maintains the physical prev/next chain.
 				// Relink the separate insertion chain (insPrev/insNext) too, the
@@ -1354,7 +1351,7 @@ func (s *RGATreeSplit[V]) restore(
 					insNext.SetInsPrev(newNode)
 				}
 				recreated = append(recreated, newNode)
-				chainAnchor = newNode
+				chain.last = newNode
 				cursor = gapEnd
 			}
 		}
@@ -1503,22 +1500,27 @@ func (s *RGATreeSplit[V]) restoreCuts(createdAt *time.Ticket, start, end int) []
 }
 
 // restoreAnchorPos returns the position just after the nearest node before the
-// piece at offset start of insertion createdAt that is live here, or nil when
-// this replica holds no such piece. The issuer of an undo or redo sends it as
-// the operation's from and to, and a replica that purged the piece places it
-// from there.
+// piece at offset start of insertion createdAt that no peer can have purged,
+// or nil when this replica holds no such piece. The issuer of an undo or redo
+// sends it as the operation's from and to, and a replica that purged the piece
+// places it from there.
 //
-// The node has to be live. No replica can have purged a node the issuer saw
-// live by the time it applies the operation, while a dead one right before the
-// piece may be gone on a peer, and released JS and iOS SDKs reject a change
-// whose from or to names a node they do not hold.
-func (s *RGATreeSplit[V]) restoreAnchorPos(createdAt *time.Ticket, start int) *RGATreeSplitNodePos {
+// By the time a peer applies the operation it still holds every node the
+// issuer saw live, and every dead one whose removal the issuer has not
+// reported yet (HistoryContext.Covered). Any other dead node may be gone, and
+// released JS and iOS SDKs reject a change whose from or to names a node they
+// do not hold. A dead node is worth naming: a peer that holds it but purged the
+// piece cannot tell which of the two comes first.
+func (s *RGATreeSplit[V]) restoreAnchorPos(
+	createdAt *time.Ticket, start int, ctx *HistoryContext,
+) *RGATreeSplitNodePos {
 	piece := s.findPieceCovering(createdAt, start)
 	if piece == nil || piece.prev == nil {
 		return nil
 	}
 	node := piece.prev
-	for node != s.initialHead && node.removedAt != nil {
+	for node != s.initialHead && node.removedAt != nil &&
+		(ctx == nil || ctx.covered(node.removedAt)) {
 		node = node.prev
 	}
 	return NewRGATreeSplitNodePos(node.id, node.contentLen())
@@ -1556,54 +1558,79 @@ func (s *RGATreeSplit[V]) resolveIssuerAnchor(pos *RGATreeSplitNodePos) *RGATree
 	return node
 }
 
-// lastPieceBefore walks forward from anchor up to until, or the first node the
-// restoring change saw live, and returns the last piece of insertion createdAt
-// ending at or before offset it passes, or anchor if none. Such a piece
-// precedes the recreated one wherever it sits, so it is a tighter left bound
-// than the anchor: it may have been dead for the issuer and revived here
-// since. blocked tells whether a node the change saw live comes before until.
-func (s *RGATreeSplit[V]) lastPieceBefore(
-	anchor *RGATreeSplitNode[V], createdAt *time.Ticket, offset int,
-	vector time.VersionVector, until *RGATreeSplitNode[V],
-) (left *RGATreeSplitNode[V], blocked bool) {
-	// Nothing to find and nothing to stop at. A run typed character by
-	// character is one insertion per fragment, and walking the dead nodes
-	// after it for each of them would be quadratic.
-	if until == nil && s.findPieceBefore(createdAt, offset) == nil {
-		return anchor, false
-	}
+// restoreChain is what one restore has placed so far.
+type restoreChain[V RGATreeSplitValue] struct {
+	// last is the node placed last: found live, un-tombstoned or recreated.
+	// Spans arrive in document order, so the next fragment follows it.
+	last *RGATreeSplitNode[V]
 
-	left = anchor
-	for node := anchor.next; node != nil && node != until; node = node.next {
-		if node.id.createdAt.Compare(createdAt) == 0 && node.id.offset+node.contentLen() <= offset {
-			left = node
-			continue
+	// clearTo is the surviving piece the last search for a live node reached
+	// without finding one. A later fragment bounded by the same piece starts
+	// further right, so it need not walk the same dead nodes again.
+	clearTo *RGATreeSplitNode[V]
+}
+
+// laterOf returns whichever of a and b comes later in the chain. It walks from
+// both at once, so it stops after the distance between them at most.
+func (s *RGATreeSplit[V]) laterOf(a, b *RGATreeSplitNode[V]) *RGATreeSplitNode[V] {
+	if a == b {
+		return a
+	}
+	for nextA, nextB := a.next, b.next; ; nextA, nextB = nextA.next, nextB.next {
+		if nextA == nil || nextB == a {
+			return a
 		}
-		if time.TicketKnown(vector, node.createdAt()) && !node.isRemovedInView(vector) {
-			return left, true
+		if nextB == nil || nextA == b {
+			return b
 		}
 	}
-	return left, false
+}
+
+// leftBound returns the node nearest to a recreated fragment at offset of
+// insertion createdAt that has to stay in front of it. That is anchor, or the
+// insertion's nearest earlier piece if it comes later: pieces of one insertion
+// keep their order, whatever sits between them.
+func (s *RGATreeSplit[V]) leftBound(
+	anchor *RGATreeSplitNode[V], createdAt *time.Ticket, offset int,
+) *RGATreeSplitNode[V] {
+	if before := s.findPieceBefore(createdAt, offset); before != nil {
+		return s.laterOf(anchor, before)
+	}
+	return anchor
+}
+
+// liveInViewBetween tells whether a node the restoring change saw live sits
+// between left and right.
+func (s *RGATreeSplit[V]) liveInViewBetween(
+	left, right *RGATreeSplitNode[V], vector time.VersionVector,
+) bool {
+	for node := left.next; node != nil && node != right; node = node.next {
+		if time.TicketKnown(vector, node.createdAt()) && !node.isRemovedInView(vector) {
+			return true
+		}
+	}
+	return false
 }
 
 // anchorAfterChain places a later fragment [gapStart, gapEnd) of insertion
-// createdAt, which follows chainAnchor in the issuer's document order. Up to
-// the first node the restoring change saw live, nothing the issuer saw sits
-// between them, so the fragment goes after the last piece of its insertion
-// before it in that stretch. If such a node comes first, the fragment may sit
-// on either side of it; the insertion's next surviving piece then bounds it
-// from the right, as the identity rules do.
+// createdAt, which follows chain.last in the issuer's document order: right
+// after its left bound. If a node the restoring change saw live comes before
+// the insertion's next surviving piece, the fragment may sit on either side of
+// it, and goes before that piece instead, as the identity rules do.
 func (s *RGATreeSplit[V]) anchorAfterChain(
-	chainAnchor *RGATreeSplitNode[V], createdAt *time.Ticket, gapStart, gapEnd int,
+	chain *restoreChain[V], createdAt *time.Ticket, gapStart, gapEnd int,
 	vector time.VersionVector,
 ) *RGATreeSplitNode[V] {
+	left := s.leftBound(chain.last, createdAt, gapStart)
 	succ := s.findPieceCovering(createdAt, gapEnd)
 	if succ == nil {
 		succ = s.findPieceAfter(createdAt, gapEnd)
 	}
-	left, blocked := s.lastPieceBefore(chainAnchor, createdAt, gapStart, vector, succ)
-	if blocked && succ != nil {
-		return succ.prev
+	if succ != nil && succ != chain.clearTo {
+		if s.liveInViewBetween(left, succ, vector) {
+			return succ.prev
+		}
+		chain.clearTo = succ
 	}
 	return s.skipUnseenAfter(left, createdAt, vector)
 }
@@ -1730,18 +1757,18 @@ func (s *RGATreeSplit[V]) isolateRange(
 //	(f) head (deterministic last resort)
 func (s *RGATreeSplit[V]) findRestoreAnchor(
 	createdAt *time.Ticket, gapStart, gapEnd int,
-	chainAnchor *RGATreeSplitNode[V],
+	chain *restoreChain[V],
 	fromPos, toPos *RGATreeSplitNodePos, executedAt *time.Ticket,
 	vector time.VersionVector,
 ) *RGATreeSplitNode[V] {
-	// The first fragment placed by this restore: the issuer's own anchor, the
-	// nearest node before the piece it saw live, beats every rule below. Each
-	// of those keys on the insertion's surviving pieces and cannot tell on
-	// which side of the piece a node between them sat. An issuer sends the
-	// same node in from and to. to is read on its own only when from names a
-	// node this replica purged: an unreleased form of this rule sent the dead
-	// node right before the piece there.
-	if chainAnchor == nil && s.isIssuerAnchor(fromPos) {
+	// The first fragment placed by this restore: the issuer's own anchor (see
+	// restoreAnchorPos) beats every rule below. Each of those keys on the
+	// insertion's surviving pieces and cannot tell on which side of the piece a
+	// node between them sat. An issuer sends the same node in from and to. to
+	// is read on its own only when from names a node this replica purged: an
+	// unreleased form of this rule sent the dead node right before the piece
+	// there.
+	if chain.last == nil && s.isIssuerAnchor(fromPos) {
 		left := s.resolveIssuerAnchor(fromPos)
 		if left == nil && toPos != nil && toPos.id != nil {
 			if toPos.id.createdAt.Compare(s.initialHead.id.createdAt) == 0 {
@@ -1751,14 +1778,13 @@ func (s *RGATreeSplit[V]) findRestoreAnchor(
 			}
 		}
 		if left != nil {
-			left, _ = s.lastPieceBefore(left, createdAt, gapStart, vector, nil)
-			return s.skipUnseenAfter(left, createdAt, vector)
+			return s.skipUnseenAfter(s.leftBound(left, createdAt, gapStart), createdAt, vector)
 		}
 	}
 	// A later fragment follows the piece this restore placed last, which
 	// precedes it in the issuer's document order.
-	if chainAnchor != nil && len(vector) > 0 {
-		return s.anchorAfterChain(chainAnchor, createdAt, gapStart, gapEnd, vector)
+	if chain.last != nil && len(vector) > 0 {
+		return s.anchorAfterChain(chain, createdAt, gapStart, gapEnd, vector)
 	}
 	if succ := s.findPieceCovering(createdAt, gapEnd); succ != nil {
 		return succ.prev
@@ -1773,8 +1799,8 @@ func (s *RGATreeSplit[V]) findRestoreAnchor(
 	if after := s.findPieceAfter(createdAt, gapEnd); after != nil {
 		return after.prev
 	}
-	if chainAnchor != nil {
-		return chainAnchor
+	if chain.last != nil {
+		return chain.last
 	}
 	// The operation's from position is normalized -- an absolute offset from
 	// the head -- so it must be remapped onto the current chain before it can

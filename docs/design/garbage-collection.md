@@ -131,12 +131,12 @@ Two more `Array` paths name an element's old slots:
   from the `removedAt` chain (`LinkDeadSlots`).
 - **`Text` restores.** A restore that recreates a purged piece skips nodes the
   restoring change has not seen. The issuer sends the nearest node before the
-  piece that it sees live, as both `from` and `to`. No peer can have purged
-  that node when the restore arrives. The dead node right before the piece
-  would place it more exactly, but a peer may have purged it, and released JS
-  and iOS SDKs reject a remote edit whose `from` or `to` names a missing node,
-  on every redelivery. A receiver still reads `from`, then `to`. A restore
-  edits no positional range, so it shifts no stacked undo entry.
+  piece that no peer can have purged, as both `from` and `to`: a live one, or a
+  dead one whose removal it has not reported yet. A closer dead node would place
+  the piece more exactly, but a peer may have purged it, and released JS and iOS
+  SDKs reject a remote edit whose `from` or `to` names a missing node, on every
+  redelivery. A receiver still reads `from`, then `to`. A restore edits no
+  positional range, so it shifts no stacked undo entry.
 
 The server does not depend on I1, I2 and I4 for its own document, because it
 does not collect the document it builds and caches

@@ -24,7 +24,7 @@ open.
 **Update 2026-12-15.** [Attempt 6](#attempt-6--k2-and-the-history-producer)
 closes K2 and the `Array` history producer in Go, and narrows `Text` undo, with
 no wire change. Stored documents need no migration. `Text` undo still diverges
-at about a third of today's rate, and `Array` keeps diverging, less often,
+at about a quarter of today's rate, and `Array` keeps diverging, less often,
 while older producers are connected ([What remains](#what-remains-measured)).
 
 ## Problem
@@ -442,7 +442,9 @@ undo oracle (`gc_history_oracle_test.go`, `rgafuzz`). Three were combined:
 - **`Text` undo.** A restore that recreates a purged piece skips nodes the
   restoring change's vector has not seen, cuts the span where the issuer's
   chain is not contiguous, and the issuer sends the nearest node before the
-  piece that it sees live, as both `from` and `to`. Stacked reverses keep
+  piece that no peer can have purged, as both `from` and `to`: a live one, or a
+  dead one whose removal it has not reported. Pieces of one insertion keep their
+  order whatever sits between them. Stacked reverses keep
   head-relative positions, and a remote restore does not shift them.
 
 Results, Go only:
@@ -452,7 +454,7 @@ Results, Go only:
 | Paired `Array`, failures only with collection, seeds 20000-23999, 3 / 5 clients | 1681 / 1993 | 0 / 0 |
 | Single-replica undo errors with collection | 983 | 0 |
 | Single-replica undo runs worse than `main` (4 configs) | - | 0 |
-| Paired `Text` undo, failures only with collection, 4000 seeds | 173 | 42 |
+| Paired `Text` undo, failures only with collection, 4000 seeds, 40 / 80 steps | 35 / 158 | 6 / 35 |
 | GC-off golden replay of `main`'s ops that diverges | - | 0 |
 
 Rejected: resolving a set by origin (`k2-resolve`, nondeterministic on stored
@@ -475,7 +477,9 @@ The JS port found three more in the `Text` part, fixed on 2026-12-16:
   still reads `from`, then `to`.
 - The live node says less about where the piece was, which costs placements:
   paired failures went from 26 to 42 over 4 x 4000 seeds, and from 169 to 248
-  over 4 x 20000. Not stopping released clients comes first.
+  over 4 x 20000. Not stopping released clients comes first. Part of it came
+  back later the same day: the issuer also names a dead node whose removal it
+  has not reported yet, which no peer can have purged.
 - A remote restore shifted stacked entries when its `from` resolved to another
   piece of a partly purged insertion, and the walks that place a recreated
   piece cost 3.55 s for one undo of 4000 typed characters before 4000 dead
@@ -553,14 +557,14 @@ not apply a change:
 | Editors | `Text` | `Array` |
 |---|---|---|
 | All v0.7.33 | 320 | 1650 |
-| All new, Go | 113 | - |
-| All new, JS | 113 | - |
+| All new, Go | 87 | - |
+| All new, JS | 87 | - |
 | All new, Go and JS together | - | 0 |
 | One new Go, one new JS, one released JS | - | 871 |
 | One new JS, two released JS | - | 1176 |
 
 - **`Text` with undo is not closed.** A fleet of new SDKs only still diverges
-  at about a third of today's rate. With undo off or collection off it is 0.
+  at about a quarter of today's rate. With undo off or collection off it is 0.
 - **`Array` in a mixed window improves but is not clean** until the old
   producers are gone.
 - **No stored data is affected.** In every run, the server build equals a
@@ -589,9 +593,13 @@ Known limits of undo, older than this attempt and left as they are:
 - **JS port** of all three parts: yorkie-team/yorkie-js-sdk#1606. Convergence
   does not depend on releasing it together; until it ships, a JS set after a
   move keeps its K2 behaviour and its place at the first slot.
-- `Text`: 42 runs left in the paired fuzz: live nodes between two pieces of one restore (per-span
-  anchors or per-span restores), and nodes that died between the issuer's live
-  anchor and the piece. `Tree` undo (K7).
+- `Text`: live nodes between two pieces of one restore, and dead neighbours
+  whose removal was already reported. A prototype that gives every restored span
+  its own anchor took the paired failures from 6 / 35 to 3 / 9 (40 / 80 steps),
+  but needs several operations per undo. `Tree` undo (K7).
+- Undo order when anchors are collected in separate passes. If the later one is
+  collected first, restored elements can come back in another order than on a
+  replica that never collected. Every replica agrees on the result.
 - K3 and K5 are unchanged. The server keeps not collecting its cached
   document until these and K4 close.
 

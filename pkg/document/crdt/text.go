@@ -547,11 +547,11 @@ func (t *Text) SplitRestoreSpans(spans []*RestoreSpan) []*RestoreSpan {
 // RestoreAnchorPos returns the issuer's anchor for a restore of spans (see
 // RGATreeSplit.restoreAnchorPos), or nil when this replica holds no piece of
 // the first span.
-func (t *Text) RestoreAnchorPos(spans []*RestoreSpan) *RGATreeSplitNodePos {
+func (t *Text) RestoreAnchorPos(spans []*RestoreSpan, ctx *HistoryContext) *RGATreeSplitNodePos {
 	if len(spans) == 0 {
 		return nil
 	}
-	return t.rgaTreeSplit.restoreAnchorPos(spans[0].CreatedAt, spans[0].Start)
+	return t.rgaTreeSplit.restoreAnchorPos(spans[0].CreatedAt, spans[0].Start, ctx)
 }
 
 // Retombstone re-removes a previously restored range under its original

@@ -362,13 +362,12 @@ func (e *Edit) executeRestore(
 		root.Acc(diff)
 
 		// The issuer anchors the operation that goes out on the
-		// nearest node before the first revived piece that it now sees
-		// live. Read after both halves ran, so a node this operation
-		// re-removed is not chosen: a peer may purge it before a later
-		// replay of the same entry arrives. This anchor is for the wire
-		// only: reverseOp above already holds the stacked positions.
+		// nearest node before the first revived piece that no peer can
+		// have purged. Read after both halves ran, as peers read it.
+		// This anchor is for the wire only: reverseOp above already
+		// holds the stacked positions.
 		if source.NeedsReverse() {
-			if anchor := obj.RestoreAnchorPos(toRestore); anchor != nil {
+			if anchor := obj.RestoreAnchorPos(toRestore, root.HistoryContext()); anchor != nil {
 				e.from, e.to = anchor, anchor
 			}
 		}
