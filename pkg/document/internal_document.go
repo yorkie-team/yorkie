@@ -284,10 +284,11 @@ func (d *InternalDocument) CreateChangePack() *change.Pack {
 // It rewrites the change IDs, and the executedAt of every queued operation
 // minted under the initial actor. The latter cannot stay: two clients setting
 // one key would push equal tickets, and the winner would depend on the order
-// they arrive in. An executedAt is also the identity of a move's slot and the
-// removedAt and movedAt of elements, so the queue and the root follow (see
-// restamp). Every ticket of a real actor stays as it is, and so does the
-// createdAt of every element. See "Plain SetActor" in
+// they arrive in. The executedAt of an operation on an array is also recorded
+// as the identity of a move's slot and as the removedAt and movedAt of
+// elements, so the queue and the root follow (see collectRestamps). Every
+// ticket of a real actor stays as it is, and so does the createdAt of every
+// element. See "Plain SetActor" in
 // docs/design/pre-attach-ticket-reissue.md.
 func (d *InternalDocument) SetActor(actor time.ActorID) {
 	d.setActor(actor)

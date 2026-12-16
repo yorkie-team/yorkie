@@ -121,8 +121,9 @@ names, because one queue can hold both kinds:
   one key before attaching hold equal tickets. Pushed as they are, the winner
   would depend on the order the server stored them in.
 
-The second case renames the ticket wherever this replica recorded it
-(`crdt.Restamps`): the slots of moves with their position registers, the
+For an operation on an array (`Add`, `Move`, `ArraySet`, and a `Remove` whose
+parent is an array), the second case also renames the ticket wherever this
+replica recorded it (`crdt.Restamps`): the slots of moves with their position registers, the
 `movedAt` and `removedAt` of elements, and the anchors and values of the queued
 operations, the undo and redo stacks and the forwarding records. The clone is
 rebuilt. Two identities stay: the `createdAt` of an element, and with it the
@@ -130,6 +131,16 @@ first slot of an element, which is keyed by that `createdAt`. An element another
 client made under the initial actor may carry the ticket of a move made here,
 so the rename skips first slots. A document whose queue holds no such operation
 does no extra work.
+
+For an operation on an object member (`Set`, `Remove`) only the operation is
+rewritten, as until v0.7.33; the member keeps the ticket it recorded. No
+operation anchors on that ticket. Renaming it makes the issuer pick the same
+winner as its peers, but breaks two declined documents that created the same
+container. Both copies have one `createdAt`. With the rename, the replica that
+made the winner keeps it and then receives the loser, which takes over the
+index entry of that `createdAt`; the replica's own later edits of the container
+go to the loser and are not shown. Without it, the replica adopts the container
+it receives, and later edits reach every replica.
 
 Until v0.7.33 every operation's `executedAt` was rewritten, and nothing else.
 An `executedAt` is more than a time, so the peers disagreed with the local root
@@ -152,18 +163,22 @@ Known limits:
 - **`Text` and `Tree` nodes are not renamed.** An edit queued on content that
   was itself typed under the initial actor still names nodes no peer has, as on
   v0.7.33.
-- **Two declined documents that created the same container.** Both containers
-  have one `createdAt`. Each replica shows the same winner after the first
-  sync, but on a replica that held the winner before the losing one arrived,
-  the index answers with the loser, and later edits of the container are lost
-  there, its own included. Only distinct `createdAt`s fix this, which is what
-  the re-issue is for.
+- **Two declined documents that set the same member.** Each issuer shows the
+  other's value where the two differ, while a reader shows the larger actor's,
+  as on v0.7.33. The same holds inside a container both created. An array that
+  ends up differing this way also differs in its slots, so a set on a moved
+  element, which is sent as an `Add` after the slot its producer sees, can name
+  a slot another replica does not hold. Until v0.7.33 such a set named the
+  element and was applied. Only distinct `createdAt`s fix this, which is what
+  the re-issue is for. Follow-up: the JS SDK declines the re-issue for every
+  client with an explicit key, and should re-issue there.
 - **An array insert under the initial actor beside a concurrent one.** The
   value's `createdAt` keeps the initial actor while its `executedAt` does not.
   A replica that holds the value orders a concurrent insert of the same lamport
   by the former, one that receives it by the latter. This needs a document that
   synced, took the initial actor and was edited. The Go client does not do
-  that; a client that resets the actor on detach does.
+  that. The JS SDK does, because it resets the actor on detach. Follow-up: keep
+  the actor there, so the queue falls under the first rule.
 - **A session of the previous actor that is still editing elsewhere** can mint
   tickets equal to the ones a queue keeps.
 
@@ -289,7 +304,7 @@ re-issue clears them.
 | An opt-in `WithReissue` option, not a smarter `SetActor` | The server builds documents with `SetActor` from snapshots that legitimately hold initial-actor elements written by the server itself; only the attaching client may re-issue. An option of `SetActor` rather than a second verb keeps the attachable interface unchanged; a functional option rather than a bare bool follows the Uber style guide |
 | Guard on "never synced" rather than a lamport watermark | Before the first sync every ticket of the current actor is local; a watermark is unsound once pulls bump the lamport |
 | Rewrite through protobuf | One generic walk over the wire format reaches every ticket; a per-operation rewrite would have to track every crdt type's ticket fields |
-| Plain `SetActor` renames only tickets of the initial actor | A ticket of a real actor is unique and the root, the queue and the vectors agree on it; one of the initial actor is not unique, so it is renamed everywhere this replica recorded it |
+| Plain `SetActor` renames only tickets of the initial actor | A ticket of a real actor is unique and the root, the queue and the vectors agree on it; one of the initial actor is not unique. Array operations name slots by it, so there it is renamed everywhere this replica recorded it |
 | Rebuild the root by replay | Matches the server by construction; rewriting the root in place means re-keying every index |
 
 ## Out of Scope

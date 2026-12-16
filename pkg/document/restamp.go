@@ -25,6 +25,12 @@ import (
 // collectRestamps returns the restamps that giving the queued changes the given
 // actor causes, or nil when there are none. It has to run before their actor is
 // changed. See change.Change.SetActor for which operations take it.
+//
+// Only array operations are collected. An operation on an object member leaves
+// no slot another one can name, and renaming its ticket here does harm: two
+// documents that created one container hold it under one createdAt, and the
+// replica whose container then wins has the loser take over its index. See
+// "Plain SetActor" in docs/design/pre-attach-ticket-reissue.md.
 func (d *InternalDocument) collectRestamps(actor time.ActorID) *crdt.Restamps {
 	if actor == time.InitialActorID {
 		return nil
@@ -34,7 +40,7 @@ func (d *InternalDocument) collectRestamps(actor time.ActorID) *crdt.Restamps {
 	for _, c := range d.localChanges {
 		for _, op := range c.Operations() {
 			at := op.ExecutedAt()
-			if at.ActorID() != time.InitialActorID {
+			if at.ActorID() != time.InitialActorID || !isArrayOperation(op, d.root) {
 				continue
 			}
 			if s == nil {
@@ -51,6 +57,18 @@ func (d *InternalDocument) collectRestamps(actor time.ActorID) *crdt.Restamps {
 		}
 	}
 	return s
+}
+
+// isArrayOperation reports whether the given operation works on an array.
+func isArrayOperation(op operations.Operation, root *crdt.Root) bool {
+	switch op.(type) {
+	case *operations.Add, *operations.Move, *operations.ArraySet:
+		return true
+	case *operations.Remove:
+		_, ok := root.FindByCreatedAt(op.ParentCreatedAt()).(*crdt.Array)
+		return ok
+	}
+	return false
 }
 
 // restamp makes the queue and the root follow the tickets SetActor rewrote.

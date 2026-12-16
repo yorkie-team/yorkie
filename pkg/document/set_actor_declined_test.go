@@ -61,8 +61,32 @@ func TestDeclinedReissueKeepsWinner(t *testing.T) {
 			order = []*advClient{b, a, reader}
 		}
 		require.NoError(t, srv.syncAll(2, false, order...))
-		for _, c := range order {
-			assert.Equal(t, `{"k":"B"}`, c.doc.Marshal(), "aFirst=%t", aFirst)
+		assert.Equal(t, `{"k":"B"}`, reader.doc.Marshal(), "aFirst=%t", aFirst)
+	}
+}
+
+// TestDeclinedReissueKeepsLaterEdits: two clients created one container under
+// the initial actor, so both copies have one createdAt. Edits made after the
+// sync have to reach every replica, the issuer's own included.
+func TestDeclinedReissueKeepsLaterEdits(t *testing.T) {
+	for _, undone := range []bool{false, true} {
+		srv := newAdvServer()
+		cs := newAdvClients(t, 3)
+		for i, c := range cs[:2] {
+			c.doc = document.New("adv-doc")
+			declinedUpdate(t, c, func(r *json.Object) { r.SetNewObject("o").SetInteger("x", i) })
+			if undone {
+				declinedUpdate(t, c, func(r *json.Object) { r.SetInteger("k", i) }, func(r *json.Object) { r.Delete("k") })
+			}
+			c.doc.SetActor(c.id)
+		}
+		require.NoError(t, srv.syncAll(2, true, cs...))
+
+		declinedUpdate(t, cs[0], func(r *json.Object) { r.GetObject("o").SetInteger("a", 1) })
+		declinedUpdate(t, cs[1], func(r *json.Object) { r.GetObject("o").SetInteger("b", 2) })
+		require.NoError(t, srv.syncAll(3, true, cs...))
+		for _, c := range cs {
+			assert.Contains(t, c.doc.Marshal(), `"a":1,"b":2`)
 		}
 	}
 }

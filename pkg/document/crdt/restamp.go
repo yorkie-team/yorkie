@@ -25,9 +25,9 @@ import (
 // ever see the latter, so what this replica recorded under the former has to
 // follow. See "Plain SetActor" in docs/design/pre-attach-ticket-reissue.md.
 type Restamps struct {
-	// Executed holds every queued operation. An element records the one that
-	// placed or removed it as its movedAt or removedAt. Left under the old
-	// actor, a removal is covered by the minimum version vector at another
+	// Executed holds the queued operations on arrays. An element records the
+	// one that moved or removed it as its movedAt or removedAt. Left under the
+	// old actor, a removal is covered by the minimum version vector at another
 	// moment here than on the peers, and one side collects what the other may
 	// still name.
 	Executed map[string]*time.Ticket
