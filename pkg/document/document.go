@@ -166,6 +166,11 @@ type Document struct {
 	// already holds.
 	updating atomic.Bool
 
+	// sentVector is the version vector of the last change pack this document
+	// built, or of the document itself when it was last detached. See
+	// CreateChangePack and SetStatus.
+	sentVector atomic.Pointer[time.VersionVector]
+
 	// presenceDroppedOnce ensures the warn-log issued when a presenceless
 	// document drops a user-supplied presence change fires at most once
 	// per Document instance.
@@ -371,7 +376,9 @@ func (d *Document) Update(
 		// tombstone the next time it runs (document.ts:744-752).
 		for _, op := range result.Executed {
 			if set, ok := op.(*operations.ArraySet); ok {
-				d.history.ReconcileCreatedAt(set.CreatedAt(), set.Value().CreatedAt())
+				d.history.ReconcileCreatedAt(
+					set.ParentCreatedAt(), set.CreatedAt(), set.Value().CreatedAt(), set.AnchorAt(),
+				)
 			}
 		}
 
@@ -398,7 +405,7 @@ func (d *Document) Update(
 			d.history.ClearRedo()
 		}
 
-		d.doc.localChanges = append(d.doc.localChanges, c)
+		d.doc.localChanges = append(d.doc.localChanges, lowerArraySets(c))
 		d.doc.changeID = ctx.NextID()
 	}
 
@@ -511,6 +518,7 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	// document directly rather than through the exported ActorID.
 	actorID := d.doc.ActorID().String()
 	ctx := change.NewContext(d.doc.changeID, "", d.cloneRoot)
+	renewed := make(map[operations.Operation]*time.Ticket)
 	for _, entry := range entries {
 		if entry.Op == nil {
 			// Presence entries carry the values undoing (or redoing) the
@@ -541,82 +549,18 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 		ticket := ctx.IssueTimeTicket()
 		entry.Op.SetExecutedAt(ticket)
 
-		// A Set/Add/ArraySet reverse carries a DeepCopy of the value it
-		// restores, and that copy keeps the split-sibling links of the tree it
-		// was taken from. Every other replica decodes this same operation
-		// through crdt.DropSplitLinksInElement, so without this the replica
-		// that ran the undo is the only one left holding them, and the two
-		// disagree from the next same-boundary split on. The merge lineage is
-		// left on both sides for the same reason the converter leaves it: the
-		// copy records merges the tree really underwent.
-		switch op := entry.Op.(type) {
-		case *operations.Set:
-			crdt.DropSplitLinksInElement(op.Value())
-		case *operations.Add:
-			crdt.DropSplitLinksInElement(op.Value())
-		case *operations.ArraySet:
-			crdt.DropSplitLinksInElement(op.Value())
+		prev, err := d.prepareReplayOp(ctx, entry.Op, ticket)
+		if err != nil {
+			return err
 		}
-
-		// NOTE(hackerwins): Both an Add reverse (acting as UndoRemove,
-		// restoring a removed array element) and an ArraySet reverse
-		// (restoring a value it replaced) give the restored value a fresh
-		// createdAt here rather than keeping its original one, or the
-		// restored (live) element and its own tombstone would collide under
-		// the same identity in the array's internal index -- letting a
-		// later GC pass purge the live element by mistake. Any other
-		// stacked operation that still references the old createdAt (as its
-		// own createdAt, or as a prevCreatedAt) is updated to the new one so
-		// it doesn't end up targeting a stale identity. A TreeEdit reverse
-		// that re-inserts a copy of removed nodes has the same problem in the
-		// tree's own id space and is re-identified the same way, below
-		// (document.ts:2088-2110).
-		if addOp, ok := entry.Op.(*operations.Add); ok {
-			prev := addOp.Value().CreatedAt()
-			addOp.Value().SetCreatedAt(ticket)
-			d.history.ReconcileCreatedAt(prev, ticket)
-		} else if setOp, ok := entry.Op.(*operations.ArraySet); ok {
-			prev := setOp.CreatedAt()
-			setOp.Value().SetCreatedAt(ticket)
-			d.history.ReconcileCreatedAt(prev, ticket)
-		} else if treeOp, ok := entry.Op.(*operations.TreeEdit); ok {
-			// A reverse that re-inserts a copy of removed nodes carries their
-			// original ids; inserting them again would leave two nodes under
-			// one id. Restore-mode reverses revive by identity and keep theirs.
-			if err := treeOp.ReissueContentIDs(ctx.IssueTimeTicket); err != nil {
-				return err
-			}
-
-			// A split reverse -- the undo of a merge, or the redo of a split --
-			// mints one element per split level, and each needs a ticket the
-			// loop above did not issue: it issues exactly one per operation.
-			// Left without them, TreeEdit.Execute falls back to reconstructing
-			// them by counting delimiters up from its own executedAt, which
-			// runs straight over the ticket the NEXT operation in this same
-			// entry was issued -- landing two LIVE elements under one
-			// TreeNodeID, on every replica and on the server, since the change
-			// carries both operations. Issuing them here keeps every identity
-			// in the change distinct, and recording them on the operation is
-			// what stops any other replica reconstructing them either. That is
-			// the reason splitTickets exists; see
-			// docs/design/tree-content-identity.md.
-			//
-			// One per level is an upper bound, not an exact count: Tree.split
-			// stops early when it reaches the root, and SplitElement takes
-			// exactly one ticket per level it does run. Issuing the bound is
-			// deliberate -- a ticket nobody consumes only advances the
-			// delimiter, while one short would silently reopen the fallback.
-			if level := treeOp.SplitLevel(); level > 0 {
-				tickets := make([]*time.Ticket, 0, level)
-				for range level {
-					tickets = append(tickets, ctx.IssueTimeTicket())
-				}
-				treeOp.SetSplitTickets(tickets)
-			}
+		if prev != nil {
+			renewed[entry.Op] = prev
 		}
 
 		ctx.Push(entry.Op)
 	}
+
+	defer d.installHistoryContext()()
 
 	c := ctx.ToChange()
 	if _, err := c.Execute(d.cloneRoot, d.clonePresences, operations.OpSourceUndoRedo); err != nil {
@@ -626,6 +570,8 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	if err != nil {
 		return err
 	}
+
+	c = d.settleReplay(c, result, renewed)
 
 	var reverse []HistoryOperation
 	for _, op := range result.ReverseOps {
@@ -644,6 +590,7 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 			d.history.PushUndo(reverse)
 		}
 	}
+	d.history.PruneForward()
 
 	// NOTE(chacha912): An undo or redo with no operation that ran and no
 	// presence change is not propagated. The test is whether an operation
@@ -653,12 +600,178 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	// deletion still holds -- and the other replicas need that cancel, or the
 	// text stays removed there once that other deletion is undone.
 	if len(result.Executed) == 0 && c.PresenceChange() == nil {
+		// A declined Add or ArraySet leaves a reverse that names the ticket
+		// its value would have had. No element holds it, so the reverse does
+		// nothing when it is replayed. Keep it that way: the next change must
+		// not give the same ticket to another element.
+		if len(result.ReverseOps) > 0 {
+			d.doc.changeID = d.doc.changeID.AdvanceLamport()
+		}
 		return nil
 	}
 
-	d.doc.localChanges = append(d.doc.localChanges, c)
+	d.doc.localChanges = append(d.doc.localChanges, lowerArraySets(c))
 	d.doc.changeID = ctx.NextID()
 	return nil
+}
+
+// prepareReplayOp readies a history operation for replay at the given ticket:
+// it drops split links from restored values and re-identifies what the replay
+// would otherwise restore under an identity that is already taken. It returns
+// the identity stacked operations still use for a value that got a new one, or
+// nil. settleReplay renames it once the operation has run.
+func (d *Document) prepareReplayOp(
+	ctx *change.Context,
+	op operations.Operation,
+	ticket *time.Ticket,
+) (*time.Ticket, error) {
+	// A Set/Add/ArraySet reverse carries a DeepCopy of the value it
+	// restores, and that copy keeps the split-sibling links of the tree it
+	// was taken from. Every other replica decodes this same operation
+	// through crdt.DropSplitLinksInElement, so without this the replica
+	// that ran the undo is the only one left holding them, and the two
+	// disagree from the next same-boundary split on. The merge lineage is
+	// left on both sides for the same reason the converter leaves it: the
+	// copy records merges the tree really underwent.
+	switch op := op.(type) {
+	case *operations.Set:
+		crdt.DropSplitLinksInElement(op.Value())
+	case *operations.Add:
+		crdt.DropSplitLinksInElement(op.Value())
+	case *operations.ArraySet:
+		crdt.DropSplitLinksInElement(op.Value())
+	}
+
+	// NOTE(hackerwins): Both an Add reverse (acting as UndoRemove,
+	// restoring a removed array element) and an ArraySet reverse
+	// (restoring a value it replaced) give the restored value a fresh
+	// createdAt here rather than keeping its original one, or the
+	// restored (live) element and its own tombstone would collide under
+	// the same identity in the array's internal index -- letting a
+	// later GC pass purge the live element by mistake. A TreeEdit reverse
+	// that re-inserts a copy of removed nodes has the same problem in the
+	// tree's own id space and is re-identified the same way, below
+	// (document.ts:2088-2110).
+	if addOp, ok := op.(*operations.Add); ok {
+		prev := addOp.Value().CreatedAt()
+		renewElement(addOp.Value(), ticket)
+		return prev, nil
+	} else if setOp, ok := op.(*operations.ArraySet); ok {
+		renewElement(setOp.Value(), ticket)
+		return setOp.CreatedAt(), nil
+	} else if treeOp, ok := op.(*operations.TreeEdit); ok {
+		// A reverse that re-inserts a copy of removed nodes carries their
+		// original ids; inserting them again would leave two nodes under
+		// one id. Restore-mode reverses revive by identity and keep theirs.
+		if err := treeOp.ReissueContentIDs(ctx.IssueTimeTicket); err != nil {
+			return nil, err
+		}
+
+		// A split reverse -- the undo of a merge, or the redo of a split --
+		// mints one element per split level, and each needs a ticket the
+		// loop above did not issue: it issues exactly one per operation.
+		// Left without them, TreeEdit.Execute falls back to reconstructing
+		// them by counting delimiters up from its own executedAt, which
+		// runs straight over the ticket the NEXT operation in this same
+		// entry was issued -- landing two LIVE elements under one
+		// TreeNodeID, on every replica and on the server, since the change
+		// carries both operations. Issuing them here keeps every identity
+		// in the change distinct, and recording them on the operation is
+		// what stops any other replica reconstructing them either. That is
+		// the reason splitTickets exists; see
+		// docs/design/tree-content-identity.md.
+		//
+		// One per level is an upper bound, not an exact count: Tree.split
+		// stops early when it reaches the root, and SplitElement takes
+		// exactly one ticket per level it does run. Issuing the bound is
+		// deliberate -- a ticket nobody consumes only advances the
+		// delimiter, while one short would silently reopen the fallback.
+		if level := treeOp.SplitLevel(); level > 0 {
+			tickets := make([]*time.Ticket, 0, level)
+			for range level {
+				tickets = append(tickets, ctx.IssueTimeTicket())
+			}
+			treeOp.SetSplitTickets(tickets)
+		}
+	}
+
+	return nil, nil
+}
+
+// renewElement makes the copy an undo or redo restores into an Array the new
+// element every peer decodes: under the given identity, never moved and not
+// removed. The copy keeps both times of the element it was taken from, and the
+// wire carries neither for a primitive or a counter. An element can be copied
+// after a concurrent removal, and the replica that restored it would then be
+// the only one to hold it as removed.
+func renewElement(elem crdt.Element, createdAt *time.Ticket) {
+	elem.SetCreatedAt(createdAt)
+	elem.SetMovedAt(nil)
+	elem.SetRemovedAt(nil)
+}
+
+// installHistoryContext gives both roots the context a replay resolves its
+// anchors with and returns the function that removes it. Each root gets its
+// own context: the set of elements below covered removals it gathers holds
+// that root's own elements. Both share the forwarding records; the clone runs
+// first and rewrites each anchor it resolves on the operation itself, so the
+// root names the same slots without resolving them again.
+func (d *Document) installHistoryContext() func() {
+	covered := d.mayBeCollected
+	if d.sentVector.Load() == nil && !d.doc.disableGC {
+		covered = nil
+	}
+	d.cloneRoot.SetHistoryContext(&crdt.HistoryContext{Forward: d.history.Forward(), Covered: covered})
+	d.doc.root.SetHistoryContext(&crdt.HistoryContext{Forward: d.history.Forward(), Covered: covered})
+	return func() {
+		d.cloneRoot.SetHistoryContext(nil)
+		d.doc.root.SetHistoryContext(nil)
+	}
+}
+
+// settleReplay updates the stacked operations to what the replay did and
+// returns the change to propagate. An element the replay restored has a new
+// identity, and any stacked operation that names the old one, as its target or
+// as its anchor, is renamed to it. Both follow only what ran: an operation the
+// replay skipped or declined restored nothing, so renaming to its ticket would
+// cut the stacked operations off from the place they name. It is not propagated
+// either: it names something this replica has seen removed, and a peer that
+// collected it could not apply it.
+func (d *Document) settleReplay(
+	c *change.Change,
+	result change.ExecutionResult,
+	renewed map[operations.Operation]*time.Ticket,
+) *change.Change {
+	for _, op := range result.Executed {
+		switch o := op.(type) {
+		case *operations.ArraySet:
+			d.history.ReconcileCreatedAt(o.ParentCreatedAt(), renewed[op], o.ExecutedAt(), o.AnchorAt())
+		case *operations.Add:
+			d.history.ReconcileCreatedAt(o.ParentCreatedAt(), renewed[op], o.ExecutedAt(), o.RestoredSlot())
+		case *operations.Move:
+			if slot := o.RestoredSlot(); slot != nil {
+				d.history.ReconcileSlot(o.ParentCreatedAt(), slot, o.ExecutedAt())
+			}
+		}
+	}
+	if len(result.Executed) != len(c.Operations()) {
+		return change.New(c.ID(), c.Message(), result.Executed, c.PresenceChange())
+	}
+	return c
+}
+
+// mayBeCollected reports whether a peer may already have collected the given
+// removal: one that the vector of the last pack this document built covers.
+//
+// A document attached with DisableGC has no row on the server, so minVV does
+// not wait for it, and its vector names no other actor. A peer may have
+// collected any removal such a document received.
+func (d *Document) mayBeCollected(removedAt *time.Ticket) bool {
+	if d.doc.disableGC && removedAt.ActorID() != d.doc.ActorID() {
+		return true
+	}
+	vector := d.sentVector.Load()
+	return vector != nil && vector.EqualToOrAfter(removedAt)
 }
 
 // UndoStackLenForTest returns the undo stack depth for testing.
@@ -1011,7 +1124,17 @@ func (d *Document) CreateChangePack() *change.Pack {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	return d.doc.CreateChangePack()
+	pack := d.doc.CreateChangePack()
+
+	// Remember the vector this pack carries: once it reaches the server,
+	// minVV may cover any removal it covers, so an undo or redo replay must
+	// stop naming those removals (crdt.HistoryContext.Covered). This runs
+	// under the read lock, so the vector is swapped atomically.
+	if pack.VersionVector != nil {
+		vector := pack.VersionVector.DeepCopy()
+		d.sentVector.Store(&vector)
+	}
+	return pack
 }
 
 // SetActor sets actor into this document. This is also applied in the local
@@ -1027,7 +1150,7 @@ func (d *Document) SetActor(actor time.ActorID) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.doc.SetActor(actor)
+	d.setActor(actor)
 }
 
 // SetActorOption configures SetActorWithOptions.
@@ -1081,21 +1204,28 @@ func (d *Document) SetActorWithOptions(actor time.ActorID, opts ...SetActorOptio
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	if !options.reissue {
-		d.doc.SetActor(actor)
+	if !options.reissue || !d.doc.canReissue(actor) {
+		d.setActor(actor)
 		return nil
 	}
 
-	reissued, err := d.doc.setActorWithReissue(actor)
-	if err != nil {
+	if err := d.doc.setActorWithReissue(actor); err != nil {
 		return err
 	}
-	if reissued {
-		d.invalidateClone()
-		d.history.ClearUndo()
-		d.history.ClearRedo()
-	}
+	d.invalidateClone()
+	d.history.ClearUndo()
+	d.history.ClearRedo()
 	return nil
+}
+
+// setActor is SetActor for a caller that holds d.mu.
+func (d *Document) setActor(actor time.ActorID) {
+	restamps := d.doc.setActor(actor)
+	if restamps == nil {
+		return
+	}
+	d.history.restamp(restamps, d.doc.root)
+	d.invalidateClone()
 }
 
 // ActorID returns ID of the actor currently editing the document.
@@ -1124,6 +1254,15 @@ func (d *Document) SetStatus(status StatusType) {
 	defer d.mu.Unlock()
 
 	d.doc.SetStatus(status)
+
+	// Detaching drops this document's row on the server, so minVV stops
+	// waiting for it: peers may collect any removal it holds, those of its
+	// last pull included, which no pack has reported. An undo or redo run
+	// before the next attach must not name them.
+	if status == StatusDetached {
+		vector := d.doc.VersionVector().DeepCopy()
+		d.sentVector.Store(&vector)
+	}
 }
 
 // SetMaxSizeLimit records the per-document size limit the server reported at
@@ -1298,7 +1437,18 @@ func (d *Document) garbageCollect(vector time.VersionVector) int {
 		}
 	}
 
+	// A stacked undo or redo operation may anchor on a slot this pass
+	// purges; record where each purged slot stood so the replay can find the
+	// place again. Nothing needs recording while the stacks are empty.
+	record := !d.history.IsEmpty()
+	if record {
+		d.doc.root.RecordPurges(d.history.Forward())
+	}
 	n, err := d.doc.GarbageCollect(vector)
+	if record {
+		d.doc.root.RecordPurges(nil)
+		d.history.PruneForward()
+	}
 	if err != nil {
 		panic(err)
 	}
@@ -1529,4 +1679,28 @@ func messageFromMsgAndArgs(msgAndArgs ...any) string {
 		return fmt.Sprintf(msgAndArgs[0].(string), msgAndArgs[1:]...)
 	}
 	return ""
+}
+
+// lowerArraySets returns the change to buffer for a change this document just
+// ran: the same change, with every ArraySet replaced by what carries it to
+// other replicas (operations.ArraySet.Lower). Both roots have run the original
+// and the history stacks hold its reverses, so a set stays one operation
+// there. The converter cannot do this instead: ReissueOperations needs one
+// operation out for each one in.
+func lowerArraySets(c *change.Change) *change.Change {
+	ops := make([]operations.Operation, 0, len(c.Operations()))
+	for _, op := range c.Operations() {
+		if set, ok := op.(*operations.ArraySet); ok {
+			ops = append(ops, set.Lower()...)
+			continue
+		}
+		ops = append(ops, op)
+	}
+	if len(ops) == len(c.Operations()) {
+		return c
+	}
+
+	lowered := change.New(c.ID(), c.Message(), ops, c.PresenceChange())
+	lowered.SetEvents(c.Events())
+	return lowered
 }

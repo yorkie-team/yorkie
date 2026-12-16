@@ -24,7 +24,6 @@ import (
 	"unicode/utf16"
 
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
-	"github.com/yorkie-team/yorkie/pkg/document/resource"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
@@ -72,6 +71,13 @@ type Edit struct {
 	// are addressed by original identity so a revived neighbor keeps its
 	// relative order across chained undo/redo. restoreMode selects direction.
 	retombstoneSpans []*crdt.RestoreSpan
+
+	// historyFrom and historyTo keep the head-normalized positions a stacked
+	// identity reverse was built with. Local-only, like isUndoOp. A run on
+	// the issuer overwrites from/to with node-relative anchors for the wire
+	// (Text.RestoreAnchorPos), and the same op runs again on the document
+	// root after the clone, so the positions are copied on the first run.
+	historyFrom, historyTo *crdt.RGATreeSplitNodePos
 }
 
 // NewEdit creates a new instance of Edit.
@@ -143,123 +149,7 @@ func (e *Edit) Execute(root *crdt.Root, source OpSource, versionVector time.Vers
 		// positional path below would read its from/to as an ordinary edit
 		// range and delete it.
 		if e.restoreMode != crdt.RestoreModeNone {
-			// executedAt decides which removal an undo cancels (its actor) and
-			// how long GC must hold the tombstone and the ledger entry (its
-			// lamport), so it is held to the same causality bound as the span
-			// identities above: a change cannot act under a clock it has not
-			// seen.
-			if err := validateRestoreTickets(
-				[]*time.Ticket{e.executedAt}, versionVector); err != nil {
-				return ExecutionResult{}, err
-			}
-
-			// Identity-preserving reverse op. restoreMode selects the
-			// direction: an undo (RestoreModeRestore) revives restoreSpans and
-			// re-removes retombstoneSpans; the redo (RestoreModeRetombstone)
-			// does the opposite. Both sets are revived/removed by their
-			// original identity, never re-inserted as fresh nodes, so relative
-			// order is preserved across chained undo/redo. Must mirror the JS
-			// EditOperation.execute path so server snapshots match clients.
-			toRestore, toRetombstone := e.restoreSpans, e.retombstoneSpans
-			if e.restoreMode == crdt.RestoreModeRetombstone {
-				toRestore, toRetombstone = e.retombstoneSpans, e.restoreSpans
-			}
-
-			// The reverse restores whatever this op is about to re-remove, and
-			// a replica that purges the tombstone before that restore arrives
-			// recreates the node from the span alone (Text.Restore). The
-			// span's attributes therefore have to describe the run as it
-			// stands now, not as it stood when the span was first built: a
-			// Style that landed on the run in between lives on the node, not
-			// on the span, so without this the purging replica revives bare
-			// text while one still holding the tombstone un-tombstones the
-			// styled node (#2273). Read before the mutation below, and only
-			// when the reverse is kept -- a replayed remote change discards it
-			// (see OpSource.NeedsReverse).
-			reverseRestore, reverseRetombstone := e.restoreSpans, e.retombstoneSpans
-			// The pieces re-removed below name the reverse's spans, and they
-			// take their attributes from the spans retombstone is given.
-			retombstoneSpans := toRetombstone
-			if source.NeedsReverse() && len(toRetombstone) > 0 {
-				retombstoneSpans = refreshSpanAttributes(obj, toRetombstone)
-				if e.restoreMode == crdt.RestoreModeRetombstone {
-					reverseRestore = retombstoneSpans
-				} else {
-					reverseRetombstone = retombstoneSpans
-				}
-			}
-
-			// The reverse of an identity-preserving edit keeps both span sets
-			// and only flips the direction, so undoing a restore re-removes
-			// exactly the characters it revived, still under their original
-			// identities. Copying their content into a fresh insertion here
-			// would defeat the whole point of the restore path. Built before
-			// the mutation, from state the mutation does not touch.
-			reverseOp := &Edit{
-				parentCreatedAt:  e.parentCreatedAt,
-				from:             e.from,
-				to:               e.to,
-				isUndoOp:         true,
-				restoreSpans:     reverseRestore,
-				restoreMode:      flipRestoreMode(e.restoreMode),
-				retombstoneSpans: reverseRetombstone,
-			}
-
-			// Whether anything was actually re-removed or revived below. JS
-			// builds this path's OpInfos from the change lists retombstone and
-			// restore return (edit_operation.ts:175,199): retombstone reports a
-			// change per live piece it tombstones, and restore one per node it
-			// un-tombstones or recreates. Both are empty when the spans name
-			// content that is already in the state they ask for -- the paths
-			// are idempotent -- and JS then treats the execution as producing
-			// nothing.
-			observable := false
-
-			// 1. Re-remove the content the reversed edit inserted (by identity).
-			if len(toRetombstone) > 0 {
-				tombstoned, err := e.reRemove(root, obj, retombstoneSpans, versionVector, reverseOp)
-				if err != nil {
-					return ExecutionResult{}, err
-				}
-				observable = observable || tombstoned
-			}
-
-			// 2. Revive the content the reversed edit removed (by identity).
-			if len(toRestore) > 0 {
-				untombstoned, recreated, stillTombstoned, err := obj.Restore(
-					toRestore, e.executedAt, e.from)
-				if err != nil {
-					return ExecutionResult{}, err
-				}
-				if obj.HasCancelledRemovals() {
-					root.RegisterLedgerHolder(obj)
-				}
-				observable = observable || len(untombstoned) > 0 || len(recreated) > 0
-
-				// Register the still-tombstoned split remainders (which include
-				// any split-born target) BEFORE un-registering the
-				// un-tombstoned targets, so each target's GCOnlySize is booked
-				// before its full size is moved GC->Live. Reversing the order
-				// would leak GC size.
-				for _, pair := range stillTombstoned {
-					root.RegisterGCPair(pair)
-				}
-
-				var diff resource.DataSize
-				for _, node := range untombstoned {
-					root.UnregisterGCPair(crdt.GCPair{Parent: obj.RGATreeSplit(), Child: node})
-					diff.Add(node.DataSize())
-				}
-				for _, node := range recreated {
-					diff.Add(node.DataSize())
-				}
-				root.Acc(diff)
-			}
-
-			return ExecutionResult{
-				Reverse:    e.identityReverse(reverseOp),
-				Observable: observable,
-			}, nil
+			return e.executeRestore(root, obj, source, versionVector)
 		}
 
 		if e.isUndoOp {
@@ -326,6 +216,191 @@ func (e *Edit) Execute(root *crdt.Root, source OpSource, versionVector time.Vers
 	default:
 		return ExecutionResult{}, ErrNotApplicableDataType
 	}
+}
+
+// executeRestore runs the identity-preserving path of a reverse edit: it
+// re-removes and revives spans by their original node identities.
+func (e *Edit) executeRestore(
+	root *crdt.Root,
+	obj *crdt.Text,
+	source OpSource,
+	versionVector time.VersionVector,
+) (ExecutionResult, error) {
+	// executedAt decides which removal an undo cancels (its actor) and
+	// how long GC must hold the tombstone and the ledger entry (its
+	// lamport), so it is held to the same causality bound as the span
+	// identities above: a change cannot act under a clock it has not
+	// seen.
+	if err := validateRestoreTickets(
+		[]*time.Ticket{e.executedAt}, versionVector); err != nil {
+		return ExecutionResult{}, err
+	}
+
+	// Identity-preserving reverse op. restoreMode selects the
+	// direction: an undo (RestoreModeRestore) revives restoreSpans and
+	// re-removes retombstoneSpans; the redo (RestoreModeRetombstone)
+	// does the opposite. Both sets are revived/removed by their
+	// original identity, never re-inserted as fresh nodes, so relative
+	// order is preserved across chained undo/redo. Must mirror the JS
+	// EditOperation.execute path so server snapshots match clients.
+	toRestore, toRetombstone := e.restoreSpans, e.retombstoneSpans
+	if e.restoreMode == crdt.RestoreModeRetombstone {
+		toRestore, toRetombstone = e.retombstoneSpans, e.restoreSpans
+	}
+
+	// A remote replica reads from/to as the issuer sent them. A replay on
+	// the issuer reads the positions it was stacked with instead: from/to
+	// may hold the anchors an earlier run of this same op wrote.
+	from, to := e.from, e.to
+	if source.NeedsReverse() {
+		from, to = e.stackedPos()
+	}
+
+	// The issuing replica cuts what it revives where its own pieces are
+	// not contiguous, before the operation goes out. A replica that
+	// purged a piece recreates it from the span alone, and a span that
+	// covers pieces something now sits between would come back as one
+	// run on the wrong side of that node.
+	if source.NeedsReverse() && len(toRestore) > 0 {
+		toRestore = obj.SplitRestoreSpans(toRestore)
+		if e.restoreMode == crdt.RestoreModeRetombstone {
+			e.retombstoneSpans = toRestore
+		} else {
+			e.restoreSpans = toRestore
+		}
+	}
+
+	// The reverse restores whatever this op is about to re-remove, and
+	// a replica that purges the tombstone before that restore arrives
+	// recreates the node from the span alone (Text.Restore). The
+	// span's attributes therefore have to describe the run as it
+	// stands now, not as it stood when the span was first built: a
+	// Style that landed on the run in between lives on the node, not
+	// on the span, so without this the purging replica revives bare
+	// text while one still holding the tombstone un-tombstones the
+	// styled node (#2273). Read before the mutation below, and only
+	// when the reverse is kept -- a replayed remote change discards it
+	// (see OpSource.NeedsReverse).
+	reverseRestore, reverseRetombstone := e.restoreSpans, e.retombstoneSpans
+	// The pieces re-removed below name the reverse's spans, and they
+	// take their attributes from the spans retombstone is given.
+	retombstoneSpans := toRetombstone
+	if source.NeedsReverse() && len(toRetombstone) > 0 {
+		retombstoneSpans = refreshSpanAttributes(obj, toRetombstone)
+		if e.restoreMode == crdt.RestoreModeRetombstone {
+			reverseRestore = retombstoneSpans
+		} else {
+			reverseRetombstone = retombstoneSpans
+		}
+	}
+
+	// The reverse of an identity-preserving edit keeps both span sets
+	// and only flips the direction, so undoing a restore re-removes
+	// exactly the characters it revived, still under their original
+	// identities. Copying their content into a fresh insertion here
+	// would defeat the whole point of the restore path. Built before
+	// the mutation, from state the mutation does not touch.
+	reverseOp := &Edit{
+		parentCreatedAt:  e.parentCreatedAt,
+		from:             from,
+		to:               to,
+		isUndoOp:         true,
+		restoreSpans:     reverseRestore,
+		restoreMode:      flipRestoreMode(e.restoreMode),
+		retombstoneSpans: reverseRetombstone,
+	}
+
+	// Whether anything was actually re-removed or revived below. JS
+	// builds this path's OpInfos from the change lists retombstone and
+	// restore return (edit_operation.ts:175,199): retombstone reports a
+	// change per live piece it tombstones, and restore one per node it
+	// un-tombstones or recreates. Both are empty when the spans name
+	// content that is already in the state they ask for -- the paths
+	// are idempotent -- and JS then treats the execution as producing
+	// nothing.
+	observable := false
+
+	// 1. Re-remove the content the reversed edit inserted (by identity).
+	if len(toRetombstone) > 0 {
+		tombstoned, err := e.reRemove(root, obj, retombstoneSpans, versionVector, reverseOp)
+		if err != nil {
+			return ExecutionResult{}, err
+		}
+		observable = observable || tombstoned
+	}
+
+	// 2. Revive the content the reversed edit removed (by identity).
+	if len(toRestore) > 0 {
+		untombstoned, recreated, stillTombstoned, diff, err := obj.RestoreInView(
+			toRestore, e.executedAt, from, to, versionVector)
+		if err != nil {
+			return ExecutionResult{}, err
+		}
+		if obj.HasCancelledRemovals() {
+			root.RegisterLedgerHolder(obj)
+		}
+		observable = observable || len(untombstoned) > 0 || len(recreated) > 0
+
+		// Register the still-tombstoned split remainders (which include
+		// any split-born target) BEFORE un-registering the
+		// un-tombstoned targets, so each target's GCOnlySize is booked
+		// before its full size is moved GC->Live. Reversing the order
+		// would leak GC size.
+		for _, pair := range stillTombstoned {
+			root.RegisterGCPair(pair)
+		}
+
+		for _, node := range untombstoned {
+			root.UnregisterGCPair(crdt.GCPair{Parent: obj.RGATreeSplit(), Child: node})
+			diff.Add(node.DataSize())
+		}
+		for _, node := range recreated {
+			diff.Add(node.DataSize())
+		}
+		root.Acc(diff)
+
+		// The issuer anchors the operation that goes out on the
+		// nearest node before the first revived piece that no peer can
+		// have purged. Read after both halves ran, as peers read it.
+		// This anchor is for the wire only: reverseOp above already
+		// holds the stacked positions.
+		if source.NeedsReverse() {
+			if anchor := obj.RestoreAnchorPos(toRestore, root.HistoryContext()); anchor != nil {
+				e.from, e.to = anchor, anchor
+			}
+		}
+	}
+
+	return ExecutionResult{
+		Reverse:    e.identityReverse(reverseOp),
+		Observable: observable,
+	}, nil
+}
+
+// stackedPos returns the head-normalized positions this op was stacked with,
+// copying them on its first run. The issuer's anchors are node-relative, and
+// a stacked entry is reconciled against remote edits as offsets from the head
+// (ReconcileOperation), so a reverse must never inherit them. A position that
+// is not head-relative is not one the history wrote; it falls back to the
+// head, which the restore resolves like any other head offset.
+func (e *Edit) stackedPos() (from, to *crdt.RGATreeSplitNodePos) {
+	if e.historyFrom == nil {
+		e.historyFrom, e.historyTo = e.from, e.to
+		if !isHeadRelative(e.from) || !isHeadRelative(e.to) {
+			e.historyFrom, e.historyTo = headPos(), headPos()
+		}
+	}
+	return e.historyFrom, e.historyTo
+}
+
+// isHeadRelative tells whether pos is an offset from the text's head, the
+// form NormalizePos produces and ReconcileOperation adjusts.
+func isHeadRelative(pos *crdt.RGATreeSplitNodePos) bool {
+	if pos == nil || pos.ID() == nil {
+		return false
+	}
+	head := crdt.InitialTextNode().ID()
+	return pos.ID().CreatedAt().Compare(head.CreatedAt()) == 0 && pos.ID().Offset() == head.Offset()
 }
 
 // prepareUndo readies an undo edit's positions for the positional path. It
@@ -769,7 +844,17 @@ func (e *Edit) ContentLen() int {
 // skipped the check could reconcile every stacked entry in the document by
 // a bogus amount. The bool return makes "did not normalize" impossible to
 // mistake for "normalized to offset 0".
+//
+// An identity-preserving edit reports no range either, like JS, which returns
+// an empty one. It edits no positional range: its positions only anchor a
+// piece that has to be recreated, and they may name a node this replica
+// purged. The floor lookup would then land on another piece of that node's
+// insertion and report from < to, shifting every stacked entry behind it.
 func (e *Edit) NormalizePos(root *crdt.Root) (int, int, bool) {
+	if e.restoreMode != crdt.RestoreModeNone {
+		return 0, 0, false
+	}
+
 	parent := root.FindByCreatedAt(e.parentCreatedAt)
 	text, ok := parent.(*crdt.Text)
 	if !ok {

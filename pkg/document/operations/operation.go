@@ -121,14 +121,18 @@ func (s OpSource) NeedsReverse() bool {
 //     DeregisterElement accounting already filed in
 //     docs/tasks/archive/2026/08/20260816-root-docsize-nested-container-gc-todo.md,
 //     so it belongs with that decision rather than ahead of it.
+//
+// Parents are looked up by the element itself, not by its createdAt: a
+// container restored by undo shares the createdAt of every member with the
+// removed original, so a createdAt can have a live and a removed parent.
 func isRemovedOrOrphaned(root *crdt.Root, elem crdt.Element) bool {
 	if elem == nil {
 		return false
 	}
 
-	parents := make(map[string]crdt.Container)
+	parents := make(map[crdt.Element]crdt.Container)
 	root.Object().Descendants(func(child crdt.Element, parent crdt.Container) bool {
-		parents[child.CreatedAt().Key()] = parent
+		parents[child] = parent
 		return false
 	})
 
@@ -136,7 +140,7 @@ func isRemovedOrOrphaned(root *crdt.Root, elem crdt.Element) bool {
 		if elem.RemovedAt() != nil {
 			return true
 		}
-		parent, ok := parents[elem.CreatedAt().Key()]
+		parent, ok := parents[elem]
 		if !ok {
 			return false
 		}
@@ -171,6 +175,14 @@ type ExecutionResult struct {
 	// OpInfos the same way in JS, but the Go CRDT layer does not report the
 	// per-node change list they would need, so they stay conservative.
 	Observable bool
+
+	// Declined reports that an undo or redo replay did not execute this
+	// operation, because it names an element this replica has seen removed,
+	// but that Reverse still holds the reverse operation the execution would
+	// have produced. The operation is not propagated: a peer may already have
+	// collected what it names. Keeping the reverse keeps the undo and redo
+	// stacks the shape they had before the replay declined it.
+	Declined bool
 }
 
 // Operation represents an operation to be executed on a document.

@@ -178,7 +178,7 @@ func (a *Array) DeepCopy() (Element, error) {
 		if node.Element() == nil {
 			// Dead position node (abandoned by a move).
 			if node.RemovedAt() != nil {
-				elements.AddDeadPosition(node.PositionCreatedAt(), node.RemovedAt())
+				elements.AddOwnedDeadPosition(node.PositionCreatedAt(), node.RemovedAt(), node.owner)
 			}
 			continue
 		}
@@ -200,6 +200,8 @@ func (a *Array) DeepCopy() (Element, error) {
 			}
 		}
 	}
+
+	elements.LinkDeadSlots()
 
 	array := NewArray(elements, a.createdAt)
 	array.movedAt = a.movedAt
@@ -277,9 +279,21 @@ func (a *Array) DeleteByCreatedAt(createdAt *time.Ticket, deletedAt *time.Ticket
 	return node.Element(), nil
 }
 
-// Set sets the given element at the given position of the creation time.
-func (a *Array) Set(createdAt *time.Ticket, element Element, executedAt *time.Ticket) (Element, error) {
-	node, err := a.elements.Set(createdAt, element, executedAt)
+// SetAnchor returns the position identity a set this replica is producing on
+// the given element inserts after. See RGATreeList.SetAnchor.
+func (a *Array) SetAnchor(createdAt, executedAt *time.Ticket) *time.Ticket {
+	return a.elements.SetAnchor(createdAt, executedAt)
+}
+
+// Set replaces the element of the given creation time with the given one,
+// inserted after the slot anchorAt names. See RGATreeList.Set.
+func (a *Array) Set(
+	createdAt *time.Ticket,
+	anchorAt *time.Ticket,
+	element Element,
+	executedAt *time.Ticket,
+) (Element, error) {
+	node, err := a.elements.Set(createdAt, anchorAt, element, executedAt)
 	if err != nil {
 		return nil, err
 	}

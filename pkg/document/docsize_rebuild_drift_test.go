@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yorkie-team/yorkie/api/converter"
+	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
@@ -282,4 +284,75 @@ func TestAttributeTombstoneRacesTheNodesRemoval(t *testing.T) {
 	assert.Equal(t, 0, d1.GarbageLen())
 	gc := d1.DocSize().GC
 	assert.Zero(t, (&gc).Total(), "collection must not leave the dropped value behind")
+}
+
+// TestRestoreAnchorSplitIsCharged: a replica that recreated a purged run as one
+// node splits it when a later restore is anchored in the middle. The split adds
+// metadata to a live node, and dropping it left docSize.Live short. Splitting a
+// dead node adds it to docSize.GC.
+func TestRestoreAnchorSplitIsCharged(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// headOffset sends the undo the way an older issuer does, with an offset
+		// from the head instead of the issuer's anchor.
+		headOffset bool
+		// removed has the node removed again before the undo arrives.
+		removed bool
+		want    string
+	}{
+		{"issuer anchor", false, false, "abcWdef"},
+		{"head offset", true, false, "abcWdef"},
+		{"issuer anchor in a dead node", false, true, "W"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newAdvServer()
+			cs := newAdvClients(t, 3)
+			a, b, p := cs[0], cs[1], cs[2]
+			require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+				r.SetNewText("t").Edit(0, 0, "abcdef")
+				return nil
+			}))
+			require.NoError(t, s.syncAll(2, false, cs...))
+
+			textEdit(t, a, 0, 6, "")
+			textEdit(t, b, 3, 3, "W")
+			require.NoError(t, s.syncAll(2, false, cs...))
+			require.Equal(t, "W", textString(t, p))
+			textEdit(t, b, 0, 1, "")
+			require.NoError(t, s.syncAll(2, false, cs...))
+			for _, c := range []*advClient{a, p} {
+				require.Equal(t, 3, c.doc.GarbageCollect(c.doc.VersionVector()))
+			}
+
+			// p recreates "abcdef" as one node. b still holds "abc" and "def",
+			// and anchors "W" at the end of "abc".
+			require.NoError(t, a.doc.Undo())
+			require.NoError(t, s.syncAll(2, false, cs...))
+			require.NoError(t, b.doc.Undo())
+			if tc.removed {
+				textEdit(t, a, 0, 6, "")
+				require.NoError(t, s.syncAll(1, false, a, p))
+			}
+			require.NoError(t, s.sync(b, false))
+			if tc.headOffset {
+				last := len(s.log) - 1
+				changes, err := converter.ToChanges(s.log[last:])
+				require.NoError(t, err)
+				edit := changes[0].Operations[0].GetEdit()
+				edit.From = &api.TextNodePos{
+					CreatedAt:      converter.ToTimeTicket(time.InitialTicket),
+					RelativeOffset: 3,
+				}
+				edit.To = edit.From
+				decoded, err := converter.FromChanges(changes)
+				require.NoError(t, err)
+				s.log[last] = decoded[0]
+			}
+			require.NoError(t, s.syncAll(2, false, cs...))
+			for _, c := range cs {
+				require.Equal(t, tc.want, textString(t, c))
+				assertRebuildsSame(t, c.doc, "after a split at the anchor")
+			}
+		})
+	}
 }

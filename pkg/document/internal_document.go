@@ -263,11 +263,10 @@ func (d *InternalDocument) Marshal() string {
 // that merges clocks into d.changeID in place never writes a vector the
 // converter is ranging over.
 //
-// The shallow copy does not isolate the pack from SetActor, which rewrites a
-// buffered change's ID and, through the shared operations slice, every
-// operation's executedAt in place. It keeps the pack's change IDs from moving
-// under it; the operations it cannot cover. Nothing has to: SetActor runs at
-// attach, before this document has ever built a pack.
+// It also keeps the pack's change IDs from moving under it when SetActor
+// rewrites the buffered ones. It does not cover the operations, whose slice is
+// shared and whose tickets SetActor can rewrite in place. Nothing has to:
+// SetActor runs at attach, with no pack of this document in flight.
 func (d *InternalDocument) CreateChangePack() *change.Pack {
 	changes := make([]*change.Change, len(d.localChanges))
 	for i, c := range d.localChanges {
@@ -282,24 +281,43 @@ func (d *InternalDocument) CreateChangePack() *change.Pack {
 // SetActor sets actor into this document. This is also applied in the local
 // changes the document has.
 //
-// It rewrites only the change IDs and each operation's executedAt: the root
-// and the tickets an operation carries keep the previous actor. That is what a
-// replica built from the server's state needs, where the root holds other
-// actors' elements. The client attaching a document it edited offline passes
-// WithReissue to Document.SetActorWithOptions instead, which re-issues every
-// ticket the document minted.
+// It rewrites the change IDs, and the executedAt of every queued operation
+// minted under the initial actor. The latter cannot stay: two clients setting
+// one key would push equal tickets, and the winner would depend on the order
+// they arrive in. The executedAt of an operation on an array is also recorded
+// as the identity of a move's slot and as the removedAt and movedAt of
+// elements, so the queue and the root follow (see collectRestamps). Every
+// ticket of a real actor stays as it is, and so does the createdAt of every
+// element. See "Plain SetActor" in
+// docs/design/pre-attach-ticket-reissue.md.
 func (d *InternalDocument) SetActor(actor time.ActorID) {
+	d.setActor(actor)
+}
+
+// setActor is SetActor. It returns the tickets it rewrote, or nil, for a
+// Document whose history names them too.
+func (d *InternalDocument) setActor(actor time.ActorID) *crdt.Restamps {
+	restamps := d.collectRestamps(actor)
 	for _, c := range d.localChanges {
 		c.SetActor(actor)
 	}
 	d.changeID = d.changeID.SetActor(actor)
+	if restamps != nil {
+		d.restamp(restamps)
+	}
+	return restamps
 }
 
-// setActorWithReissue sets actor into this document like SetActor and, when the
-// document has never synced, re-issues every ticket it minted under its
-// previous actor -- usually time.InitialActorID -- to the given actor: in the
-// local changes, in the root and in the presences. It reports whether it
-// re-issued anything.
+// canReissue reports whether setActorWithReissue applies: the document has
+// local changes, has never synced and changes its actor.
+func (d *InternalDocument) canReissue(actor time.ActorID) bool {
+	return d.changeID.ActorID() != actor && d.neverSynced() && d.HasLocalChanges()
+}
+
+// setActorWithReissue sets actor into this document and re-issues every ticket
+// the document minted under its previous actor -- usually time.InitialActorID
+// -- to the given actor: in the local changes, in the root and in the
+// presences. Only for a document canReissue accepts.
 //
 // Without it, two clients that fill the same key before attaching push values
 // with identical createdAt, and the server cannot tell the two elements apart.
@@ -309,21 +327,17 @@ func (d *InternalDocument) SetActor(actor time.ActorID) {
 // root, which is what the server builds from them. The document is left
 // untouched when any step fails. It writes nothing in place: the local changes,
 // root, presences and online-client set are all replaced, never mutated, so a
-// DeepCopy sharing the previous ones is unaffected. (SetActor, the fallback,
-// still rewrites the shared changes in place as it always has; no caller deep
-// copies a document that holds local changes.)
-func (d *InternalDocument) setActorWithReissue(actor time.ActorID) (bool, error) {
+// DeepCopy sharing the previous ones is unaffected. (SetActor rewrites the
+// shared changes in place; no caller deep copies a document that holds local
+// changes.)
+func (d *InternalDocument) setActorWithReissue(actor time.ActorID) error {
 	prev := d.changeID.ActorID()
-	if prev == actor || !d.neverSynced() || !d.HasLocalChanges() {
-		d.SetActor(actor)
-		return false, nil
-	}
 
 	changes := make([]*change.Change, 0, len(d.localChanges))
 	for _, c := range d.localChanges {
 		ops, err := converter.ReissueOperations(c.Operations(), prev, actor)
 		if err != nil {
-			return false, err
+			return err
 		}
 		id := c.ID().SetActor(actor)
 		id = id.SetVersionVector(reissueVersionVector(id.VersionVector(), prev, actor))
@@ -336,7 +350,7 @@ func (d *InternalDocument) setActorWithReissue(actor time.ActorID) (bool, error)
 	presences := presence.NewMap()
 	for _, c := range changes {
 		if _, err := c.Execute(root, presences, operations.OpSourceReplay); err != nil {
-			return false, err
+			return err
 		}
 	}
 
@@ -348,7 +362,7 @@ func (d *InternalDocument) setActorWithReissue(actor time.ActorID) (bool, error)
 	d.changeID = changeID.SetVersionVector(
 		reissueVersionVector(changeID.VersionVector(), prev, actor),
 	)
-	return true, nil
+	return nil
 }
 
 // neverSynced reports whether this document has neither sent nor received

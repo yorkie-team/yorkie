@@ -113,8 +113,31 @@ func undoFuzzSnapshot(t *testing.T, d *document.Document) string {
 	return ""
 }
 
+// undoFuzzOwns tells whether c wrote every live character in [from, to).
+func undoFuzzOwns(t *testing.T, c *advClient, from, to int) bool {
+	t.Helper()
+	at := 0
+	for _, n := range textOf(t, c.doc, "t").Nodes() {
+		if n.RemovedAt() != nil {
+			continue
+		}
+		end := at + n.Value().Len()
+		if at < to && from < end && n.ID().CreatedAt().ActorID() != c.id {
+			return false
+		}
+		at = end
+	}
+	return true
+}
+
 // undoFuzzSeed runs one seed and returns "" on convergence, or the failure.
-func undoFuzzSeed(t *testing.T, seed int64, gc bool, insertPct, clients, steps int) string {
+//
+// With disableGC the first client is attached with DisableGC. The model then
+// leaves out what such a client cannot do safely with or without undo: peers
+// collect without waiting for it, so it hears from them before it acts, and
+// they ignore what it does to the text of others, so it deletes only its own,
+// and nobody else removes anything.
+func undoFuzzSeed(t *testing.T, seed int64, gc, disableGC bool, insertPct, clients, steps int) string {
 	t.Helper()
 	rnd := rand.New(rand.NewSource(seed)) //nolint:gosec // seeded so a failing seed reproduces
 	s := newAdvServer()
@@ -128,12 +151,23 @@ func undoFuzzSeed(t *testing.T, seed int64, gc bool, insertPct, clients, steps i
 	}
 	require.NoError(t, s.sync(cs[0], gc))
 	require.NoError(t, cs[0].doc.ClearHistory())
+	if disableGC {
+		attachWithDisableGC(s, cs[0])
+	}
 
 	for step := range steps {
 		c := cs[rnd.Intn(len(cs))]
 		k := rnd.Intn(10)
 		if k < 2 && rnd.Intn(100) >= insertPct {
 			k = 2
+		}
+		if disableGC && !c.noRow && k >= 2 && k < 8 {
+			k = 8 * rnd.Intn(2)
+		}
+		if c.noRow {
+			if err := s.sync(c, gc); err != nil {
+				return fmt.Sprintf("step %d: %v", step, err)
+			}
 		}
 		var err error
 		switch {
@@ -151,6 +185,9 @@ func undoFuzzSeed(t *testing.T, seed int64, gc bool, insertPct, clients, steps i
 			}
 			from := rnd.Intn(l)
 			to := from + 1 + rnd.Intn(min(3, l-from))
+			if c.noRow && !undoFuzzOwns(t, c, from, to) {
+				continue
+			}
 			err = c.doc.Update(func(root *json.Object, p *presence.Presence) error {
 				root.GetText("t").Edit(from, to, "")
 				return nil
@@ -200,7 +237,7 @@ func TestTextUndoFuzzRegressions(t *testing.T) {
 		// An empty identity reverse anchored inside a piece GC purged.
 		{seed: 152, gc: true, insertPct: 0, clients: 3},
 	} {
-		if why := undoFuzzSeed(t, tc.seed, tc.gc, tc.insertPct, tc.clients, 40); why != "" {
+		if why := undoFuzzSeed(t, tc.seed, tc.gc, false, tc.insertPct, tc.clients, 40); why != "" {
 			t.Errorf("seed %d: %s", tc.seed, why)
 		}
 	}
@@ -234,7 +271,7 @@ func TestTextUndoFuzz(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			failed := 0
 			for seed := range int64(seeds) {
-				why := undoFuzzSeed(t, seed, tc.gc, tc.insertPct, tc.clients, 40)
+				why := undoFuzzSeed(t, seed, tc.gc, false, tc.insertPct, tc.clients, 40)
 				if why == "" {
 					continue
 				}
