@@ -366,11 +366,12 @@ receiver puts the piece after that node, or after an earlier piece of the same
 insertion if one comes later, and skips what the undo had not seen. Each later
 piece of the same undo goes after the one before it.
 
-Without such an anchor, as from an older client, a recreated piece is anchored
-before the nearest surviving piece of its insertion after the gap. Anchoring
-before a later piece put the gap after the pieces in between, and a deletion
-that then spanned from the gap to one of them ran from its start to the end of
-the text.
+Without such an anchor, as from an older client, the surviving pieces of the same
+insertion decide. A recreated piece goes right before the one that starts where
+the gap ends, else after the nearest one before the gap, else right before the
+nearest one after it. Anchoring before a piece further on put the gap after the
+pieces in between, and a deletion that then spanned from the gap to one of them
+ran from its start to the end of the text.
 
 Not covered: a dead neighbour whose removal was already reported cannot be
 named, so a replica that still holds it may order it and the recreated piece
@@ -619,10 +620,11 @@ renames the stacked references the same way. It does so after the replay and
 only for operations that ran. A replay can also decline an operation, because
 a peer removed the element it targets: it runs and sends nothing, but keeps a
 reverse on the other stack. A declined operation restored nothing, so nothing
-is renamed to its ticket. Its reverse still names that ticket, so when nothing
-else ran, the document moves its lamport clock one step and the next change
-cannot issue the ticket again. The client sequence does not move, since no
-change was made.
+is renamed to its ticket. Its reverse still names that ticket, so the next change
+must not issue it again. When something else in the entry ran, or it changes
+presence, a change is sent and the clock moves on as usual. Otherwise the
+document moves its lamport clock one step and leaves the client sequence alone,
+since no change was made.
 
 ### Risks and Mitigation
 
