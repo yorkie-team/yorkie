@@ -65,7 +65,7 @@ func deleteRange(t *testing.T, text *crdt.Text, from, to int, at *time.Ticket) {
 // restoreSpans revives spans and asserts the restore itself reported no error.
 func restoreSpans(t *testing.T, text *crdt.Text, spans []*crdt.RestoreSpan, at *time.Ticket) {
 	t.Helper()
-	_, _, _, err := text.Restore(spans, at, nil)
+	_, _, _, _, err := text.Restore(spans, at, nil)
 	assert.NoError(t, err)
 }
 

@@ -92,6 +92,51 @@ func TestTextRestoreKeepsSideOfRemovedNeighbour(t *testing.T) {
 	}
 }
 
+// TestTextRestoreUnderDisableGC: the vector of a client attached with
+// DisableGC names only that client, so it says nothing about which nodes of
+// others the undo had seen. "P" comes back in front of "N", which was typed
+// after it, and not behind it as if "N" were concurrent with the undo.
+func TestTextRestoreUnderDisableGC(t *testing.T) {
+	s, a, b := textPair(t, "L")
+	attachWithDisableGC(s, a)
+	textEdit(t, a, 1, 1, "P")
+	require.NoError(t, s.syncAll(2, false, a, b))
+	textEdit(t, b, 2, 2, "N")
+	require.NoError(t, s.syncAll(2, false, a, b))
+	require.Equal(t, "LPN", textString(t, a))
+
+	textEdit(t, a, 1, 2, "") // "P"
+	require.NoError(t, s.syncAll(2, false, a, b))
+	require.Equal(t, 1, b.doc.GarbageCollect(b.doc.VersionVector()))
+
+	require.NoError(t, a.doc.Undo())
+	require.NoError(t, s.syncAll(2, false, a, b))
+	require.Equal(t, "LPN", textString(t, a))
+	require.Equal(t, "LPN", textString(t, b))
+}
+
+// TestTextRestoreUnderDisableGCSkipsLaterInsert: a node that is not older than
+// the undo by the clock cannot have been seen by it, whatever the vector says.
+// "N" was typed after "L" while the undo was under way, and goes in front of
+// "P" where "P" is still held, so it does where "P" was purged.
+func TestTextRestoreUnderDisableGCSkipsLaterInsert(t *testing.T) {
+	s, a, b := textPair(t, "L")
+	attachWithDisableGC(s, a)
+	textEdit(t, a, 1, 1, "P")
+	textEdit(t, a, 1, 2, "") // "P"
+	require.NoError(t, s.syncAll(2, false, a, b))
+	require.Equal(t, 1, b.doc.GarbageCollect(b.doc.VersionVector()))
+
+	require.NoError(t, a.doc.Undo())
+	for range 5 { // moves b's clock past the undo
+		textEdit(t, b, 0, 0, "x")
+	}
+	textEdit(t, b, 6, 6, "N")
+	require.NoError(t, s.syncAll(2, false, b, a))
+	require.Equal(t, "xxxxxLNP", textString(t, a))
+	require.Equal(t, "xxxxxLNP", textString(t, b))
+}
+
 // TestTextRestoreOfPiecesIsNotQuadratic: a peer that purged an insertion of
 // many pieces recreates them one by one. Each one used to walk the same dead
 // nodes behind the run, so applying the undo cost pieces x dead nodes, about

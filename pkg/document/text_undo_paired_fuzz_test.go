@@ -31,6 +31,8 @@ import (
 //
 //	TP_SEEDS=4000 TP_CLIENTS=3 TP_STEPS=80 TP_INS=100 \
 //	  go test -tags rgafuzz ./pkg/document/ -run 'TestTextUndoPaired$' -v
+//
+// TP_DISABLEGC=1 attaches the first client with DisableGC.
 func TestTextUndoPaired(t *testing.T) {
 	env := func(key string, def int) int {
 		if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
@@ -40,12 +42,13 @@ func TestTextUndoPaired(t *testing.T) {
 	}
 	seeds, start := env("TP_SEEDS", 1000), env("TP_START", 0)
 	clients, steps, ins := env("TP_CLIENTS", 3), env("TP_STEPS", 40), env("TP_INS", 100)
+	disableGC := os.Getenv("TP_DISABLEGC") != ""
 	verbose := os.Getenv("TP_V") != ""
 
 	onlyGC, onlyControl, both := 0, 0, 0
 	for seed := int64(start); seed < int64(start+seeds); seed++ {
-		off := undoFuzzSeed(t, seed, false, ins, clients, steps)
-		on := undoFuzzSeed(t, seed, true, ins, clients, steps)
+		off := undoFuzzSeed(t, seed, false, disableGC, ins, clients, steps)
+		on := undoFuzzSeed(t, seed, true, disableGC, ins, clients, steps)
 		switch {
 		case off == "" && on != "":
 			onlyGC++

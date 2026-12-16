@@ -366,12 +366,22 @@ receiver puts the piece after that node, or after an earlier piece of the same
 insertion if one comes later, and skips what the undo had not seen. Each later
 piece of the same undo goes after the one before it.
 
+What the undo had seen is read from its version vector. A client attached with
+`DisableGC` sends a vector that names only itself, whatever it has seen, so for
+such a vector the clock decides: a node counts as unseen only if its lamport is
+not below the undo's. Everything the client saw is below it. A node typed
+concurrently can be below it too, and the piece then lands on the wrong side of
+it. That includes the undo of a client with GC that has not heard from anyone
+yet, whose vector looks the same.
+
 Without such an anchor, as from an older client, the surviving pieces of the same
 insertion decide. A recreated piece goes right before the one that starts where
 the gap ends, else after the nearest one before the gap, else right before the
 nearest one after it. Anchoring before a piece further on put the gap after the
 pieces in between, and a deletion that then spanned from the gap to one of them
-ran from its start to the end of the text.
+ran from its start to the end of the text. When no piece of the insertion
+survives, the piece goes after the node at the operation's `from`, or at the
+head if that is gone too.
 
 Not covered: a dead neighbour whose removal was already reported cannot be
 named, so a replica that still holds it may order it and the recreated piece

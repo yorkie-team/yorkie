@@ -24,16 +24,20 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 )
 
+// attachWithDisableGC attaches c again with DisableGC. That drops its row.
+func attachWithDisableGC(s *advServer, c *advClient) {
+	c.noRow = true
+	c.doc.SetDisableGC(true)
+	delete(s.rows, c.id.String())
+}
+
 // TestUndoWithDisableGCAvoidsCollectedSlot: the server keeps no row for a
 // client attached with DisableGC, so the peers collect "x" without waiting for
 // that client, and its own vector never says that it has seen the removal. Its
 // undo must still not name "x".
 func TestUndoWithDisableGCAvoidsCollectedSlot(t *testing.T) {
 	srv, a, b, c := prTrio(t, func(r *json.Object) { r.SetNewArray("arr").AddString("w", "x", "y", "z") })
-	// a attaches again with DisableGC. That drops its row.
-	a.noRow = true
-	a.doc.SetDisableGC(true)
-	delete(srv.rows, a.id.String())
+	attachWithDisableGC(srv, a)
 
 	prUpdate(t, a, func(arr *json.Array) { arr.Delete(2) })
 	prUpdate(t, a, func(arr *json.Array) { arr.MoveAfterByIndex(2, 1) })

@@ -41,7 +41,7 @@ func TestTextUndoRecreatePlacement(t *testing.T) {
 		{seed: 763, why: "issuer anchor"},
 		{seed: 942, why: "issuer anchor"},
 	} {
-		if why := undoFuzzSeed(t, tc.seed, true, 100, 3, 40); why != "" {
+		if why := undoFuzzSeed(t, tc.seed, true, false, 100, 3, 40); why != "" {
 			t.Errorf("seed %d (%s): %s", tc.seed, tc.why, why)
 		}
 	}

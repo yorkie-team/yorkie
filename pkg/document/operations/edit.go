@@ -24,7 +24,6 @@ import (
 	"unicode/utf16"
 
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
-	"github.com/yorkie-team/yorkie/pkg/document/resource"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
@@ -332,7 +331,7 @@ func (e *Edit) executeRestore(
 
 	// 2. Revive the content the reversed edit removed (by identity).
 	if len(toRestore) > 0 {
-		untombstoned, recreated, stillTombstoned, err := obj.RestoreInView(
+		untombstoned, recreated, stillTombstoned, diff, err := obj.RestoreInView(
 			toRestore, e.executedAt, from, to, versionVector)
 		if err != nil {
 			return ExecutionResult{}, err
@@ -351,7 +350,6 @@ func (e *Edit) executeRestore(
 			root.RegisterGCPair(pair)
 		}
 
-		var diff resource.DataSize
 		for _, node := range untombstoned {
 			root.UnregisterGCPair(crdt.GCPair{Parent: obj.RGATreeSplit(), Child: node})
 			diff.Add(node.DataSize())

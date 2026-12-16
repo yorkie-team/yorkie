@@ -469,13 +469,15 @@ func (t *Text) Edit(
 }
 
 // Restore revives the characters described by spans under their original
-// identities. Returns (untombstoned, recreated, stillTombstoned); see
+// identities. Returns (untombstoned, recreated, stillTombstoned, diff); see
 // RGATreeSplit.restore.
 func (t *Text) Restore(
 	spans []*RestoreSpan,
 	executedAt *time.Ticket,
 	from *RGATreeSplitNodePos,
-) (untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, err error) {
+) (
+	untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, diff resource.DataSize, err error,
+) {
 	return t.RestoreInView(spans, executedAt, from, nil, nil)
 }
 
@@ -487,7 +489,9 @@ func (t *Text) RestoreInView(
 	executedAt *time.Ticket,
 	from, to *RGATreeSplitNodePos,
 	vector time.VersionVector,
-) (untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, err error) {
+) (
+	untombstoned, recreated []*RGATreeSplitNode[*TextValue], stillTombstoned []GCPair, diff resource.DataSize, err error,
+) {
 	internal := make([]restoreSpanValue[*TextValue], 0, len(spans))
 	for _, s := range spans {
 		attrs := NewRHT()
