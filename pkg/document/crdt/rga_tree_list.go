@@ -207,9 +207,10 @@ type RGATreeList struct {
 	nodeMapByCreatedAt    map[string]*RGATreeListNode
 	elementMapByCreatedAt map[string]*ElementEntry
 
-	// pendingOwners carries the owner createdAt of dead slots appended by
-	// AddOwnedDeadPosition until LinkDeadSlots resolves them. Nil otherwise.
-	pendingOwners map[*RGATreeListNode]*time.Ticket
+	// pendingOwners carries the owner, in the list being copied, of dead slots
+	// appended by AddOwnedDeadPosition until LinkDeadSlots resolves them. Nil
+	// otherwise.
+	pendingOwners map[*RGATreeListNode]*ElementEntry
 }
 
 // NewRGATreeList creates a new instance of RGATreeList.
@@ -279,17 +280,17 @@ func (a *RGATreeList) AddDeadPosition(posCreatedAt, removedAt *time.Ticket) {
 	a.AddOwnedDeadPosition(posCreatedAt, removedAt, nil)
 }
 
-// AddOwnedDeadPosition appends a dead position node that belongs to the
-// element of the given creation time, when it is known (DeepCopy). The owner
-// may be appended later; LinkDeadSlots resolves it.
-func (a *RGATreeList) AddOwnedDeadPosition(posCreatedAt, removedAt, ownerCreatedAt *time.Ticket) {
+// AddOwnedDeadPosition appends a dead position node that belongs to the given
+// entry of the list being copied, when it is known (DeepCopy). The copy of the
+// owner may be appended later; LinkDeadSlots resolves it.
+func (a *RGATreeList) AddOwnedDeadPosition(posCreatedAt, removedAt *time.Ticket, owner *ElementEntry) {
 	node := newBarePositionNode(posCreatedAt)
 	node.removedAt = removedAt
-	if ownerCreatedAt != nil {
+	if owner != nil {
 		if a.pendingOwners == nil {
-			a.pendingOwners = make(map[*RGATreeListNode]*time.Ticket)
+			a.pendingOwners = make(map[*RGATreeListNode]*ElementEntry)
 		}
-		a.pendingOwners[node] = ownerCreatedAt
+		a.pendingOwners[node] = owner
 	}
 	prevNode := a.last
 	insertNodeAfter(prevNode, node)
@@ -311,6 +312,7 @@ func (a *RGATreeList) AddOwnedDeadPosition(posCreatedAt, removedAt, ownerCreated
 // it for each of them and no chain is walked twice: linking is linear in the
 // number of slots, and iterative so a long chain does not deepen the stack.
 func (a *RGATreeList) LinkDeadSlots() {
+	a.copyPendingOwners()
 	resolved := make(map[*RGATreeListNode]*ElementEntry)
 	var path []*RGATreeListNode
 	for node := a.dummyHead.next; node != nil; node = node.next {
@@ -325,6 +327,24 @@ func (a *RGATreeList) LinkDeadSlots() {
 		}
 	}
 	a.pendingOwners = nil
+}
+
+// copyPendingOwners replaces each pending owner with its counterpart in this
+// list. An owner can be collected before the slots it left, and then has none.
+// Its slots still tell each other which moves killed them
+// (HistoryContext.slotCovered), so they share one copy of the old entry.
+func (a *RGATreeList) copyPendingOwners() {
+	purged := make(map[*ElementEntry]*ElementEntry)
+	for node, owner := range a.pendingOwners {
+		entry, ok := a.elementMapByCreatedAt[owner.elem.CreatedAt().Key()]
+		if !ok {
+			if entry, ok = purged[owner]; !ok {
+				entry = &ElementEntry{elem: owner.elem, positionNode: owner.positionNode}
+				purged[owner] = entry
+			}
+		}
+		a.pendingOwners[node] = entry
+	}
 }
 
 // resolveDeadSlotOwner follows the removedAt chain from the given slot until a
@@ -370,8 +390,8 @@ func (a *RGATreeList) deadSlotOwnerHint(node *RGATreeListNode) (entry *ElementEn
 	if node.owner != nil {
 		return node.owner, true
 	}
-	if key, ok := a.pendingOwners[node]; ok {
-		return a.elementMapByCreatedAt[key.Key()], true
+	if owner, ok := a.pendingOwners[node]; ok {
+		return owner, true
 	}
 	if entry, ok := a.elementMapByCreatedAt[node.createdAt.Key()]; ok {
 		return entry, true

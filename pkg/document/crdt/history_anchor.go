@@ -17,8 +17,6 @@
 package crdt
 
 import (
-	"maps"
-
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
 
@@ -36,11 +34,15 @@ import (
 //     An insert after a slot lands right behind it, in front of what earlier
 //     inserts after the same slot placed, so the anchor's place is now in
 //     front of the newest one.
-//   - For every other unnameable slot that resolution walked back over, the
-//     same placed slot, unless the slot already has a record. Those slots
-//     stand in front of the anchor, so their places are in front of what the
-//     replay placed for it, even though it now stands in front of them; an
-//     older record names a slot that stands in front of this one already.
+//
+// The named slot can be one that is gone or unnameable itself. Then it has a
+// record of its own, and the place is found by following the records. That is
+// what keeps the order of such slots: when one of them gets a newer record,
+// everything recorded in front of it moves along. So the unnameable slots a
+// replay walked back over are recorded one in front of the other, and a purged
+// slot in front of the purged ones behind it. The records never form a cycle: a
+// new one names a slot that has no record, or one recorded by the same replay
+// or collection.
 //
 // Keys are ticket keys, which are unique across a document, so one map serves
 // every array. See RGATreeList.ResolveHistoryAnchor.
@@ -57,7 +59,9 @@ type HistoryContext struct {
 	// collected: one the vector this replica last sent covers. A removal it
 	// does not cover cannot be in any minVV yet, because minVV includes this
 	// replica's row, and that row only advances with a pack that also carries
-	// everything this replica produced before it. Nil means nothing is.
+	// everything this replica produced before it. A document attached with
+	// DisableGC has no such row, so there every removal made by someone else is
+	// covered. Nil means nothing is.
 	Covered func(removedAt *time.Ticket) bool
 
 	// underCovered holds every element below a container whose removal is
@@ -101,46 +105,87 @@ func (r *Root) HistoryContext() *HistoryContext {
 	return r.historyCtx
 }
 
-// SetPurgeObserver installs, or with nil removes, a function GarbageCollect
-// calls for every RGATreeList slot it purges, with the slot's position
-// identity and the identity of the slot that followed it (nil at the tail).
-func (r *Root) SetPurgeObserver(fn func(slot, next *time.Ticket)) {
-	r.purgeObserver = fn
-}
-
-// observeElementPurge reports the slot of a removed element about to be
-// purged from an Array.
-func (r *Root) observeElementPurge(parent Container, elem Element) {
-	if r.purgeObserver == nil {
-		return
-	}
-	arr, ok := parent.(*Array)
-	if !ok {
-		return
-	}
-	entry, ok := arr.elements.elementMapByCreatedAt[elem.CreatedAt().Key()]
-	if !ok || entry.elem != elem {
-		return
-	}
-	r.observeSlotPurge(entry.positionNode)
-}
-
-// observeNodePurge reports a dead position slot about to be purged.
-func (r *Root) observeNodePurge(child GCChild) {
-	if r.purgeObserver == nil {
-		return
-	}
-	if node, ok := child.(*RGATreeListNode); ok {
-		r.observeSlotPurge(node)
+// RecordPurges makes GarbageCollect add a forwarding record for every
+// RGATreeList slot it purges. Nil stops it.
+func (r *Root) RecordPurges(forward SlotForwarding) {
+	r.purges = nil
+	if forward != nil {
+		r.purges = &purgeRecorder{forward: forward, front: make(map[*RGATreeListNode]*time.Ticket)}
 	}
 }
 
-func (r *Root) observeSlotPurge(node *RGATreeListNode) {
-	var next *time.Ticket
-	if node.next != nil {
-		next = node.next.createdAt
+// purgeRecorder records where the slots one collection purges stood.
+type purgeRecorder struct {
+	forward SlotForwarding
+
+	// front holds, for a slot that is still linked, the first of the slots
+	// purged in front of it. A collection purges in no particular order, so a
+	// slot is recorded in front of the ones that followed it and are gone
+	// already. The dummy head stands for the tail.
+	front map[*RGATreeListNode]*time.Ticket
+}
+
+// recordElement records the slot of a removed element about to be purged.
+func (p *purgeRecorder) recordElement(parent Container, elem Element) {
+	if p == nil {
+		return
 	}
-	r.purgeObserver(node.createdAt, next)
+	if arr, ok := parent.(*Array); ok {
+		if entry, ok := arr.elements.elementMapByCreatedAt[elem.CreatedAt().Key()]; ok && entry.elem == elem {
+			p.record(arr.elements, entry.positionNode)
+		}
+	}
+}
+
+// recordNode records a dead position slot about to be purged.
+func (p *purgeRecorder) recordNode(parent GCParent, child GCChild) {
+	if p == nil {
+		return
+	}
+	if list, ok := parent.(*RGATreeList); ok {
+		if node, ok := child.(*RGATreeListNode); ok {
+			p.record(list, node)
+		}
+	}
+}
+
+func (p *purgeRecorder) record(list *RGATreeList, slot *RGATreeListNode) {
+	key := slot.createdAt.Key()
+	// A record a replay left is more precise: it names the newest slot placed
+	// at this anchor, which is where the anchor's place now ends.
+	if _, ok := p.forward[key]; ok {
+		return
+	}
+
+	// A replay places a slot in front of the dead ones it stands for, so a
+	// recorded slot that follows this one belongs in front of it. Skip those.
+	// The one this slot was placed for has nothing in front of it any more.
+	next := slot.next
+	for ; next != nil; next = next.next {
+		placed, ok := p.forward[next.createdAt.Key()]
+		if !ok {
+			break
+		}
+		if placed != nil && placed.Key() == key {
+			delete(p.forward, next.createdAt.Key())
+		}
+	}
+
+	end := list.dummyHead
+	p.forward[key] = nil
+	if next != nil {
+		end = next
+		p.forward[key] = next.createdAt
+	}
+	if first, ok := p.front[end]; ok {
+		p.forward[key] = first
+	}
+
+	p.front[end] = slot.createdAt
+	if first, ok := p.front[slot]; ok {
+		p.front[end] = first
+		delete(p.front, slot)
+	}
 }
 
 // RemovedInReplay reports whether an undo or redo replay must not name elem:
@@ -314,45 +359,66 @@ func (a *RGATreeList) ResolveHistoryAnchor(
 }
 
 // RecordHistoryPlacement records that a replay resolved anchor and placed the
-// slot placed for it, so the anchor's place is now in front of that slot, and
-// so is the place of every slot the resolution walked back over that has no
-// record yet. Without the latter, a later replay anchored on one of those
-// slots walks back onto placed and lands behind it, although its anchor
-// stands in front of this one. See SlotForwarding.
+// slot placed for it, so the anchor's place is now in front of that slot. Every
+// slot the resolution walked back over that has no record yet is recorded in
+// front of the one behind it, the last one in front of the anchor. Without
+// that, a later replay anchored on one of those slots walks back onto placed
+// and lands behind it, although its anchor stands in front of this one. See
+// SlotForwarding.
 func (c *HistoryContext) RecordHistoryPlacement(anchor, placed *time.Ticket) {
 	if c == nil || c.Forward == nil {
 		return
 	}
 	c.Forward[anchor.Key()] = placed
+	behind := anchor
 	for _, slot := range c.passed {
 		if _, ok := c.Forward[slot.Key()]; !ok {
-			c.Forward[slot.Key()] = placed
+			c.Forward[slot.Key()] = behind
+			behind = slot
 		}
 	}
 	c.passed = nil
 }
 
 // forwardedPlace returns the node a forwarded anchor's place now follows, or
-// nil when there is no forwarding record for it.
+// nil when there is no forwarding record for it. A slot that is still linked
+// but has a record is followed too: what a replay placed for it stands in front
+// of it, and so does the place of everything recorded in front of it.
 func (a *RGATreeList) forwardedPlace(slot *time.Ticket, forward SlotForwarding) *RGATreeListNode {
-	if forward == nil {
+	next, ok := forward.follow(slot.Key(), nil)
+	if !ok {
 		return nil
 	}
-	key := slot.Key()
-	for range len(forward) + 1 {
-		next, ok := forward[key]
-		if !ok {
-			return nil
-		}
-		if next == nil {
-			return a.last
-		}
-		if n, ok := a.nodeMapByCreatedAt[next.Key()]; ok {
-			return n.prev
-		}
-		key = next.Key()
+	if next == nil {
+		return a.last
+	}
+	if n, ok := a.nodeMapByCreatedAt[next.Key()]; ok {
+		return n.prev
 	}
 	return nil
+}
+
+// follow returns the slot the records lead to from the slot of the given key:
+// the first that has no record or that keep holds, or nil for the tail. ok is
+// false when the given slot has no record.
+func (f SlotForwarding) follow(key string, keep map[string]struct{}) (next *time.Ticket, ok bool) {
+	if next, ok = f[key]; !ok {
+		return nil, false
+	}
+	for range len(f) {
+		if next == nil {
+			break
+		}
+		if _, kept := keep[next.Key()]; kept {
+			break
+		}
+		following, recorded := f[next.Key()]
+		if !recorded {
+			break
+		}
+		next = following
+	}
+	return next, true
 }
 
 // ResolveHistoryAnchor is RGATreeList.ResolveHistoryAnchor for this array.
@@ -371,34 +437,18 @@ func (a *Array) HoldsElement(createdAt *time.Ticket) bool {
 	return ok
 }
 
-// Compress rewrites every record a key in keep names so it points straight at
-// the end of its chain, and drops every other record. It runs right after a
-// collection, while the records that collection added are still present.
-// The end of a chain is the first successor that is not itself forwarded (a
-// slot still present) or nil (the tail): the same place the chain resolves
-// to, since nothing can sit between two slots that were adjacent at purge
-// time except what was inserted in front of both.
+// Compress drops every record whose key is not in keep, and points the others
+// past the dropped ones. It stops at the next record in keep rather than at the
+// end, so that the ones that stay still move along with each other.
 func (f SlotForwarding) Compress(keep map[string]struct{}) {
-	ends := make(map[string]*time.Ticket, len(keep))
 	for key := range keep {
-		next, ok := f[key]
-		if !ok {
-			continue
+		if next, ok := f.follow(key, keep); ok {
+			f[key] = next
 		}
-		for range len(f) {
-			if next == nil {
-				break
-			}
-			n, ok := f[next.Key()]
-			if !ok {
-				break
-			}
-			next = n
-		}
-		ends[key] = next
 	}
 	for key := range f {
-		delete(f, key)
+		if _, ok := keep[key]; !ok {
+			delete(f, key)
+		}
 	}
-	maps.Copy(f, ends)
 }

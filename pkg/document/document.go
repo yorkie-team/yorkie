@@ -517,6 +517,7 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	// document directly rather than through the exported ActorID.
 	actorID := d.doc.ActorID().String()
 	ctx := change.NewContext(d.doc.changeID, "", d.cloneRoot)
+	renewed := make(map[operations.Operation]*time.Ticket)
 	for _, entry := range entries {
 		if entry.Op == nil {
 			// Presence entries carry the values undoing (or redoing) the
@@ -547,8 +548,12 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 		ticket := ctx.IssueTimeTicket()
 		entry.Op.SetExecutedAt(ticket)
 
-		if err := d.prepareReplayOp(ctx, entry.Op, ticket); err != nil {
+		prev, err := d.prepareReplayOp(ctx, entry.Op, ticket)
+		if err != nil {
 			return err
+		}
+		if prev != nil {
+			renewed[entry.Op] = prev
 		}
 
 		ctx.Push(entry.Op)
@@ -565,7 +570,7 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 		return err
 	}
 
-	c = d.settleReplay(c, result)
+	c = d.settleReplay(c, result, renewed)
 
 	var reverse []HistoryOperation
 	for _, op := range result.ReverseOps {
@@ -584,7 +589,7 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 			d.history.PushUndo(reverse)
 		}
 	}
-	d.history.dropUnnamedForward()
+	d.history.PruneForward()
 
 	// NOTE(chacha912): An undo or redo with no operation that ran and no
 	// presence change is not propagated. The test is whether an operation
@@ -594,6 +599,13 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 	// deletion still holds -- and the other replicas need that cancel, or the
 	// text stays removed there once that other deletion is undone.
 	if len(result.Executed) == 0 && c.PresenceChange() == nil {
+		// A declined Add or ArraySet leaves a reverse that names the ticket
+		// its value would have had. No element holds it, so the reverse does
+		// nothing when it is replayed. Keep it that way: the next change must
+		// not give the same ticket to another element.
+		if len(result.ReverseOps) > 0 {
+			d.doc.changeID = d.doc.changeID.AdvanceLamport()
+		}
 		return nil
 	}
 
@@ -604,12 +616,14 @@ func (d *Document) executeUndoRedo(isUndo bool) (err error) {
 
 // prepareReplayOp readies a history operation for replay at the given ticket:
 // it drops split links from restored values and re-identifies what the replay
-// would otherwise restore under an identity that is already taken.
+// would otherwise restore under an identity that is already taken. It returns
+// the identity stacked operations still use for a value that got a new one, or
+// nil. settleReplay renames it once the operation has run.
 func (d *Document) prepareReplayOp(
 	ctx *change.Context,
 	op operations.Operation,
 	ticket *time.Ticket,
-) error {
+) (*time.Ticket, error) {
 	// A Set/Add/ArraySet reverse carries a DeepCopy of the value it
 	// restores, and that copy keeps the split-sibling links of the tree it
 	// was taken from. Every other replica decodes this same operation
@@ -633,27 +647,23 @@ func (d *Document) prepareReplayOp(
 	// createdAt here rather than keeping its original one, or the
 	// restored (live) element and its own tombstone would collide under
 	// the same identity in the array's internal index -- letting a
-	// later GC pass purge the live element by mistake. Any other
-	// stacked operation that still references the old createdAt (as its
-	// own createdAt, or as a prevCreatedAt) is updated to the new one so
-	// it doesn't end up targeting a stale identity. A TreeEdit reverse
+	// later GC pass purge the live element by mistake. A TreeEdit reverse
 	// that re-inserts a copy of removed nodes has the same problem in the
 	// tree's own id space and is re-identified the same way, below
 	// (document.ts:2088-2110).
 	if addOp, ok := op.(*operations.Add); ok {
 		prev := addOp.Value().CreatedAt()
 		renewElement(addOp.Value(), ticket)
-		d.history.ReconcileCreatedAt(prev, ticket)
+		return prev, nil
 	} else if setOp, ok := op.(*operations.ArraySet); ok {
-		prev := setOp.CreatedAt()
 		renewElement(setOp.Value(), ticket)
-		d.history.ReconcileCreatedAt(prev, ticket)
+		return setOp.CreatedAt(), nil
 	} else if treeOp, ok := op.(*operations.TreeEdit); ok {
 		// A reverse that re-inserts a copy of removed nodes carries their
 		// original ids; inserting them again would leave two nodes under
 		// one id. Restore-mode reverses revive by identity and keep theirs.
 		if err := treeOp.ReissueContentIDs(ctx.IssueTimeTicket); err != nil {
-			return err
+			return nil, err
 		}
 
 		// A split reverse -- the undo of a merge, or the redo of a split --
@@ -684,7 +694,7 @@ func (d *Document) prepareReplayOp(
 		}
 	}
 
-	return nil
+	return nil, nil
 }
 
 // renewElement makes the copy an undo or redo restores into an Array the new
@@ -706,8 +716,8 @@ func renewElement(elem crdt.Element, createdAt *time.Ticket) {
 // first and rewrites each anchor it resolves on the operation itself, so the
 // root names the same slots without resolving them again.
 func (d *Document) installHistoryContext() func() {
-	covered := d.sentCovers
-	if d.sentVector.Load() == nil {
+	covered := d.mayBeCollected
+	if d.sentVector.Load() == nil && !d.doc.disableGC {
 		covered = nil
 	}
 	d.cloneRoot.SetHistoryContext(&crdt.HistoryContext{Forward: d.history.Forward(), Covered: covered})
@@ -718,13 +728,23 @@ func (d *Document) installHistoryContext() func() {
 	}
 }
 
-// settleReplay reconciles stacked anchors with the slots the replayed
-// ArraySets used and returns the change to propagate. Only what ran is
-// propagated: an operation the replay skipped or declined names something
-// this replica has seen removed, and a peer that collected it could not apply
-// it. A declined ArraySet never reaches Executed, so it reconciles nothing.
-func (d *Document) settleReplay(c *change.Change, result change.ExecutionResult) *change.Change {
+// settleReplay updates the stacked operations to what the replay did and
+// returns the change to propagate. An element the replay restored has a new
+// identity, and any stacked operation that names the old one, as its target or
+// as its anchor, is renamed to it. Both follow only what ran: an operation the
+// replay skipped or declined restored nothing, so renaming to its ticket would
+// cut the stacked operations off from the place they name. It is not propagated
+// either: it names something this replica has seen removed, and a peer that
+// collected it could not apply it.
+func (d *Document) settleReplay(
+	c *change.Change,
+	result change.ExecutionResult,
+	renewed map[operations.Operation]*time.Ticket,
+) *change.Change {
 	for _, op := range result.Executed {
+		if prev, ok := renewed[op]; ok {
+			d.history.ReconcileCreatedAt(prev, op.ExecutedAt())
+		}
 		if set, ok := op.(*operations.ArraySet); ok {
 			d.reconcileSetAnchor(set)
 		}
@@ -735,9 +755,16 @@ func (d *Document) settleReplay(c *change.Change, result change.ExecutionResult)
 	return c
 }
 
-// sentCovers reports whether the vector of the last pack this document built
-// covers the given removal.
-func (d *Document) sentCovers(removedAt *time.Ticket) bool {
+// mayBeCollected reports whether a peer may already have collected the given
+// removal: one that the vector of the last pack this document built covers.
+//
+// A document attached with DisableGC has no row on the server, so minVV does
+// not wait for it, and its vector names no other actor. A peer may have
+// collected any removal such a document received.
+func (d *Document) mayBeCollected(removedAt *time.Ticket) bool {
+	if d.doc.disableGC && removedAt.ActorID() != d.doc.ActorID() {
+		return true
+	}
 	vector := d.sentVector.Load()
 	return vector != nil && vector.EqualToOrAfter(removedAt)
 }
@@ -1410,11 +1437,11 @@ func (d *Document) garbageCollect(vector time.VersionVector) int {
 	// place again. Nothing needs recording while the stacks are empty.
 	record := !d.history.IsEmpty()
 	if record {
-		d.doc.root.SetPurgeObserver(d.history.RecordPurge)
+		d.doc.root.RecordPurges(d.history.Forward())
 	}
 	n, err := d.doc.GarbageCollect(vector)
 	if record {
-		d.doc.root.SetPurgeObserver(nil)
+		d.doc.root.RecordPurges(nil)
 		d.history.PruneForward()
 	}
 	if err != nil {

@@ -41,6 +41,10 @@ type actorQueue struct {
 	a    *advClient // the document that changes its actor
 	b, c *advClient // peers; their actors sort around a's
 	next time.ActorID
+
+	// sharedDeletions is set when two replicas may delete the same Text run.
+	// Such a run is never collected, so converge does not require that.
+	sharedDeletions bool
 }
 
 // newActorQueue syncs a document of an array, a text and an object to a, b and
@@ -105,6 +109,9 @@ func (q *actorQueue) converge() string {
 	want := reader.doc.Marshal()
 	for _, c := range []*advClient{q.a, q.b, q.c} {
 		require.Equal(q.t, want, c.doc.Marshal())
+		if !q.sharedDeletions {
+			require.Zero(q.t, c.doc.GarbageLen())
+		}
 	}
 	return want
 }
@@ -306,6 +313,7 @@ func TestSetActorQueueFuzz(t *testing.T) {
 			for seed := range int64(200) {
 				rnd := rand.New(rand.NewSource(seed)) //nolint:gosec
 				q := newActorQueue(t, seed%2 == 0)
+				q.sharedDeletions = name == "text"
 				up := func(c *advClient) {
 					q.edit(c, func(r *json.Object) {
 						for range 1 + rnd.Intn(3) {

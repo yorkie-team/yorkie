@@ -115,61 +115,28 @@ func (h *History) PopRedo() []HistoryOperation {
 // operations named.
 func (h *History) ClearUndo() {
 	h.undoStack = nil
-	h.dropUnnamedForward()
+	h.PruneForward()
 }
 
 // ClearRedo empties the redo stack and drops the forwarding records only its
 // operations named.
 func (h *History) ClearRedo() {
 	h.redoStack = nil
-	h.dropUnnamedForward()
+	h.PruneForward()
 }
 
-// RecordPurge records the slot that followed a purged slot (nil at the tail).
-// Document installs it as the root's purge observer while the history holds
-// anything a purge could strand.
-func (h *History) RecordPurge(slot, next *time.Ticket) {
-	if h.forward == nil {
-		h.forward = make(crdt.SlotForwarding)
-	}
-	// A record a replay left is more precise: it names the newest slot placed
-	// at this anchor, which is where the anchor's place now ends.
-	if _, ok := h.forward[slot.Key()]; ok {
-		return
-	}
-	h.forward[slot.Key()] = next
-}
-
-// PruneForward drops every forwarding record no stacked anchor names, after
-// pointing the ones that stay at the end of their chains. Run after each
-// collection, it keeps the records bounded by the anchors the stacks hold,
-// not by how many slots were ever purged.
+// PruneForward drops every forwarding record no stacked anchor names and points
+// the ones that stay past the dropped ones. It runs whenever a collection adds
+// records and whenever the stacks lose operations -- after a replay and when a
+// stack is cleared -- so the records are bounded by the anchors the stacks
+// hold, not by how many slots were ever purged. A record no stacked anchor
+// names is never needed again: an anchor pushed later names a slot the document
+// holds at that point.
 func (h *History) PruneForward() {
 	if len(h.forward) == 0 {
 		return
 	}
 	h.forward.Compress(h.namedAnchors())
-	if len(h.forward) == 0 {
-		h.forward = nil
-	}
-}
-
-// dropUnnamedForward drops every forwarding record no stacked anchor names,
-// leaving the others as they are. It runs whenever the stacks lose
-// operations -- after a replay and when a stack is cleared -- so records do
-// not pile up between collections, or without any. A record no stacked
-// anchor names is never needed again: an anchor pushed later names a slot
-// the document holds at that point.
-func (h *History) dropUnnamedForward() {
-	if len(h.forward) == 0 {
-		return
-	}
-	keep := h.namedAnchors()
-	for key := range h.forward {
-		if _, ok := keep[key]; !ok {
-			delete(h.forward, key)
-		}
-	}
 	if len(h.forward) == 0 {
 		h.forward = nil
 	}

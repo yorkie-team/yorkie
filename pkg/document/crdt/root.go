@@ -135,10 +135,10 @@ type Root struct {
 	// a restored copy takes the element's elementMap slot over.
 	sizeInGC map[Element]resource.DataSize
 
-	// historyCtx and purgeObserver serve undo and redo replays of a local
-	// document; see history_anchor.go. Both are nil on every other root.
-	historyCtx    *HistoryContext
-	purgeObserver func(slot, next *time.Ticket)
+	// historyCtx and purges serve undo and redo replays of a local document;
+	// see history_anchor.go. Both are nil on every other root.
+	historyCtx *HistoryContext
+	purges     *purgeRecorder
 }
 
 // NewRoot creates a new instance of Root.
@@ -672,7 +672,7 @@ func (r *Root) collect(vector time.VersionVector) (int, int, error) {
 			}
 		}
 
-		r.observeElementPurge(pair.parent, pair.elem)
+		r.purges.recordElement(pair.parent, pair.elem)
 		if err := pair.parent.Purge(pair.elem); err != nil {
 			return 0, 0, err
 		}
@@ -720,7 +720,7 @@ func (r *Root) collect(vector time.VersionVector) (int, int, error) {
 			}
 		}
 
-		r.observeNodePurge(pair.Child)
+		r.purges.recordNode(pair.Parent, pair.Child)
 		if err := pair.Parent.Purge(pair.Child); err != nil {
 			return 0, 0, err
 		}

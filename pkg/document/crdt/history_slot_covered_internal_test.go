@@ -68,3 +68,50 @@ func TestHistorySlotCoveredByAnyNewerMove(t *testing.T) {
 	assert.True(t, rewritten)
 	assert.Equal(t, tB.Key(), resolved.Key())
 }
+
+// TestHistorySlotCoveredAfterOwnerPurged: the element can be collected before
+// the slots it left. A copy of the list must judge those slots as the original
+// does, and so must a copy of the copy.
+func TestHistorySlotCoveredAfterOwnerPurged(t *testing.T) {
+	actor := func(b byte) time.ActorID { return time.ActorID{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, b} }
+	tA := time.NewTicket(1, 1, actor(1))
+	tB := time.NewTicket(1, 2, actor(1))
+	m4 := time.NewTicket(4, 1, actor(2))
+	m5 := time.NewTicket(5, 1, actor(3))
+	m6 := time.NewTicket(6, 1, actor(4))
+	removal := time.NewTicket(2, 1, actor(5))
+
+	list := NewRGATreeList()
+	for _, tk := range []*time.Ticket{tA, tB} {
+		p, err := NewPrimitive(tk.Key(), tk)
+		require.NoError(t, err)
+		require.NoError(t, list.Add(p))
+	}
+	for _, move := range []*time.Ticket{m5, m6, m4} {
+		_, _, err := list.MoveAfter(tB, tA, move)
+		require.NoError(t, err)
+	}
+	node, err := list.DeleteByCreatedAt(tA, removal)
+	require.NoError(t, err)
+	require.NoError(t, list.purge(node.Element()))
+
+	original := NewArray(list, time.InitialTicket)
+	copied, err := original.DeepCopy()
+	require.NoError(t, err)
+	copiedTwice, err := copied.DeepCopy()
+	require.NoError(t, err)
+
+	for _, covered := range []*time.Ticket{m5, m6} {
+		ctx := func() *HistoryContext {
+			return &HistoryContext{Covered: func(at *time.Ticket) bool { return at.Key() == covered.Key() }}
+		}
+		want, ok, rewritten := original.ResolveHistoryAnchor(m4, ctx(), false)
+		require.True(t, ok)
+		require.True(t, rewritten)
+		for _, arr := range []Element{copied, copiedTwice} {
+			got, ok, _ := arr.(*Array).ResolveHistoryAnchor(m4, ctx(), false)
+			require.True(t, ok)
+			assert.Equal(t, want.Key(), got.Key(), "covered %s", covered.Key())
+		}
+	}
+}

@@ -178,11 +178,7 @@ func (a *Array) DeepCopy() (Element, error) {
 		if node.Element() == nil {
 			// Dead position node (abandoned by a move).
 			if node.RemovedAt() != nil {
-				var owner *time.Ticket
-				if node.owner != nil {
-					owner = node.owner.elem.CreatedAt()
-				}
-				elements.AddOwnedDeadPosition(node.PositionCreatedAt(), node.RemovedAt(), owner)
+				elements.AddOwnedDeadPosition(node.PositionCreatedAt(), node.RemovedAt(), node.owner)
 			}
 			continue
 		}
