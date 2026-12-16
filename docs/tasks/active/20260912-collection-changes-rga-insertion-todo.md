@@ -550,21 +550,21 @@ measured while `from` was still the dead node, and not repeated since.
 ### What remains, measured
 
 Live editors of both SDKs in one document, exchanging wire bytes, with a Go
-server build that recodes every push. 3 clients, 60 steps, undo, no styles,
-4000 seeds per row. Runs in which the replicas ended up different or one could
+server build that recodes every push. 3 clients, 60 steps, undo, 4000 seeds per
+row, measured on the final code of both PRs. Runs in which the replicas ended up different or one could
 not apply a change:
 
-| Editors | `Text` | `Array` |
-|---|---|---|
-| All v0.7.33 | 320 | 1650 |
-| All new, Go | 87 | - |
-| All new, JS | 87 | - |
-| All new, Go and JS together | - | 0 |
-| One new Go, one new JS, one released JS | - | 871 |
-| One new JS, two released JS | - | 1176 |
+| Editors | `Text` | `Text` with styles | `Array` |
+|---|---|---|---|
+| All v0.7.33 | 320 | 484 | 1650 |
+| All new, Go and JS together | 87 | 298 | 0 |
+| One new Go, one new JS, one released JS | 157 | - | 532 |
+| One new JS, two released JS | 264 | - | 1244 |
 
 - **`Text` with undo is not closed.** A fleet of new SDKs only still diverges
   at about a quarter of today's rate. With undo off or collection off it is 0.
+  Styles add runs in which a peer cannot apply a change (121 of the 298, 136 of
+  the 484): the undo of a style still sends positions a peer may have lost.
 - **`Array` in a mixed window improves but is not clean** until the old
   producers are gone.
 - **No stored data is affected.** In every run, the server build equals a
@@ -597,6 +597,10 @@ Known limits of undo, older than this attempt and left as they are:
   whose removal was already reported. A prototype that gives every restored span
   its own anchor took the paired failures from 6 / 35 to 3 / 9 (40 / 80 steps),
   but needs several operations per undo. `Tree` undo (K7).
+- Undo of one change that removed thousands of elements can take quadratic time
+  when a peer has removed the elements in front of them and the last one was
+  removed out of order. Measured in JS: 2000 elements took 641 ms, against 15 ms
+  before. The restored order is right.
 - Undo order when anchors are collected in separate passes. If the later one is
   collected first, restored elements can come back in another order than on a
   replica that never collected. Every replica agrees on the result.
