@@ -329,18 +329,9 @@ func fromJSONText(
 			return nil, err
 		}
 		current = rgaTreeSplit.InsertAfter(current, textNode)
-		insPrevID, err := fromTextNodeID(pbNode.InsPrevId)
-		if err != nil {
-			return nil, err
-		}
-		if insPrevID != nil {
-			insPrevNode := rgaTreeSplit.FindNode(insPrevID)
-			if insPrevNode == nil {
-				return nil, fmt.Errorf("insPrevNode should be presence")
-			}
-			current.SetInsPrev(insPrevNode)
-		}
 	}
+	// ins_prev_id is written for older readers and not read here.
+	rgaTreeSplit.LinkPieces()
 
 	text := crdt.NewText(
 		rgaTreeSplit,

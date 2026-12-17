@@ -347,8 +347,12 @@ func (m *Metrics) ObservePushPullSnapshotDurationSeconds(seconds float64) {
 
 // The reasons AddSnapshotRebuild counts.
 const (
-	// SnapshotRebuildCache is a stored change that failed on the cached document.
+	// SnapshotRebuildCache is a cached document that could not be copied, or on
+	// which a stored change failed.
 	SnapshotRebuildCache = "cache"
+	// SnapshotRebuildUndo is an undo that brought collected text back on the
+	// cached document. It is expected, not a fault.
+	SnapshotRebuildUndo = "undo"
 	// SnapshotRebuildStored is a stored change that failed on a stored snapshot.
 	SnapshotRebuildStored = "stored"
 	// SnapshotRebuildMismatch is a cached document that differed from the stored changes.

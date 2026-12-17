@@ -41,7 +41,6 @@ import (
 	"github.com/yorkie-team/yorkie/server/backend/sync"
 	"github.com/yorkie-team/yorkie/server/clients"
 	"github.com/yorkie-team/yorkie/server/logging"
-	"github.com/yorkie-team/yorkie/server/profiling/prometheus"
 )
 
 // DocKey generates document-wide sync key.
@@ -741,13 +740,15 @@ func preparePack(
 
 // completePullSnapshot brings the document, built at the server seq before this
 // request's push, up to the server seq of the response and collects it. It
-// returns that server seq, or a baseApplyError if a change does not apply.
+// returns that server seq, or a baseApplyError if a change does not apply or,
+// on a collected document, brings collected text back.
 func completePullSnapshot(
 	ctx context.Context,
 	be *backend.Backend,
 	docInfo *database.DocInfo,
 	reqPack *change.Pack,
 	doc *document.InternalDocument,
+	collected bool,
 ) (int64, error) {
 	baseSeq := doc.Checkpoint().ServerSeq
 
@@ -800,6 +801,9 @@ func completePullSnapshot(
 			}
 		}
 
+		if collected && doc.Root().TextRecreated() {
+			return 0, &baseApplyError{baseSeq: baseSeq, err: errTextRecreated}
+		}
 		if _, err := doc.GarbageCollect(vector); err != nil {
 			return 0, err
 		}
@@ -824,12 +828,12 @@ func pullSnapshot(
 		return nil, err
 	}
 
-	serverSeq, err := completePullSnapshot(ctx, be, docInfo, reqPack, doc)
+	serverSeq, err := completePullSnapshot(ctx, be, docInfo, reqPack, doc, true)
 	var applyErr *baseApplyError
 	if stderrors.As(err, &applyErr) {
 		// The document came from the cache, which is collected, and a change
-		// stored after it names a node it no longer has. Start over from the
-		// stored snapshot.
+		// stored after it names or restores a node it no longer has. Start
+		// over from the stored snapshot.
 		logging.From(ctx).Warnf(
 			"PULL: rebuild '%s' after the cached document at %d failed: %v",
 			docInfo.Key, applyErr.baseSeq, applyErr.err,
@@ -837,12 +841,12 @@ func pullSnapshot(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildCache)
+		be.Metrics.AddSnapshotRebuild(applyErr.cacheReason())
 		be.Cache.Snapshot.Remove(docInfo.RefKey())
 		if doc, err = BuildUncollectedDoc(ctx, be, docInfo, initialServerSeq); err != nil {
 			return nil, err
 		}
-		serverSeq, err = completePullSnapshot(ctx, be, docInfo, reqPack, doc)
+		serverSeq, err = completePullSnapshot(ctx, be, docInfo, reqPack, doc, false)
 	}
 	if err != nil {
 		return nil, err

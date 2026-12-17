@@ -256,6 +256,7 @@ func toRGANodes(rgaNodes []*crdt.RGATreeListNode) ([]*api.RGANode, error) {
 
 func toTextNodes(textNodes []*crdt.RGATreeSplitNode[*crdt.TextValue]) []*api.TextNode {
 	var pbTextNodes []*api.TextNode
+	written := make(map[*crdt.RGATreeSplitNodeID]struct{}, len(textNodes))
 	for _, textNode := range textNodes {
 		value := textNode.Value()
 
@@ -276,9 +277,16 @@ func toTextNodes(textNodes []*crdt.RGATreeSplitNode[*crdt.TextValue]) []*api.Tex
 		}
 		writeRemovalLedger(pbTextNode, textNode)
 
-		if textNode.InsPrevID() != nil {
-			pbTextNode.InsPrevId = toTextNodeID(textNode.InsPrevID())
+		// ins_prev_id is for older readers, this one links the pieces by their
+		// IDs. Those look the link up among the pieces they have read and fail
+		// if it is not there, so a link to a later piece is left out. A link
+		// holds the ID of the piece itself, so the pointer identifies it.
+		if id := textNode.InsPrevID(); id != nil {
+			if _, ok := written[id]; ok {
+				pbTextNode.InsPrevId = toTextNodeID(id)
+			}
 		}
+		written[textNode.ID()] = struct{}{}
 
 		pbTextNodes = append(pbTextNodes, pbTextNode)
 	}

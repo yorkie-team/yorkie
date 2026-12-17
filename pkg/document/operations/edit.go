@@ -339,6 +339,9 @@ func (e *Edit) executeRestore(
 		if obj.HasCancelledRemovals() {
 			root.RegisterLedgerHolder(obj)
 		}
+		if source == OpSourceReplay && len(recreated) > 0 {
+			root.MarkTextRecreated()
+		}
 		observable = observable || len(untombstoned) > 0 || len(recreated) > 0
 
 		// Register the still-tombstoned split remainders (which include
