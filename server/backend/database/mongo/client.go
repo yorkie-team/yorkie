@@ -2258,11 +2258,11 @@ func (c *Client) CreateChangeInfos(
 	// unique index on server_seq refuses such an insert where an upsert would
 	// replace the stored change.
 	if len(opChanges) > 0 {
-		if err := c.insertChangeInfos(ctx, refKey, docInfo, initialServerSeq, opChanges); err != nil {
+		if landed, err := c.insertChangeInfos(ctx, refKey, docInfo, initialServerSeq, opChanges); err != nil {
 			// A reclaim may have moved the write fence of the stored row.
 			c.docCache.Remove(refKey)
 			if errors.Is(err, database.ErrConflictOnUpdate) {
-				c.warnRefusedBelowHead(ctx, refKey, opChanges)
+				c.warnRefusedBelowHead(ctx, refKey, landed)
 			}
 			return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 		}
@@ -2307,7 +2307,11 @@ func (c *Client) CreateChangeInfos(
 		// or at a presence-only seq that has no change of its own.
 		c.docCache.Remove(refKey)
 		c.discardChangeInfos(ctx, refKey, opChanges)
-		c.warnRefusedBelowHead(ctx, refKey, opChanges)
+		landed := make([]int64, 0, len(opChanges))
+		for _, cn := range opChanges {
+			landed = append(landed, cn.ServerSeq)
+		}
+		c.warnRefusedBelowHead(ctx, refKey, landed)
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, database.ErrConflictOnUpdate)
 	}
 
@@ -2352,13 +2356,17 @@ func (c *Client) CreateChangeInfos(
 // behind. Such a change would refuse every insert at its seq for good, so one
 // older than abandonedChangeAge is reclaimed and the insert retried once. The
 // reclaim moves the write fence, which docInfo then carries.
+//
+// On a refusal it also returns the seqs at which one of its inserts did get
+// in before it was discarded.
 func (c *Client) insertChangeInfos(
 	ctx context.Context,
 	refKey types.DocRefKey,
 	docInfo *database.DocInfo,
 	headSeq int64,
 	changes []*database.ChangeInfo,
-) error {
+) ([]int64, error) {
+	var landed []int64
 	for attempt := 0; ; attempt++ {
 		models := make([]mongo.WriteModel, 0, len(changes))
 		for _, cn := range changes {
@@ -2382,27 +2390,50 @@ func (c *Client) insertChangeInfos(
 
 		_, err := c.collection(ColChanges).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
 		if err == nil {
-			return nil
+			return nil, nil
 		}
 
 		// server_seq has not moved onto the changes, so none of the ones that
 		// did get in is part of the history yet.
 		c.discardChangeInfos(ctx, refKey, changes)
 		if !mongo.IsDuplicateKeyError(err) {
-			return err
+			return nil, err
 		}
+		landed = append(landed, landedSeqs(err, changes)...)
 		if attempt > 0 {
-			return database.ErrConflictOnUpdate
+			return landed, database.ErrConflictOnUpdate
 		}
 
 		reclaimed, err := c.reclaimAbandonedChangeInfos(ctx, refKey, docInfo, headSeq)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !reclaimed {
-			return database.ErrConflictOnUpdate
+			return landed, database.ErrConflictOnUpdate
 		}
 	}
+}
+
+// landedSeqs returns the seqs of the changes an unordered bulk insert stored
+// despite the given error: every change but the ones it reports a write error
+// for.
+func landedSeqs(err error, changes []*database.ChangeInfo) []int64 {
+	var bwe mongo.BulkWriteException
+	if !errors.As(err, &bwe) {
+		return nil
+	}
+
+	failed := make(map[int]bool, len(bwe.WriteErrors))
+	for _, we := range bwe.WriteErrors {
+		failed[we.Index] = true
+	}
+	var seqs []int64
+	for i, cn := range changes {
+		if !failed[i] {
+			seqs = append(seqs, cn.ServerSeq)
+		}
+	}
+	return seqs
 }
 
 // discardChangeInfos deletes the given changes by the IDs insertChangeInfos
@@ -2527,14 +2558,15 @@ func writeFenceFilter(fence int64) any {
 	return fence
 }
 
-// warnRefusedBelowHead logs when refused changes sat at or below the stored
-// server_seq between their insert and their discard. Such a seq is one a
+// warnRefusedBelowHead logs when refused changes, inserted at the given seqs,
+// sat at or below the stored server_seq between their insert and their
+// discard. Such a seq is one a
 // presence-only change took, which has no row to refuse the insert, and a
 // node that read the range in that window serves the refused change from its
 // change cache. Only a log: the window cannot be told apart from a committed
 // change by a reader.
-func (c *Client) warnRefusedBelowHead(ctx context.Context, refKey types.DocRefKey, changes []*database.ChangeInfo) {
-	if len(changes) == 0 {
+func (c *Client) warnRefusedBelowHead(ctx context.Context, refKey types.DocRefKey, seqs []int64) {
+	if len(seqs) == 0 {
 		return
 	}
 
@@ -2552,8 +2584,8 @@ func (c *Client) warnRefusedBelowHead(ctx context.Context, refKey types.DocRefKe
 	}
 
 	below := 0
-	for _, cn := range changes {
-		if cn.ServerSeq <= stored.ServerSeq {
+	for _, seq := range seqs {
+		if seq <= stored.ServerSeq {
 			below++
 		}
 	}
