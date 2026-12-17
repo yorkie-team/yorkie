@@ -189,7 +189,9 @@ anchors on (yorkie#2443, I3 above):
   after this request's push.
 - **Snapshot response**: the server reads the vector it collects the snapshot
   with, then brings the snapshot up to the server seq stored at that point,
-  and only then collects and serializes it.
+  and only then collects and serializes it. Of the request's own changes it
+  applies only those the request stored: a client whose reply was lost sends
+  the stored ones again, and drops them itself when it gets the snapshot.
 
 ### The cached document is collected, the stored one is not
 
@@ -208,7 +210,7 @@ a change fails, or rarely lands elsewhere without an error:
 | What happens | What the server does | `reason` |
 |---|---|---|
 | The cached document cannot be copied, or a change fails on it | evicts it and rebuilds from the closest stored snapshot | `cache` |
-| An undo brings collected text back on the cached document | the same; expected, not a fault | `undo` |
+| A change names what the cached document collected (below) | the same, or evicts it if the snapshot check finds it first; expected, not a fault | `collected` |
 | The cached document differs from the one built for a snapshot | evicts it | `mismatch` |
 | A change fails on a stored snapshot (collected before v0.6.13) | rebuilds from serverSeq 0 | `stored` |
 
@@ -217,14 +219,29 @@ errors and cancelled requests do not trigger a rebuild. The comparison runs once
 per stored snapshot, so a copy that differs can be read, and sent in a snapshot
 response, until then.
 
-- An undo that brings back collected text costs one rebuild. The collected copy
-  no longer knows what stood around the text, so it can put it elsewhere than a
-  replay does: in `abcd`, type `P` after the `a`, delete the `a` and undo, and
-  the copy has `Pabcd` instead of `aPbcd`. The text is live in the rebuilt
-  document, so it costs nothing more until it is deleted and collected again.
-- The document is not collected while changes are stored after it. One of them
-  may name a node the vector covers, because the vector counts what a producer
-  saw by the time it pushed, not by the time it made the change.
+- A stored change that names what the copy collected costs one rebuild. The
+  copy no longer knows what stood around it, so the change can land elsewhere
+  than a replay does: in `abcd`, type `P` after the `a`, delete the `a` and
+  undo, and the copy has `Pabcd` instead of `aPbcd`. Replayed operations mark
+  the root (`Root.MarkNamedCollected`) when an undo restores a piece of a
+  `Text` or a `Tree` node or text range that is gone, and when an `Add` or an
+  `ArraySet` names a slot that is gone. The last comes from SDKs before
+  v0.7.34, whose `ArraySet` names the element's first slot after the element
+  has moved; `insertAfter` would put the value after the element's current
+  slot instead. The restored content is live in the rebuilt document, so it
+  costs nothing more until it is deleted and collected again. Other names of
+  collected nodes either fail, and the copy is rebuilt for `cache`, or resolve
+  to the same place: a `Tree` position whose piece is gone floors onto the
+  piece before it, at its end, which the purge barrier keeps equal.
+- A build is not collected while changes are stored after it. One of them may
+  name a node the vector covers, because the vector counts what a producer saw
+  by the time it pushed, not by the time it made the change. A snapshot pull
+  builds at the server seq before its own push, so that build stays whole
+  when the request pushed a change. The pull then keeps the document it
+  answers with, which it collected as
+  [above](#the-vector-never-covers-a-change-the-reply-omits): every attach
+  answered with a snapshot, presence change or not, leaves a collected cached
+  document.
 - What is written back, the compacted document and a revision made on request,
   is built with `BuildUncollectedDoc`, which does not use the cache.
 - `--backend-snapshot-disable-gc` turns collection of the cached document off,

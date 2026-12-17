@@ -111,9 +111,9 @@ type Root struct {
 	// GarbageCollect may prune once every replica knows them.
 	ledgerHolders map[LedgerHolder]struct{}
 
-	// textRecreated is whether a replayed restore recreated a purged piece of a
-	// text (see MarkTextRecreated).
-	textRecreated bool
+	// namedCollected is whether a replayed change named something this root
+	// had collected (see MarkNamedCollected).
+	namedCollected bool
 
 	// sizeInGC maps every registered element whose size counts toward
 	// docSize.GC rather than docSize.Live to the exact amount charged. Each
@@ -648,17 +648,20 @@ func (r *Root) RegisterLedgerHolder(holder LedgerHolder) {
 	r.ledgerHolders[holder] = struct{}{}
 }
 
-// MarkTextRecreated records that a replayed restore recreated a purged piece of
-// a text. Its neighbours may be purged too, so it can stand elsewhere than on a
-// replica that purged nothing.
-func (r *Root) MarkTextRecreated() {
-	r.textRecreated = true
+// MarkNamedCollected records that a replayed change named a node, a piece or a
+// slot this root had collected: a restore that brings it back, or an anchor
+// that resolves through what is left. Nothing fails then, but what is
+// gone no longer tells where the change belongs, so its result can stand
+// elsewhere than on a replica that collected nothing. Operations mark only
+// under OpSourceReplay, and only for what an uncollected replica still holds.
+func (r *Root) MarkNamedCollected() {
+	r.namedCollected = true
 }
 
-// TextRecreated tells whether MarkTextRecreated was called since this root was
-// created. A copy starts without the mark.
-func (r *Root) TextRecreated() bool {
-	return r.textRecreated
+// NamedCollected tells whether MarkNamedCollected was called since this root
+// was created. A copy starts without the mark.
+func (r *Root) NamedCollected() bool {
+	return r.namedCollected
 }
 
 // pruneLedgers prunes every registered holder and drops the ones with nothing

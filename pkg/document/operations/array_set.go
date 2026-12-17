@@ -143,6 +143,11 @@ func (o *ArraySet) Execute(
 	if anchorAt == nil {
 		anchorAt = o.createdAt
 	}
+	// The first slot of a moved element can be collected while the element
+	// lives on (see Root.MarkNamedCollected and Array.HoldsSlot).
+	if source == OpSourceReplay && !obj.HoldsSlot(anchorAt) {
+		root.MarkNamedCollected()
+	}
 	if err := obj.InsertAfter(anchorAt, value, o.executedAt); err != nil {
 		return ExecutionResult{}, err
 	}

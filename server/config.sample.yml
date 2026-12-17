@@ -124,7 +124,9 @@ Backend:
   # used. If we are using server as single-tenant mode, this should be set to true.
   UseDefaultProject: true
 
-  # SnapshotDisableGC is whether to disable garbage collection of snapshots.
+  # SnapshotDisableGC is whether to disable garbage collection of the cached
+  # documents and of the snapshots sent to clients. Stored snapshots are never
+  # collected.
   SnapshotDisableGC: false
 
   # SnapshotCacheSize is the cache size of the snapshot.

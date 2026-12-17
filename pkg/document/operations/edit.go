@@ -340,7 +340,7 @@ func (e *Edit) executeRestore(
 			root.RegisterLedgerHolder(obj)
 		}
 		if source == OpSourceReplay && len(recreated) > 0 {
-			root.MarkTextRecreated()
+			root.MarkNamedCollected()
 		}
 		observable = observable || len(untombstoned) > 0 || len(recreated) > 0
 

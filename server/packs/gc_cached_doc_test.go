@@ -260,7 +260,7 @@ func (d *undoDoc) build() *document.InternalDocument {
 }
 
 func (d *undoDoc) rebuilds() int {
-	return rebuilds(d.t, d.be, prometheus.SnapshotRebuildUndo)
+	return rebuilds(d.t, d.be, prometheus.SnapshotRebuildCollected)
 }
 
 // TestUndoOfCollectedSplitText: the server collected the first half of a split
@@ -391,6 +391,122 @@ func TestUndoOfCollectedText(t *testing.T) {
 		require.Equal(t, want, d.build().Marshal())
 		require.Equal(t, 0, d.rebuilds())
 	})
+
+	t.Run("an undo the snapshot check finds first counts as an undo test", func(t *testing.T) {
+		ctx := context.Background()
+		d, a, b := setup(t)
+		d.sync(a, a)
+		d.build() // collects the "a"
+		require.NoError(t, b.doc.Undo())
+		d.sync(b)
+
+		docInfo, err := d.be.DB.FindDocInfoByRefKey(ctx, d.ref)
+		require.NoError(t, err)
+		require.NoError(t, packs.StoreSnapshot(ctx, d.be, 1, docInfo))
+		require.Equal(t, 1, d.rebuilds())
+		require.Equal(t, 0, rebuilds(t, d.be, prometheus.SnapshotRebuildMismatch))
+
+		require.Equal(t, want, d.build().Marshal())
+		require.Equal(t, 1, d.rebuilds())
+	})
+}
+
+// TestSnapshotPullCollectsCachedDoc: a snapshot pull keeps the document it
+// answers with as the cached one, collected. The build it starts from, at the
+// server seq before the request's push, cannot be collected when the request
+// pushed something, and every SDK attach pushes its presence.
+func TestSnapshotPullCollectsCachedDoc(t *testing.T) {
+	ctx := context.Background()
+	for _, withPresence := range []bool{true, false} {
+		t.Run(fmt.Sprintf("presence pushed %v test", withPresence), func(t *testing.T) {
+			d := newUndoDoc(t, func(r *json.Object) *json.Text { return r.GetText("t") })
+			a, b := d.attach("a"), d.attach("b")
+			require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+				r.SetNewText("t")
+				return nil
+			}))
+			for range 10 {
+				d.edit(a, func(text *json.Text) { text.Edit(0, 0, "xx") })
+				d.edit(a, func(text *json.Text) { text.Edit(0, 2, "") })
+			}
+			d.sync(a, b, a, b)
+
+			for i := range 3 {
+				c := d.attach(fmt.Sprintf("c%d", i))
+				if withPresence {
+					require.NoError(t, c.doc.Update(func(_ *json.Object, p *presence.Presence) error {
+						p.Set("name", "c")
+						return nil
+					}))
+				}
+				d.project.SnapshotThreshold = 1
+				d.sync(c)
+				d.project.SnapshotThreshold = 1000
+
+				docInfo, err := d.be.DB.FindDocInfoByRefKey(ctx, d.ref)
+				require.NoError(t, err)
+				want, err := packs.BuildUncollectedDoc(ctx, d.be, docInfo, docInfo.ServerSeq)
+				require.NoError(t, err)
+				require.Equal(t, 10, want.GarbageLen())
+
+				cached, ok := d.be.Cache.Snapshot.Get(d.ref)
+				require.True(t, ok)
+				require.Equal(t, 0, cached.GarbageLen())
+				require.Equal(t, docInfo.ServerSeq, cached.Checkpoint().ServerSeq)
+				require.Equal(t, want.Marshal(), cached.Marshal())
+				require.Equal(t, want.Marshal(), c.doc.Marshal())
+
+				d.edit(a, func(text *json.Text) { text.Edit(0, 0, "y") })
+				d.sync(a, b, c, a, b, c)
+				require.Equal(t, a.doc.Marshal(), d.build().Marshal())
+			}
+			require.Equal(t, 0, rebuilds(t, d.be, prometheus.SnapshotRebuildCache))
+		})
+	}
+}
+
+// TestRetriedPushAnsweredWithSnapshot: a client whose push reply was lost sends
+// the same changes again. The server stored them the first time and does not
+// store them again, and a snapshot reply holds them once: the client drops its
+// changes up to the reply's client seq and applies only the rest on top.
+func TestRetriedPushAnsweredWithSnapshot(t *testing.T) {
+	ctx := context.Background()
+	for _, withNewChange := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new change in the retry %v test", withNewChange), func(t *testing.T) {
+			d := newUndoDoc(t, func(r *json.Object) *json.Text { return r.GetText("t") })
+			a, b := d.attach("a"), d.attach("b")
+			require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+				r.SetNewCounter("n", int64(0))
+				r.SetNewText("t").Edit(0, 0, "abcd")
+				return nil
+			}))
+			d.sync(a, b, a, b)
+
+			require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+				r.GetCounter("n").Increase(1)
+				r.GetText("t").Edit(1, 1, "Z")
+				return nil
+			}))
+			info, err := clients.FindActiveClientInfo(ctx, d.be, a.info.RefKey())
+			require.NoError(t, err)
+			_, err = packs.PushPull(ctx, d.be, d.project, info, d.ref, a.doc.CreateChangePack(),
+				packs.PushPullOptions{Mode: types.SyncModePushPull, Status: document.StatusAttached})
+			require.NoError(t, err) // the reply is lost
+			if withNewChange {
+				d.edit(a, func(text *json.Text) { text.Edit(0, 0, "Y") })
+			}
+
+			d.sync(b, b)
+			d.project.SnapshotThreshold = 1
+			d.sync(a)
+			d.project.SnapshotThreshold = 1000
+			d.sync(b)
+
+			require.Equal(t, b.doc.Marshal(), a.doc.Marshal())
+			require.Equal(t, d.build().Marshal(), a.doc.Marshal())
+			require.Contains(t, a.doc.Marshal(), `"n":1`)
+		})
+	}
 }
 
 // cacheFuzzSeeds is the number of documents TestCachedDocServesEveryBuild edits.
@@ -559,7 +675,7 @@ func TestCachedDocServesEveryBuild(t *testing.T) {
 
 	t.Logf("%d seeds, %d clients stopped, rebuilds: cache %d, undo %d, stored %d, mismatch %d", cacheFuzzSeeds, stopped,
 		rebuilds(t, be, prometheus.SnapshotRebuildCache),
-		rebuilds(t, be, prometheus.SnapshotRebuildUndo),
+		rebuilds(t, be, prometheus.SnapshotRebuildCollected),
 		rebuilds(t, be, prometheus.SnapshotRebuildStored),
 		rebuilds(t, be, prometheus.SnapshotRebuildMismatch),
 	)
