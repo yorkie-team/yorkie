@@ -22,6 +22,15 @@ changes in its change and presence caches. Design:
       is refused
 - [x] Reclaim changes past the stored head older than a minute, then retry
       the insert once; `TestClient_CreateChangeInfosAbandonedChange`
+- [x] Review fix: the age-only reclaim could delete a live write's change
+      and let it commit an empty seq. Collect, then increment
+      `documents.write_fence` under a compare-and-set on `server_seq` and the
+      fence, then delete the collected `_id`s; every push's compare-and-set
+      filters on its fence. `TestClient_CreateChangeInfosReclaimRace` (hooks
+      after the insert and after the reclaim delete) failed on the age-only
+      reclaim (seq 1 committed, no change) and passes with the fence
+- [x] Log when a refused change sat at or below the stored head; design doc
+      states the presence-only-seq caveat and the node clock in `_id`
 - [x] Fill the change and presence caches only after the compare-and-set
 - [x] Memory backend: checked, safe (exclusive write transaction reads the
       document itself, rows get fresh IDs); no change

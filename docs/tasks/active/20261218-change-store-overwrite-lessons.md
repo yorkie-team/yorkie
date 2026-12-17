@@ -15,3 +15,25 @@
 - A test that reads back through the node that wrote can be fooled by that
   node's cache. The repro reads through a fresh client for the database's
   view and through the stale node for its cache, separately.
+- An age threshold is not a lease. The first reclaim compared the ObjectID
+  time from the inserting node's clock with the reclaiming node's clock, and
+  checked the head and deleted in two steps, so a stalled or skewed write
+  could commit a seq whose change was just deleted. Safety has to come from a
+  fence the committing compare-and-set checks; the age can only tune
+  liveness.
+- The fence alone is not enough either: delete only the `_id`s collected
+  before the fence moved. A "delete everything past the head" after the
+  fence also deletes a write that read the new fence and inserted since.
+- Hooks between the insert and the compare-and-set, and between the reclaim
+  delete and the retry, make the interleaving deterministic. A sleep-based
+  race test would have passed most runs on the broken version.
+
+## Self review
+
+- Round 1 (independent review of b2f66baf): one blocking finding (the
+  reclaim race above), fixed with the write fence. Medium: a refused change
+  at a presence-only seq is visible until its delete and can be cached by a
+  reader; not closable without a write per presence-only seq or per-change
+  commit marker, so narrowed to a warning log and stated in the design doc.
+  Low: `_id` time now comes from the node clock; documented in
+  `actor-change-query.md`.

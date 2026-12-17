@@ -203,7 +203,9 @@ requested `client_keys`. A stable actor that was not requested cannot be
 reversed (it is a SHA-256 digest) and returns an empty `client_key`; callers
 that need keys pass them as filters.
 
-**Time.** `created_at` is the ObjectID timestamp (second precision). The
+**Time.** `created_at` is the ObjectID timestamp (second precision), minted
+by the server node that stored the change. Across nodes it follows each
+node's clock, so it can disagree with `server_seq` order by their skew. The
 compacted base change keeps the `_id` of the record it replaced, so for it the
 server reports `DocInfo.CompactedAt` instead. `compacted_base` is inferred as
 "system change at seq 1 of a compacted document"; a system change written to

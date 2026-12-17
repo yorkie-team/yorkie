@@ -563,6 +563,93 @@ func TestClient_CreateChangeInfosAcrossNodes(t *testing.T) {
 	}, dummyProjectID)
 }
 
+// TestClient_CreateChangeInfosReclaimRace runs a reclaim against a write that
+// is still running. nodeA inserts its change and stalls before it moves the
+// server seq. nodeB, which counts every change past the head as abandoned (as
+// a clock skew or a stall past abandonedChangeAge would make it), deletes
+// nodeA's change, and nodeA's update of the server seq runs right then. Only
+// one of the two may commit, and the committed seq must hold its change: an
+// acknowledged push must never leave a seq without its change.
+func TestClient_CreateChangeInfosReclaimRace(t *testing.T) {
+	ctx := context.Background()
+	nodeA := setupTestWithDummyData(t)
+	nodeB := setupTestWithDummyData(t)
+	nodeB.SetAbandonedChangeAge(-time.Hour)
+
+	clientInfo, err := nodeA.ActivateClient(ctx, dummyProjectID, t.Name(), nil)
+	require.NoError(t, err)
+	docInfo, err := nodeA.FindOrCreateDocInfo(
+		ctx, clientInfo.RefKey(), key.Key(fmt.Sprintf("tests$%s-%s", t.Name(), clientInfo.ID)), false,
+	)
+	require.NoError(t, err)
+	refKey := docInfo.RefKey()
+	_, err = nodeB.FindDocInfoByRefKey(ctx, refKey)
+	require.NoError(t, err)
+
+	actorA, actorB := types.ID(bson.NewObjectID().Hex()), types.ID(bson.NewObjectID().Hex())
+	push := func(node *mongo.Client, actorID types.ID) (*database.DocInfo, error) {
+		info, _, err := node.CreateChangeInfos(ctx, refKey, change.InitialCheckpoint, []*database.ChangeInfo{{
+			ProjectID:  refKey.ProjectID,
+			DocID:      refKey.DocID,
+			ActorID:    actorID,
+			ClientSeq:  1,
+			Operations: [][]byte{[]byte(actorID.String())},
+		}}, false)
+		return info, err
+	}
+
+	inserted, release, doneA := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var onceA, onceB sync.Once
+	nodeA.SetAfterChangesInserted(func(types.DocRefKey) {
+		onceA.Do(func() {
+			close(inserted)
+			<-release
+		})
+	})
+	nodeB.SetAfterAbandonedDeleted(func(types.DocRefKey) {
+		onceB.Do(func() {
+			close(release)
+			<-doneA
+		})
+	})
+
+	var errA error
+	go func() {
+		defer close(doneA)
+		_, errA = push(nodeA, actorA)
+	}()
+	<-inserted
+	_, errB := push(nodeB, actorB)
+	<-doneA
+
+	loaded, err := setupTestWithDummyData(t).FindDocInfoByRefKey(ctx, refKey)
+	require.NoError(t, err)
+	infos, err := setupTestWithDummyData(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 1, loaded.ServerSeq)
+	require.NoError(t, err)
+
+	require.Equal(t, int64(1), loaded.ServerSeq, "one of the two pushes commits")
+	require.Len(t, infos, 1, "the committed seq holds a change")
+	switch {
+	case errA == nil:
+		assert.ErrorIs(t, errB, database.ErrConflictOnUpdate)
+		assert.Equal(t, actorA, infos[0].ActorID)
+	case errB == nil:
+		assert.ErrorIs(t, errA, database.ErrConflictOnUpdate)
+		assert.Equal(t, actorB, infos[0].ActorID)
+	default:
+		t.Fatalf("both pushes failed: %v, %v", errA, errB)
+	}
+
+	// The refused push retries and lands after the committed one.
+	refused := nodeA
+	if errA == nil {
+		refused = nodeB
+	}
+	retried, err := push(refused, types.ID(bson.NewObjectID().Hex()))
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), retried.ServerSeq)
+}
+
 // TestClient_CreateChangeInfosAbandonedChange checks the change a failed write
 // can leave past the server seq of the document. The insert-only store would
 // refuse every later push at that seq, so a push deletes such a change once it
