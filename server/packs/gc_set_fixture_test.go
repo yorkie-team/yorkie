@@ -63,7 +63,7 @@ func TestBuildKeepsStoredArraySets(t *testing.T) {
 
 				if snapshotAt > 0 {
 					docInfo = storeChanges(t, be, docInfo, changes[:snapshotAt]...)
-					doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+					doc, err := packs.BuildUncollectedDoc(ctx, be, docInfo, docInfo.ServerSeq)
 					require.NoError(t, err)
 					require.NoError(t, be.DB.CreateSnapshotInfo(ctx, docInfo.RefKey(), doc))
 					be.Cache.Snapshot.Remove(docInfo.RefKey())

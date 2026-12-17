@@ -99,6 +99,23 @@ func newMemoryBackend(t *testing.T) *backend.Backend {
 	return be
 }
 
+// rebuilds returns how many times a base was dropped for the reason.
+func rebuilds(t *testing.T, be *backend.Backend, reason string) int {
+	families, err := be.Metrics.Registry().Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if family.GetName() != "yorkie_snapshot_rebuilds_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			if metric.GetLabel()[0].GetValue() == reason {
+				return int(metric.GetCounter().GetValue())
+			}
+		}
+	}
+	return 0
+}
+
 // storeChanges stores the given changes as pushed, bypassing PushPull.
 func storeChanges(
 	t *testing.T,
@@ -200,17 +217,19 @@ func TestBuildSurvivesStoredTombstoneAnchors(t *testing.T) {
 		be, docInfo, changes := setup(t)
 
 		// 01. Build after the removal. No client row holds the vector back,
-		// so a collecting build would purge "y" from the cached document.
+		// so the build purges "y" from the cached document.
 		docInfo = storeChanges(t, be, docInfo, changes[:2]...)
 		_, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
 		assert.NoError(t, err)
 
-		// 02. The append anchored on the tombstone must still apply.
+		// 02. The append anchored on the tombstone cannot apply there, so the
+		// document is rebuilt from what is stored.
 		docInfo = storeChanges(t, be, docInfo, changes[2])
 		doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
 		require.NoError(t, err)
 		assert.Equal(t, expected, doc.Marshal())
-		assert.Equal(t, 1, doc.GarbageLen())
+		assert.Equal(t, 0, doc.GarbageLen())
+		assert.Equal(t, 1, rebuilds(t, be, prometheus.SnapshotRebuildCache))
 
 		// 03. A document the server edits as a producer is still collected.
 		producer, err := packs.BuildDocForCheckpoint(ctx, be, docInfo, change.Checkpoint{
@@ -228,7 +247,7 @@ func TestBuildSurvivesStoredTombstoneAnchors(t *testing.T) {
 		// 01. Store a snapshot collected after the removal, as servers
 		// before v0.6.13 did, and drop the cache so builds read it.
 		docInfo = storeChanges(t, be, docInfo, changes[:2]...)
-		doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+		doc, err := packs.BuildUncollectedDoc(ctx, be, docInfo, docInfo.ServerSeq)
 		assert.NoError(t, err)
 		purged, err := doc.GarbageCollect(doc.VersionVector())
 		assert.NoError(t, err)

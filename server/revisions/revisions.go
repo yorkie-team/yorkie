@@ -49,7 +49,7 @@ func Create(
 	}
 
 	// Build the internal document at the current server sequence
-	doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+	doc, err := packs.BuildUncollectedDoc(ctx, be, docInfo, docInfo.ServerSeq)
 	if err != nil {
 		return nil, fmt.Errorf("create revision of %s: %w", docRefKey, err)
 	}

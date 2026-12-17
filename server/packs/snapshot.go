@@ -34,6 +34,7 @@ import (
 	"github.com/yorkie-team/yorkie/server/backend/database"
 	"github.com/yorkie-team/yorkie/server/backend/sync"
 	"github.com/yorkie-team/yorkie/server/logging"
+	"github.com/yorkie-team/yorkie/server/profiling/prometheus"
 )
 
 var (
@@ -80,52 +81,97 @@ func BuildDocForCheckpoint(
 
 // BuildInternalDocForServerSeq returns a new document for the given serverSeq.
 //
-// The returned document is not garbage-collected, and neither is the copy kept
-// in the snapshot cache. A stored change can anchor on a node that the
-// minimum version vector already covers: its producer had seen the node
-// removed but had not purged it yet (yorkie#2443). A collected base cannot
-// apply such a change, and every later build from that base would fail. Not
-// collecting keeps every build equal to a replay of the stored changes from
-// serverSeq 0. Callers that hand the document to a client collect their own
-// copy (pullSnapshot, BuildDocForCheckpoint).
+// The copy kept in the snapshot cache is garbage-collected with the minimum
+// version vector, so a long-lived document does not hold every tombstone it
+// ever had. Use BuildUncollectedDoc for a result that is stored.
 //
-// If the stored changes cannot be applied on the cached document or on the
-// closest stored snapshot, for example a snapshot collected by an older
-// server, the cache entry is evicted and the document is rebuilt once from
-// serverSeq 0. Only apply errors trigger the rebuild; database errors and a
-// cancelled context are returned as is.
+// A stored change can still anchor on a node that vector covers: its producer
+// had seen the node removed but had not purged it yet (yorkie#2443). Such a
+// change cannot be applied on the collected copy, so the cache entry is
+// evicted and the document is rebuilt from the closest stored snapshot, which
+// is never collected. Only apply errors trigger the rebuild; database errors
+// and a cancelled context are returned as is.
 func BuildInternalDocForServerSeq(
 	ctx context.Context,
 	be *backend.Backend,
 	docInfo *database.DocInfo,
 	serverSeq int64,
 ) (*document.InternalDocument, error) {
-	doc, err := buildInternalDocForServerSeq(ctx, be, docInfo, serverSeq)
+	doc, err := buildFromCache(ctx, be, docInfo, serverSeq)
 	var applyErr *baseApplyError
-	if err == nil || !errors.As(err, &applyErr) {
-		return doc, err
+	if errors.As(err, &applyErr) {
+		logging.From(ctx).Warnf(
+			"SNAP: rebuild '%s' after the cached document at %d failed: %v",
+			docInfo.Key, applyErr.baseSeq, applyErr.err,
+		)
+		// NOTE: A cancelled request must not evict the base or cache a
+		// rebuild; some range readers ignore ctx, so check it at both
+		// boundaries.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildCache)
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		if doc, err = BuildUncollectedDoc(ctx, be, docInfo, serverSeq); err == nil {
+			err = ctx.Err()
+		}
+	} else if err == nil && doc == nil {
+		doc, err = BuildUncollectedDoc(ctx, be, docInfo, serverSeq)
 	}
-
-	logging.From(ctx).Warnf(
-		"SNAP: rebuild '%s' from serverSeq 0 after the base at %d failed: %v",
-		docInfo.Key, applyErr.baseSeq, applyErr.err,
-	)
-	// NOTE: A cancelled request must not evict the base or cache a rebuild;
-	// some range readers ignore ctx, so check it at both boundaries.
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	be.Cache.Snapshot.Remove(docInfo.RefKey())
-	doc, err = buildFromScratch(ctx, be, docInfo, serverSeq)
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
+
+	if err := collectForCache(ctx, be, docInfo, doc); err != nil {
 		return nil, err
 	}
+
+	// NOTE(hackerwins): Store the last accessed document in the cache.
 	be.Cache.Snapshot.Add(docInfo.RefKey(), doc)
 
+	if logging.Enabled(zap.DebugLevel) {
+		logging.From(ctx).Debugf(
+			"after build at %d: elements: %d removeds: %d, %s",
+			serverSeq,
+			doc.Root().ElementMapLen(),
+			doc.Root().GarbageElementLen(),
+			doc.RootObject().Marshal(),
+		)
+	}
+
 	return doc.DeepCopy()
+}
+
+// collectForCache collects the document with the minimum version vector. It
+// leaves the document alone if changes are already stored after it: one of
+// them can name a node the vector covers, because the vector may count what
+// its producer saw only after writing it.
+func collectForCache(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	doc *document.InternalDocument,
+) error {
+	if be.Config.SnapshotDisableGC || doc.GarbageLen() == 0 {
+		return nil
+	}
+
+	// Read the vector before the server seq, so that a change stored in
+	// between is noticed.
+	vector, err := be.DB.GetMinVersionVector(ctx, docInfo.RefKey(), doc.VersionVector())
+	if err != nil {
+		return err
+	}
+	latest, err := latestServerSeq(ctx, be, docInfo)
+	if err != nil {
+		return err
+	}
+	if latest > doc.Checkpoint().ServerSeq {
+		return nil
+	}
+
+	_, err = doc.GarbageCollect(vector)
+	return err
 }
 
 // baseApplyError is returned when stored changes cannot be applied on a
@@ -180,61 +226,95 @@ func buildFromScratch(
 	return doc, nil
 }
 
-func buildInternalDocForServerSeq(
+// buildFromCache builds the document on the cached one. It returns nil if there
+// is no cached document or if it is already past serverSeq.
+func buildFromCache(
 	ctx context.Context,
 	be *backend.Backend,
 	docInfo *database.DocInfo,
 	serverSeq int64,
 ) (*document.InternalDocument, error) {
-	docKey := docInfo.RefKey()
-	var doc *document.InternalDocument
-	var err error
-	if cached, ok := be.Cache.Snapshot.Get(docKey); ok {
-		doc, err = cached.DeepCopy()
-		if err != nil {
-			return nil, err
-		}
+	cached, ok := be.Cache.Snapshot.Get(docInfo.RefKey())
+	if !ok || serverSeq < cached.Checkpoint().ServerSeq {
+		return nil, nil
 	}
 
-	// NOTE(hackerwins): If the document is already in the cache, we can skip
-	// the database query and use the cached document. If the document's server
-	// sequence in the cache is greater than the given server sequence, we can't
-	// build the document from the document. In this case, we need to
-	// query the database to get the closest snapshot information.
-	if doc == nil || serverSeq < doc.Checkpoint().ServerSeq {
-		snapshotInfo, err := be.DB.FindClosestSnapshotInfo(
-			ctx,
-			docKey,
-			serverSeq,
-			true,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		doc, err = document.NewInternalDocumentFromSnapshot(
-			docInfo.Key,
-			snapshotInfo.ServerSeq,
-			snapshotInfo.Lamport,
-			snapshotInfo.VersionVector,
-			snapshotInfo.Snapshot,
-		)
-		if err != nil {
-			return nil, err
-		}
+	doc, err := cached.DeepCopy()
+	if err != nil {
+		return nil, err
+	}
+	if err := applyStoredChanges(ctx, be, docInfo, doc, serverSeq); err != nil {
+		return nil, err
 	}
 
-	changes, err := be.DB.FindChangesBetweenServerSeqs(
-		ctx,
-		docKey,
-		doc.Checkpoint().ServerSeq+1,
-		serverSeq,
+	return doc, nil
+}
+
+// BuildUncollectedDoc returns a new document for the given serverSeq, built
+// from the closest stored snapshot without the cache and without garbage
+// collection. It equals a replay of the stored changes from serverSeq 0, so
+// what is written back to the database is built here.
+//
+// If the stored changes cannot be applied on the stored snapshot, for example
+// one collected by a server before v0.6.13, the document is rebuilt once from
+// serverSeq 0.
+func BuildUncollectedDoc(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	serverSeq int64,
+) (*document.InternalDocument, error) {
+	info, err := be.DB.FindClosestSnapshotInfo(ctx, docInfo.RefKey(), serverSeq, true)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := document.NewInternalDocumentFromSnapshot(
+		docInfo.Key,
+		info.ServerSeq,
+		info.Lamport,
+		info.VersionVector,
+		info.Snapshot,
 	)
 	if err != nil {
 		return nil, err
 	}
 
+	err = applyStoredChanges(ctx, be, docInfo, doc, serverSeq)
+	var applyErr *baseApplyError
+	if !errors.As(err, &applyErr) {
+		if err != nil {
+			return nil, err
+		}
+		return doc, nil
+	}
+
+	logging.From(ctx).Warnf(
+		"SNAP: rebuild '%s' from serverSeq 0 after the snapshot at %d failed: %v",
+		docInfo.Key, applyErr.baseSeq, applyErr.err,
+	)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildStored)
+	return buildFromScratch(ctx, be, docInfo, serverSeq)
+}
+
+// applyStoredChanges brings the document up to serverSeq with the stored
+// changes. It returns a baseApplyError if they do not apply on a document that
+// is not empty.
+func applyStoredChanges(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	doc *document.InternalDocument,
+	serverSeq int64,
+) error {
 	baseSeq := doc.Checkpoint().ServerSeq
+	changes, err := be.DB.FindChangesBetweenServerSeqs(ctx, docInfo.RefKey(), baseSeq+1, serverSeq)
+	if err != nil {
+		return err
+	}
+
 	if err := doc.ApplyChangePack(change.NewPack(
 		docInfo.Key,
 		change.InitialCheckpoint.NextServerSeq(serverSeq),
@@ -243,30 +323,12 @@ func buildInternalDocForServerSeq(
 		nil,
 	), true); err != nil {
 		if baseSeq > 0 {
-			return nil, &baseApplyError{baseSeq: baseSeq, err: err}
+			return &baseApplyError{baseSeq: baseSeq, err: err}
 		}
-		return nil, err
+		return err
 	}
 
-	// NOTE(hackerwins): Store the last accessed document in the cache.
-	be.Cache.Snapshot.Add(docKey, doc)
-
-	if logging.Enabled(zap.DebugLevel) {
-		logging.From(ctx).Debugf(
-			"after apply %d changes: elements: %d removeds: %d, %s",
-			len(changes),
-			doc.Root().ElementMapLen(),
-			doc.Root().GarbageElementLen(),
-			doc.RootObject().Marshal(),
-		)
-	}
-
-	clone, err := doc.DeepCopy()
-	if err != nil {
-		return nil, err
-	}
-
-	return clone, nil
+	return nil
 }
 
 // storeSnapshot stores the snapshot for the given document if needed.
@@ -353,10 +415,12 @@ func storeSnapshot(
 			"SNAP: rebuild '%s' from serverSeq 0 after the snapshot at %d failed: %v",
 			docInfo.Key, info.ServerSeq, err,
 		)
+		be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildStored)
 		if doc, err = buildFromScratch(ctx, be, docInfo, docInfo.ServerSeq); err != nil {
 			return err
 		}
 	}
+	verifyCachedDoc(ctx, be, docInfo, doc, info.ServerSeq, changes)
 
 	// 04b. Drop presence before persisting when the document opted out.
 	// Defensive against snapshot rows written before the flag existed: the
@@ -402,6 +466,59 @@ func storeSnapshot(
 	be.Metrics.ObservePushPullSnapshotDurationSeconds(gotime.Since(start).Seconds())
 
 	return nil
+}
+
+// verifyCachedDoc compares the cached document with the uncollected one built
+// for the snapshot, and evicts it if they differ. Collection can make a stored
+// change land elsewhere without an error, and nothing else would notice.
+// changes are the stored changes since the previous snapshot at prevSeq.
+func verifyCachedDoc(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	doc *document.InternalDocument,
+	prevSeq int64,
+	changes []*change.Change,
+) {
+	cached, ok := be.Cache.Snapshot.Get(docInfo.RefKey())
+	if !ok || be.Config.SnapshotDisableGC {
+		return
+	}
+	from, to := cached.Checkpoint().ServerSeq, doc.Checkpoint().ServerSeq
+	if from > to {
+		return
+	}
+	if from < prevSeq {
+		// The changes do not reach back to it, and the next build is faster
+		// from the new snapshot anyway.
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		return
+	}
+	tail := changes
+	for len(tail) > 0 && tail[0].ServerSeq() <= from {
+		tail = tail[1:]
+	}
+
+	copied, err := cached.DeepCopy()
+	if err == nil {
+		err = copied.ApplyChangePack(change.NewPack(
+			docInfo.Key,
+			change.InitialCheckpoint.NextServerSeq(to),
+			tail,
+			nil,
+			nil,
+		), true)
+	}
+	if err == nil && copied.RootObject().Marshal() == doc.RootObject().Marshal() {
+		return
+	}
+
+	logging.From(ctx).Warnf(
+		"SNAP: evict '%s' from the cache, the document at %d differs from the stored changes at %d: %v",
+		docInfo.Key, from, to, err,
+	)
+	be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildMismatch)
+	be.Cache.Snapshot.Remove(docInfo.RefKey())
 }
 
 // hasOperations returns true if any of the given changes carries an

@@ -41,6 +41,7 @@ import (
 	"github.com/yorkie-team/yorkie/server/backend/sync"
 	"github.com/yorkie-team/yorkie/server/clients"
 	"github.com/yorkie-team/yorkie/server/logging"
+	"github.com/yorkie-team/yorkie/server/profiling/prometheus"
 )
 
 // DocKey generates document-wide sync key.
@@ -738,6 +739,75 @@ func preparePack(
 	return pullSnapshot(ctx, be, clientInfo, docInfo, reqPack, cpAfterPush, initialServerSeq, opts)
 }
 
+// completePullSnapshot brings the document, built at the server seq before this
+// request's push, up to the server seq of the response and collects it. It
+// returns that server seq, or a baseApplyError if a change does not apply.
+func completePullSnapshot(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	reqPack *change.Pack,
+	doc *document.InternalDocument,
+) (int64, error) {
+	baseSeq := doc.Checkpoint().ServerSeq
+
+	// NOTE(hackerwins): If the client has pushed changes, we need to apply the
+	// changes to the document to build the snapshot with the changes.
+	if reqPack.HasChanges() {
+		if err := doc.ApplyChangePack(change.NewPack(
+			docInfo.Key,
+			doc.Checkpoint().NextServerSeq(docInfo.ServerSeq),
+			reqPack.Changes,
+			nil,
+			nil,
+		), be.Config.SnapshotDisableGC); err != nil {
+			return 0, &baseApplyError{baseSeq: baseSeq, err: err}
+		}
+	}
+
+	serverSeq := docInfo.ServerSeq
+	if !be.Config.SnapshotDisableGC {
+		// Read the vector before fixing the server seq of the snapshot, then
+		// bring the snapshot up to the seq stored now. A change pushed by
+		// another client after this request's push may anchor on a node the
+		// vector covers; it must be in the snapshot before the copy is
+		// collected, or the client could never apply it.
+		vector, err := be.DB.GetMinVersionVector(ctx, docInfo.RefKey(), doc.VersionVector())
+		if err != nil {
+			return 0, err
+		}
+		if serverSeq, err = latestServerSeq(ctx, be, docInfo); err != nil {
+			return 0, err
+		}
+		if serverSeq > docInfo.ServerSeq {
+			changes, err := be.DB.FindChangesBetweenServerSeqs(
+				ctx,
+				docInfo.RefKey(),
+				docInfo.ServerSeq+1,
+				serverSeq,
+			)
+			if err != nil {
+				return 0, err
+			}
+			if err := doc.ApplyChangePack(change.NewPack(
+				docInfo.Key,
+				doc.Checkpoint().NextServerSeq(serverSeq),
+				changes,
+				nil,
+				nil,
+			), true); err != nil {
+				return 0, &baseApplyError{baseSeq: baseSeq, err: err}
+			}
+		}
+
+		if _, err := doc.GarbageCollect(vector); err != nil {
+			return 0, err
+		}
+	}
+
+	return serverSeq, nil
+}
+
 // pullSnapshot pulls the snapshot from DB.
 func pullSnapshot(
 	ctx context.Context,
@@ -754,58 +824,28 @@ func pullSnapshot(
 		return nil, err
 	}
 
-	// NOTE(hackerwins): If the client has pushed changes, we need to apply the
-	// changes to the document to build the snapshot with the changes.
-	if reqPack.HasChanges() {
-		if err := doc.ApplyChangePack(change.NewPack(
-			docInfo.Key,
-			doc.Checkpoint().NextServerSeq(docInfo.ServerSeq),
-			reqPack.Changes,
-			nil,
-			nil,
-		), be.Config.SnapshotDisableGC); err != nil {
+	serverSeq, err := completePullSnapshot(ctx, be, docInfo, reqPack, doc)
+	var applyErr *baseApplyError
+	if stderrors.As(err, &applyErr) {
+		// The document came from the cache, which is collected, and a change
+		// stored after it names a node it no longer has. Start over from the
+		// stored snapshot.
+		logging.From(ctx).Warnf(
+			"PULL: rebuild '%s' after the cached document at %d failed: %v",
+			docInfo.Key, applyErr.baseSeq, applyErr.err,
+		)
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildCache)
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		if doc, err = BuildUncollectedDoc(ctx, be, docInfo, initialServerSeq); err != nil {
+			return nil, err
+		}
+		serverSeq, err = completePullSnapshot(ctx, be, docInfo, reqPack, doc)
 	}
-
-	serverSeq := docInfo.ServerSeq
-	if !be.Config.SnapshotDisableGC {
-		// Read the vector before fixing the server seq of the snapshot, then
-		// bring the snapshot up to the seq stored now. A change pushed by
-		// another client after this request's push may anchor on a node the
-		// vector covers; it must be in the snapshot before the copy is
-		// collected, or the client could never apply it.
-		vector, err := be.DB.GetMinVersionVector(ctx, docInfo.RefKey(), doc.VersionVector())
-		if err != nil {
-			return nil, err
-		}
-		if serverSeq, err = latestServerSeq(ctx, be, docInfo); err != nil {
-			return nil, err
-		}
-		if serverSeq > docInfo.ServerSeq {
-			changes, err := be.DB.FindChangesBetweenServerSeqs(
-				ctx,
-				docInfo.RefKey(),
-				docInfo.ServerSeq+1,
-				serverSeq,
-			)
-			if err != nil {
-				return nil, err
-			}
-			if err := doc.ApplyChangePack(change.NewPack(
-				docInfo.Key,
-				doc.Checkpoint().NextServerSeq(serverSeq),
-				changes,
-				nil,
-				nil,
-			), true); err != nil {
-				return nil, err
-			}
-		}
-
-		if _, err := doc.GarbageCollect(vector); err != nil {
-			return nil, err
-		}
+	if err != nil {
+		return nil, err
 	}
 	cpAfterPull := cpAfterPush.NextServerSeq(serverSeq)
 
