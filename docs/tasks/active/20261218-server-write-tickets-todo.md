@@ -32,6 +32,9 @@ Design: `docs/design/server-writes.md`.
 - [x] `pushPack`: refuse a server write from an old epoch, so a compaction
       between build and push rebuilds it instead of dropping it
       (`TestServerWriteAcrossCompaction`, from review)
+- [x] `pushPack`: refuse a server write when a client change in between may
+      have removed a node it names (`TestServerWriteAfterCollectedRemoval`,
+      from CodeRabbit on #2465)
 - [x] `pullPack`: skip min version vector tracking for the system client
 - [x] `GetMinVersionVector` (memory + Mongo): ignore the system client row
 - [x] Design doc + GC doc pointer

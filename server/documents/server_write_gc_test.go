@@ -84,3 +84,79 @@ func TestServerWriteDoesNotPinGC(t *testing.T) {
 	}
 	assert.Equal(t, 0, doc.GarbageLen())
 }
+
+// A restore built at a head removes every root member by its ticket. A client
+// that removes one of them after that head, and collects it once every client
+// has seen the removal, must still be able to apply the restore: before the
+// restore is stored, nothing else holds the min version vector below it.
+func TestServerWriteAfterCollectedRemoval(t *testing.T) {
+	ctx := context.Background()
+	be, project := newServerWriteBackend(t)
+	clientInfo, docInfo := newServerWriteDoc(t, be, project)
+
+	clientInfo, err := be.DB.TryAttaching(ctx, clientInfo.RefKey(), docInfo.ID)
+	require.NoError(t, err)
+	require.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+	actor, err := clientInfo.OwnActorID()
+	require.NoError(t, err)
+
+	doc := document.New(docInfo.Key)
+	doc.SetActor(actor)
+	sync := func() error {
+		res, err := packs.PushPull(ctx, be, project, clientInfo, docInfo.RefKey(), doc.CreateChangePack(),
+			packs.PushPullOptions{Mode: types.SyncModePushPull, Status: document.StatusAttached})
+		if err != nil {
+			return err
+		}
+		pbPack, err := res.ToPBChangePack()
+		if err != nil {
+			return err
+		}
+		pack, err := converter.FromChangePack(pbPack)
+		if err != nil {
+			return err
+		}
+		return doc.ApplyChangePack(pack)
+	}
+
+	require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetNewObject("k").SetInteger("v", 1)
+		r.SetInteger("keep", 1)
+		return nil
+	}))
+	require.NoError(t, sync())
+
+	attempts := 0
+	_, err = packs.WriteAsServer(ctx, be, project, latestDocInfo(t, be, docInfo), func(sdoc *document.Document) error {
+		attempts++
+		if attempts == 1 {
+			// After the build head: the client removes "k", and once its
+			// row covers the removal it collects the tombstone.
+			require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+				r.Delete("k")
+				return nil
+			}))
+			require.NoError(t, sync())
+			require.NoError(t, sync())
+			require.Equal(t, 0, doc.GarbageLen(), "the client must have collected the removal")
+		}
+
+		// The restore: remove every member by its ticket, then set the root.
+		return sdoc.Update(func(r *json.Object, _ *presence.Presence) error {
+			var keys []string
+			for k := range r.Object.Members() {
+				keys = append(keys, k)
+			}
+			for _, k := range keys {
+				r.Delete(k)
+			}
+			r.SetYSON(yson.Object{"restored": int32(1)})
+			return nil
+		})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, attempts, "the restore must be rebuilt past the removal")
+
+	require.NoError(t, sync(), "the client must apply the stored restore")
+	assert.Equal(t, `{"restored":1}`, doc.Marshal())
+}

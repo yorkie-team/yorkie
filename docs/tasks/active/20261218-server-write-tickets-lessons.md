@@ -46,6 +46,21 @@ it is deterministic: 1 attempt and `{"base":0}` before, 2 attempts and
 for another caller (push-only for the system client), check which of the
 pipeline's error paths that caller actually reaches.
 
+## Review: taking the system row out also took a protection away
+
+CodeRabbit (#2465) found that a restore built at head H names root members by
+ticket, and nothing kept the min version vector below a client removal made
+after H while the restore was in flight. The stale system row used to do that
+by accident, but only after a first server write; the first one was already
+exposed. `TestServerWriteAfterCollectedRemoval` removes a root member, syncs
+until the client collected it, then stores the restore: before the fix the
+client's next sync failed with "DeleteByCreatedAt ...: child not found".
+The fix refuses the write when a change in between may have removed a node
+it names (root-level operations for a restore, nothing for an admin update,
+any operation otherwise). A transient row was rejected because MongoDB caches
+rows per server and admin writes may run on a non-owner. Lesson: when removing
+something that looks like a leak, ask what it was accidentally protecting.
+
 ## Container name collision
 
 `yorkie-it-mongo-a` already existed (exited, created 2026-12-13, bound to

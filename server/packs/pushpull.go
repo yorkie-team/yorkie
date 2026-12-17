@@ -524,11 +524,12 @@ func pushPack(
 			)
 		}
 
-		// 03b. Refuse a server write another one has overtaken. See
+		// 03b. Refuse a server write another write, or a client edit that
+		// may have removed a node it names, has overtaken. See
 		// checkServerWriteHead.
 		if clientInfo.IsServerClient() && len(pushables) > 0 && !epochMismatch {
 			if err := checkServerWriteHead(
-				ctx, be, docKey, cpBeforePush.ServerSeq, currentDocInfo.ServerSeq,
+				ctx, be, docKey, cpBeforePush.ServerSeq, currentDocInfo.ServerSeq, pushableChanges,
 			); err != nil {
 				return nil, nil, time.InitialLamport, change.InitialCheckpoint, err
 			}

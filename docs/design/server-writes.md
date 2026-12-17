@@ -60,11 +60,39 @@ head. If any of them is a system-actor change, the push returns
 `ErrServerWriteConflict` and stores nothing. `WriteAsServer` then reads the
 document again and rebuilds the write at the new head, up to five attempts.
 
-Client changes in between do not refuse the write. They carry their own
-actors, so the server write is a concurrent edit to them, like any client
-edit built at an older checkpoint. Only another server write can share its
-actor, and every server write stored before this one is then part of the
-head it is rebuilt at, so its lamport is higher than theirs.
+Client changes in between cannot collide with it: they carry their own
+actors. Only another server write can share its actor, and every server write
+stored before this one is then part of the head it is rebuilt at, so its
+lamport is higher than theirs.
+
+### A server write is refused once a client may have removed a node it names
+
+A client edit built at an older checkpoint is safe because that client's own
+version vector row keeps the min version vector below every removal it has
+not seen, until its edit is stored. A server write has no row (see below), so
+while it is in flight a client may remove a node the write names, every
+client may see that removal, and a client may collect the node. A write
+stored after that names a node the client no longer has, and the client stops
+syncing ("child not found").
+
+So the check also reads what the write names among the nodes that existed at
+its build head, and refuses it when a client change in between may have
+removed one of them:
+
+- An admin update sets root members. It names only the root, which is never
+  removed, so client changes never refuse it.
+- A restore also removes root members by their tickets. Only an operation on
+  the root can remove a root member, so it is refused when a change in
+  between has an operation on the root. Edits inside members do not refuse it.
+- Any other write is refused by any operation-carrying client change in
+  between, because the ancestors of the nodes it names are not known there.
+
+Presence-only changes never refuse a write. When the check passes, every node
+the write names is still live at the head it is stored on, under
+`DocPushKey`, so no client can have collected it. Once stored, the write is
+an ordinary stored change: a reply never carries a vector that covers a
+change it omits, so a client applies the write before it can collect a node
+removed concurrently with it.
 
 ### A server write is refused once a compaction overtakes it
 
@@ -81,9 +109,10 @@ of the refused write is stored, so the rebuild is safe, and the admin's intent
 
 ### Attempts
 
-Each refusal means another server write or a compaction was stored, so a
-writer is refused at most once per concurrent writer or compaction and lands
-within five attempts when there are fewer than five. A writer that runs out
+A refusal for another server write or a compaction costs one attempt per
+such writer or compaction. A restore on a document whose root keys clients
+keep changing can also be refused by them. A writer that has not landed
+within five attempts gives up. A writer that runs out
 returns `ErrServerWriteConflict` (`FailedPrecondition`) to the caller.
 
 ### Across servers
@@ -131,6 +160,7 @@ like a document that never had a server write.
 | A large document is rebuilt on every attempt | Rebuilds after the first read the snapshot cache the first build filled |
 | Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (#2464) |
 | A compaction between build and push drops the write | Refused like a conflict and rebuilt at the new epoch |
+| A client collects a node the write names before it is stored | Refused when a change in between may have removed such a node, and rebuilt |
 | Rolling deploy | Old servers skip the head check and still store system rows until every server is upgraded |
 | Legacy system rows stay in `versionvectors` | They no longer count for GC; purge removes them with the document |
 
@@ -146,6 +176,7 @@ like a document that never had a server write.
 
 | Alternative | Why not |
 |-------------|---------|
+| A transient version vector row for the in-flight write | MongoDB caches rows per server and admin writes can run on a server that does not own the document, so the owner would not see the row; a row left by a crashed server pins GC until something ages it out |
 | A fresh actor per server write | Adds a version vector entry per write to every client for good, and actor change queries read the system actor as "server" |
 | Hold `DocPushKey` from build to store | Blocks every push to the document while a large cold document is built, and is per process, so it does not cover other servers |
 | Refuse when the head moved at all | Refuses on every client or presence change in between, so writes on a live document fail |
