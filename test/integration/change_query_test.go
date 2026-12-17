@@ -392,10 +392,13 @@ func TestChangeQuery(t *testing.T) {
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 		assert.Equal(t, "ErrHistoryCompacted", converter.ErrorCodeOf(err))
 
-		// A real compaction. Compaction skips attached documents.
-		require.NoError(t, agent.Detach(ctx, dAgent))
-		require.NoError(t, alice.Detach(ctx, dAlice))
-		require.NoError(t, defaultServer.CompactDocument(ctx, dAgent.Key(), false))
+		// A real compaction. Housekeeping also compacts detached documents, so
+		// force it while the clients are attached to raise the epoch just once.
+		defer func() {
+			assert.NoError(t, agent.Detach(ctx, dAgent))
+			assert.NoError(t, alice.Detach(ctx, dAlice))
+		}()
+		require.NoError(t, defaultServer.CompactDocument(ctx, dAgent.Key(), true))
 
 		_, err = adminCli.ListChangeDigests(ctx, "default", dAgent.Key(), admin.ListChangeDigestsOptions{
 			PreviousSeq:   before.History.LastSeq,
