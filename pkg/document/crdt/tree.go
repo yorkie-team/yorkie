@@ -2200,13 +2200,19 @@ func (t *Tree) Edit(
 
 			leftInChildren = content
 			index.TraverseNode(content.Index, func(node *index.Node[*TreeNode], depth int) {
-				// if insertion happens during concurrent editing and parent node has been removed,
-				// make new nodes as tombstone immediately
+				// If insertion happens during concurrent editing and parent node
+				// has been removed, make new nodes as tombstone immediately.
+				// They take the parent's ticket, the one the removal writes on
+				// the replica that inserted them. With editedAt, GC could purge
+				// them while the inserter still names them (#2327).
 				if fromParent.IsRemoved() {
-					node.Value.remove(editedAt)
+					node.Value.remove(fromParent.removedAt)
+					// They were never in Live, so charge GC only.
+					gcSize := node.Value.DataSize()
 					pairs = append(pairs, GCPair{
-						Parent: t,
-						Child:  node.Value,
+						Parent:     t,
+						Child:      node.Value,
+						GCOnlySize: &gcSize,
 					})
 				} else {
 					diff.Add(node.Value.DataSize())
