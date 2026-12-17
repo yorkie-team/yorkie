@@ -30,7 +30,7 @@ writers in the test against five attempts cannot flake.
 but on MongoDB the change upserts run before the conditional document update,
 so a refused write may already have overwritten a stored change. Retrying would
 store the write twice. `WriteAsServer` retries only its own refusal, which runs
-before anything is stored, until `fix-change-store-overwrite` lands.
+before anything is stored, until #2464 lands.
 
 ## Review: a push-only reply hides an epoch mismatch
 

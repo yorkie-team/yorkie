@@ -41,7 +41,7 @@ Design: `docs/design/server-writes.md`.
 
 - Cross-pod correctness relies on `CreateChangeInfos` refusing a write whose
   expected `server_seq` moved instead of overwriting stored changes
-  (branch `fix-change-store-overwrite`).
+  (#2464).
 - Removing the system row's effect means a document whose only row was the
   system's now reaches the empty-vector path of `CreateSnapshotInfo` once a
   later server write no longer stores one (branch
@@ -50,7 +50,7 @@ Design: `docs/design/server-writes.md`.
 ## Follow-ups
 
 - Retry `ErrConflictOnUpdate` in `WriteAsServer` once
-  `fix-change-store-overwrite` lands.
+  #2464 lands.
 - Migration that deletes legacy system rows from `versionvectors`;
   `hasVersionVectorRow` still counts them.
 - Rolling deploy: old servers skip the head check and store system rows

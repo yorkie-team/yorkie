@@ -96,7 +96,7 @@ document cache. Neither the check nor a per-process lock can see that.
 Correctness there relies on `CreateChangeInfos` refusing, with
 `ErrConflictOnUpdate`, a write whose expected `server_seq` has moved instead
 of overwriting the changes stored there. That guarantee comes from a separate
-change (`fix-change-store-overwrite`). Until it lands, MongoDB writes the
+change (#2464). Until it lands, MongoDB writes the
 changes before its conditional document update, so a write that loses this
 race can overwrite a stored change and still return `ErrConflictOnUpdate`;
 that window is the same one client pushes have today.
@@ -129,7 +129,7 @@ like a document that never had a server write.
 |------|------------|
 | A server write on a busy document keeps being refused | Only server writes refuse it; client and presence changes do not |
 | A large document is rebuilt on every attempt | Rebuilds after the first read the snapshot cache the first build filled |
-| Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (`fix-change-store-overwrite`) |
+| Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (#2464) |
 | A compaction between build and push drops the write | Refused like a conflict and rebuilt at the new epoch |
 | Rolling deploy | Old servers skip the head check and still store system rows until every server is upgraded |
 | Legacy system rows stay in `versionvectors` | They no longer count for GC; purge removes them with the document |
