@@ -2719,10 +2719,12 @@ func (c *Client) CreateSnapshotInfo(
 		return fmt.Errorf("compress snapshot of %s: %w", docRefKey, err)
 	}
 
-	// If no opt-in client tracks this doc (i.e., versionvectors has no
-	// row for it), the stored snapshot VV serves no GC purpose. Persist
-	// an empty VV so opt-out-only documents do not accumulate per-actor
-	// entries in snapshot rows. See docs/design/disable-gc-on-attach.md.
+	// If no client has a versionvectors row for this doc (every client
+	// opted out, or nobody is attached), persist an empty VV so that
+	// high-fan-out documents do not accumulate per-actor entries in
+	// snapshot rows. Loading the snapshot raises the vector to the tickets
+	// it holds, which is what deletions need. See
+	// docs/design/disable-gc-on-attach.md.
 	vv := doc.VersionVector()
 	hasOptIn, err := c.hasVersionVectorRow(ctx, docRefKey)
 	if err != nil {
