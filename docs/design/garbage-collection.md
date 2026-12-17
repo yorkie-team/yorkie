@@ -145,6 +145,27 @@ Clients have no such copy: I4 (`DisableGC` attachments, returning clients), undo
 and redo anchors in every type and SDKs that predate the rule are tracked
 separately.
 
+### A node inserted under a removed parent
+
+A replica that already removed a parent creates a node inserted into it as a
+tombstone (`Tree.Edit`). It stamps the node with the parent's `removedAt`, not
+with the insert's ticket (yorkie#2327):
+
+- The inserter keeps naming the node until it sees the removal.
+  `minVersionVector` covers the insert long before that, but it covers the
+  parent's `removedAt` only once the inserter has seen the removal too.
+- On the inserter's replica the removal sweeps the node together with its
+  parent and writes the same ticket. Both replicas then answer the same when a
+  later delete asks whether its editor knew the tombstone. Splits copy the
+  ticket, and `recreateFromSpan` follows the same rule.
+
+Such a node can have a `removedAt` older than its `createdAt`. It was never
+counted in `DocSize.Live`, so its pair is registered with `GCOnlySize`.
+
+SDKs and servers without this rule stamp the insert's ticket, and snapshots
+they wrote keep it. A replica that holds such a stamp can still collect the node
+too early, but only until the inserter has pulled the removal.
+
 ## GC Responsibility by Response Type
 
 GC responsibility is split between server and client depending on the response type:
