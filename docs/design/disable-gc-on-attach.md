@@ -214,6 +214,42 @@ If at least one opt-in client is attached and has pushed a VV row, that
 row's lamports anchor the min, restoring the normal (potentially
 conservative) GC behavior for clients that need to see tombstones.
 
+### Stored Snapshot Vector
+
+When `versionvectors` has no row for the document, `CreateSnapshotInfo` stores
+an empty vector, so high-fan-out documents do not keep an entry per actor in
+every snapshot row. "No row" means every client opted out or nobody is attached
+right now: rows go away on detach, and server-side writes leave none.
+
+The stored vector is not only GC state, though:
+
+- `pullSnapshot` builds the document from the closest stored snapshot when the
+  snapshot cache misses (restart, another node, eviction) and sends its vector
+  with the snapshot. The attaching client takes it as what it has seen, and
+  every change it makes carries it.
+- A Text or Tree deletion removes a node only if its vector covers the node's
+  creation. A vector that misses the node's author makes the deletion a no-op
+  on every other replica: the editor sees `B`, everyone else `BAAAA`.
+- `storeSnapshot` builds the next snapshot on the stored one, so a gap in a
+  stored vector is copied into later rows, empty or not.
+
+Until this was fixed, the empty vector reached clients as is. Now
+`NewInternalDocumentFromSnapshot`, the only path from a stored row's vector to
+a document, raises it to every ticket the snapshot holds
+(`converter.BytesToSnapshotWithVector`). Whoever holds a snapshot has seen each
+of its tickets, so this never claims more than the holder knows; it can claim
+less only for an actor whose tickets are all gone, which no deletion of the
+snapshot's nodes needs. Every reader goes through it: `BuildUncollectedDoc`
+and `storeSnapshot` call it, and `pullSnapshot`, `BuildDocForCheckpoint`,
+compaction, revisions and admin `GetSnapshotMeta` build on those. Rows already
+stored by older servers, empty or built on an empty one, are repaired the same
+way, with no migration.
+
+The walk reads the protobuf message by reflection, so a ticket a later field
+adds is covered without changes. It costs about half of the decode step (about
+10 ms for a snapshot of 60k nodes), only on loads from a stored row, not on
+cache hits.
+
 ### Risks and Mitigation
 
 | Risk | Mitigation |
@@ -233,6 +269,8 @@ conservative) GC behavior for clients that need to see tombstones.
 | Skip `UpdateMinVersionVector` entirely for opt-out PushPulls | The min over participating clients is what opt-in clients need; opt-out clients should not gate GC for others. Skipping is correct and is the main compute win. |
 | Field name `DisableGC` | Matches existing `SnapshotDisableGC` server option; describes the user-visible behavior (no GC) rather than the wire-level optimization (no VV in response). |
 | Flag is on `AttachDocumentRequest` + `PushPullChangesRequest` only | These are the two RPCs that drive a PushPull on behalf of an end client. `DetachDocument` and `RemoveDocument` call PushPull at most once per session; carrying the flag there would burden every client to track a small one-time cost. |
+| Store an empty snapshot VV when no client has a `versionvectors` row | Keeps rows of high-fan-out documents bounded: the vector shares the BSON document with an inline body of up to `SnapshotBodyThreshold`, so `O(num_actors)` entries could push a row past the 16 MB limit. Deletions do not need the stored entries, since loading raises the vector to the snapshot's tickets. |
+| Raise a loaded snapshot's vector to its tickets | Gives every client that attaches from a snapshot a vector covering its nodes, whatever the row holds, and repairs rows stored by older servers with no migration and no history scan. |
 | Snapshot GC uses `MinVersionVector` unchanged | When all clients are opt-out, the function returns the caller's `doc.VersionVector()` and the snapshot is GC'd aggressively. When at least one opt-in client has a stored row, that row anchors the min. Both regimes fall out of existing semantics with no extra code. |
 
 ## Alternatives Considered
@@ -244,6 +282,9 @@ conservative) GC behavior for clients that need to see tombstones.
 | Persist `disable_gc` on `ClientDocInfo` | Conceptually clean — set once, read everywhere — but ends up touching the schema, the `AttachDocument` signature, ~30 test call sites, DeepCopy, the memory and mongo `UpdateClientInfoAfterPushPull` paths, and the mongo client cache equality check. The per-request alternative carries 1 bool on the wire and touches none of that. |
 | Per-request flag in `ChangePack` | The `ChangePack` is a payload object shared by many flows; sticking the wire-level flag in a top-level request field keeps responsibilities clean. |
 | Send VV only when document has tombstones | Requires the server to know the tombstone state of every document, which adds bookkeeping for a narrower benefit than the per-attach opt-out. |
+| Always store `doc.VersionVector()` in the snapshot row | Brings back an unbounded per-actor vector in every row of opt-out, high-fan-out documents, next to an inline body of up to 12 MB. It only tightens GC for actors with no tickets left. |
+| Store an empty VV only if no client ever opted in | Needs a new persisted flag per document, and an opt-in client attaching later still gets the empty vector. |
+| Rebuild an empty stored VV from the stored changes | Reads every change up to the snapshot, and misses rows that are non-empty but built on an empty one. |
 | Lazy/diff VV transmission | Cross-cutting wire change. Helps all docs marginally but does not eliminate `UpdateMinVersionVector` cost for Counter docs. Can be pursued independently. |
 | Drop response VV but keep `UpdateMinVersionVector` | Saves only response bandwidth. Misses the larger server-side compute and storage win for high-fan-out Counter docs. |
 
