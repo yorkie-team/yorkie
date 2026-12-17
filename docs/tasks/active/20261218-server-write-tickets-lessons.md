@@ -32,6 +32,20 @@ so a refused write may already have overwritten a stored change. Retrying would
 store the write twice. `WriteAsServer` retries only its own refusal, which runs
 before anything is stored, until `fix-change-store-overwrite` lands.
 
+## Review: a push-only reply hides an epoch mismatch
+
+An independent review found that a compaction between build and push dropped
+a server write silently: `pushPack` discards stale-epoch changes and leaves
+the error to `preparePack`, whose push-only branch returns before its epoch
+check, so `PushPull` returned nil. The head check had been written to skip
+the epoch-mismatch case, which hid it. A server write from an old epoch is
+now refused with `ErrServerWriteConflict` and rebuilt.
+`TestServerWriteAcrossCompaction` compacts inside the edit callback, once, so
+it is deterministic: 1 attempt and `{"base":0}` before, 2 attempts and
+`{"base":0,"kept":1}` after. Lesson: when a new path reuses a pipeline built
+for another caller (push-only for the system client), check which of the
+pipeline's error paths that caller actually reaches.
+
 ## Container name collision
 
 `yorkie-it-mongo-a` already existed (exited, created 2026-12-13, bound to

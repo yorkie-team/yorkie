@@ -29,6 +29,9 @@ Design: `docs/design/server-writes.md`.
       when a server write was stored after the build head
 - [x] `pushPack`: refuse a server write when a system-actor change was
       stored after its build head (`ErrServerWriteConflict`)
+- [x] `pushPack`: refuse a server write from an old epoch, so a compaction
+      between build and push rebuilds it instead of dropping it
+      (`TestServerWriteAcrossCompaction`, from review)
 - [x] `pullPack`: skip min version vector tracking for the system client
 - [x] `GetMinVersionVector` (memory + Mongo): ignore the system client row
 - [x] Design doc + GC doc pointer
@@ -46,4 +49,13 @@ Design: `docs/design/server-writes.md`.
 
 ## Follow-ups
 
-- Migration that deletes legacy system rows from `versionvectors`.
+- Retry `ErrConflictOnUpdate` in `WriteAsServer` once
+  `fix-change-store-overwrite` lands.
+- Migration that deletes legacy system rows from `versionvectors`;
+  `hasVersionVectorRow` still counts them.
+- Rolling deploy: old servers skip the head check and store system rows
+  until every server is upgraded.
+- `validateChangeActors` accepts client changes stamped with
+  `InitialActorID` (pre-existing), so a client can still collide with a
+  server write.
+- No cross-server head-check test.

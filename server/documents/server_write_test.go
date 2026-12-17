@@ -28,6 +28,8 @@ import (
 	"github.com/yorkie-team/yorkie/api/converter"
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/json"
+	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
 	"github.com/yorkie-team/yorkie/server/backend"
@@ -187,4 +189,41 @@ func TestConcurrentServerWrites(t *testing.T) {
 	assert.Equal(t, head.ServerSeq+writers, final.ServerSeq)
 	assertUniqueServerTickets(t, be, refKey, head.ServerSeq, final.ServerSeq)
 	assertSnapshotRoundTrip(t, be, final)
+}
+
+// A compaction that lands between the build and the push of a server write
+// moves the document to a new epoch. The write must be rebuilt there, not
+// dropped while its caller reports success.
+func TestServerWriteAcrossCompaction(t *testing.T) {
+	ctx := context.Background()
+	be, project := newServerWriteBackend(t)
+	_, docInfo := newServerWriteDoc(t, be, project)
+
+	_, err := documents.UpdateDocument(ctx, be, project, docInfo,
+		yson.Object{"base": int32(0)}, nil, documents.UpdateModeRootOnly)
+	require.NoError(t, err)
+	head := latestDocInfo(t, be, docInfo)
+
+	attempts := 0
+	_, err = packs.WriteAsServer(ctx, be, project, head.DeepCopy(), func(doc *document.Document) error {
+		attempts++
+		if err := doc.Update(func(r *json.Object, p *presence.Presence) error {
+			r.SetInteger("kept", 1)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if attempts > 1 {
+			return nil
+		}
+		return packs.Compact(ctx, be, project.ID, latestDocInfo(t, be, docInfo), true)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, attempts)
+
+	final := latestDocInfo(t, be, docInfo)
+	assert.Equal(t, head.Epoch+1, final.Epoch)
+	built, err := packs.BuildUncollectedDoc(ctx, be, final, final.ServerSeq)
+	require.NoError(t, err)
+	assert.Equal(t, `{"base":0,"kept":1}`, built.Marshal())
 }

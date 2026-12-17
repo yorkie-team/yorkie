@@ -498,6 +498,16 @@ func pushPack(
 			// changes would be inserted into the in-memory changeCache, polluting
 			// it with operations that reference pre-compaction CRDT node IDs.
 			// preparePack will return ErrEpochMismatch to the client downstream.
+			//
+			// A server write pushes only, and a push-only reply skips that
+			// check, so the write would be dropped while its caller reports
+			// success. Refuse it instead, so it is rebuilt at the new epoch.
+			if clientInfo.IsServerClient() && len(pushables) > 0 {
+				return nil, nil, time.InitialLamport, change.InitialCheckpoint, fmt.Errorf(
+					"server write built at epoch %d of %s, compacted to %d: %w",
+					clientDocInfo.Epoch, docKey, currentDocInfo.Epoch, ErrServerWriteConflict,
+				)
+			}
 			if len(pushables) > 0 {
 				logging.From(ctx).Warnf(
 					"discarding %d changes from stale epoch: client(%d) != doc(%d)",

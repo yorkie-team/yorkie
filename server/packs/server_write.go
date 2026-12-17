@@ -31,16 +31,18 @@ import (
 )
 
 // ErrServerWriteConflict is returned when another server write was stored
-// after the head a server write was built at. Nothing of the refused write is
-// stored, so it can be built again at the new head.
+// after the head a server write was built at, or when the document was
+// compacted to a new epoch since. Nothing of the refused write is stored, so
+// it can be built again at the new head.
 var ErrServerWriteConflict = errors.FailedPrecond(
 	"concurrent server write",
 ).WithCode("ErrServerWriteConflict")
 
 // maxServerWriteAttempts bounds how often WriteAsServer rebuilds a write that
-// another server write overtook. Each refusal means another write was stored,
-// so concurrent writers on one document all land within this many attempts
-// as long as there are no more of them than attempts.
+// another server write or a compaction overtook. Each refusal means one of
+// them was stored, so concurrent writers on one document all land within this
+// many attempts as long as there are fewer of them, compactions included,
+// than attempts.
 const maxServerWriteAttempts = 5
 
 // WriteAsServer builds the document at its head as the system client, lets

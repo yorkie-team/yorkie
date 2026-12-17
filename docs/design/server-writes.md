@@ -66,23 +66,46 @@ edit built at an older checkpoint. Only another server write can share its
 actor, and every server write stored before this one is then part of the
 head it is rebuilt at, so its lamport is higher than theirs.
 
-Each refusal means another write was stored, so a writer is refused at most
-once per concurrent writer and lands within five attempts when there are no
-more than five. A writer that runs out returns `ErrServerWriteConflict`
-(`FailedPrecondition`) to the caller.
+### A server write is refused once a compaction overtakes it
+
+A compaction between the build and the push moves the document to a new
+epoch. Housekeeping compacts documents no client has attached, which are the
+documents admin writes usually touch. A client push from the old epoch has
+its changes discarded and gets `ErrEpochMismatch` from the pull, but a
+server write pushes only and a push-only reply skips that check, so the
+write used to be dropped while its caller reported success. `pushPack` now
+returns `ErrServerWriteConflict` for a server write from an old epoch, and
+`WriteAsServer` rebuilds it at the new epoch like any other refusal. Nothing
+of the refused write is stored, so the rebuild is safe, and the admin's intent
+(set this root) holds on the compacted document as well as on the old one.
+
+### Attempts
+
+Each refusal means another server write or a compaction was stored, so a
+writer is refused at most once per concurrent writer or compaction and lands
+within five attempts when there are fewer than five. A writer that runs out
+returns `ErrServerWriteConflict` (`FailedPrecondition`) to the caller.
 
 ### Across servers
 
 On one server the check and the store run under `DocPushKey`, so the check
 sees every write stored before. Another server may store a write between this
 server's check and its store, or this server may read a stale head from its
-document cache. Both are covered by `CreateChangeInfos`, which refuses a
-write whose expected `server_seq` has moved with `ErrConflictOnUpdate` instead
-of overwriting the changes stored there. `WriteAsServer` does not retry that
-error: before that guarantee, a refused write could already have overwritten
-a stored change, and a retry would store it twice. The caller gets the error,
-and the document cache is cleared, so a retried request builds at the real
-head.
+document cache. Neither the check nor a per-process lock can see that.
+
+Correctness there relies on `CreateChangeInfos` refusing, with
+`ErrConflictOnUpdate`, a write whose expected `server_seq` has moved instead
+of overwriting the changes stored there. That guarantee comes from a separate
+change (`fix-change-store-overwrite`). Until it lands, MongoDB writes the
+changes before its conditional document update, so a write that loses this
+race can overwrite a stored change and still return `ErrConflictOnUpdate`;
+that window is the same one client pushes have today.
+
+`WriteAsServer` therefore does not retry `ErrConflictOnUpdate`: before that
+change, the refused write may already be stored, and a retry would store it
+twice. The caller gets the error, and the document cache is cleared, so a
+retried request builds at the real head. Once that change lands, retrying
+`ErrConflictOnUpdate` in `WriteAsServer` becomes safe and is the follow-up.
 
 ### The system client is not a GC participant
 
@@ -106,7 +129,9 @@ like a document that never had a server write.
 |------|------------|
 | A server write on a busy document keeps being refused | Only server writes refuse it; client and presence changes do not |
 | A large document is rebuilt on every attempt | Rebuilds after the first read the snapshot cache the first build filled |
-| Cross-server store races | `CreateChangeInfos` refuses a moved `server_seq` instead of overwriting |
+| Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (`fix-change-store-overwrite`) |
+| A compaction between build and push drops the write | Refused like a conflict and rebuilt at the new epoch |
+| Rolling deploy | Old servers skip the head check and still store system rows until every server is upgraded |
 | Legacy system rows stay in `versionvectors` | They no longer count for GC; purge removes them with the document |
 
 ### Design Decisions
