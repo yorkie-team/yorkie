@@ -90,6 +90,13 @@ The contract other code may rely on:
 > push reclaims it. A change at a presence-only seq at or below the head stays
 > for good and reads as part of the history.
 
+The guarantee holds only once every node runs this implementation. During a
+rolling upgrade an older node still upserts its changes, so it can replace a
+stored change as before, and its compare-and-set does not check
+`write_fence`, so it can commit after a newer node reclaimed its change. Roll
+out with that window in mind, or drain the older nodes before relying on the
+contract.
+
 Two caveats are not closed. A stale insert that lands on a presence-only seq
 at or below the stored head is visible from its insert to its delete. Readers
 cannot tell it from a committed change, and a node that reads the range in

@@ -37,3 +37,8 @@
   commit marker, so narrowed to a warning log and stated in the design doc.
   Low: `_id` time now comes from the node clock; documented in
   `actor-change-query.md`.
+- Round 2 (CodeRabbit on #2464, 5 Minor, all accepted): rolling-upgrade
+  caveat (old nodes upsert and skip the fence); cleanup stated as best
+  effort in the interface contract; bounded, failure-aware waits in the
+  reclaim race test; one document per abandoned-change subtest so `-run`
+  on one works; the below-head warning counts only inserts that landed.
