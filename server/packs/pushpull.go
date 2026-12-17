@@ -514,6 +514,16 @@ func pushPack(
 			)
 		}
 
+		// 03b. Refuse a server write another one has overtaken. See
+		// checkServerWriteHead.
+		if clientInfo.IsServerClient() && len(pushables) > 0 && !epochMismatch {
+			if err := checkServerWriteHead(
+				ctx, be, docKey, cpBeforePush.ServerSeq, currentDocInfo.ServerSeq,
+			); err != nil {
+				return nil, nil, time.InitialLamport, change.InitialCheckpoint, err
+			}
+		}
+
 		// 04. Enforce MaxSizePerDocument. A detach or remove still goes
 		// through, so a client is never stuck on an over-quota document, but
 		// its changes are discarded when they would grow the document:
