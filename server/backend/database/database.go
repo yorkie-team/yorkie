@@ -375,7 +375,12 @@ type Database interface {
 		lastID types.ID,
 	) ([]*ProjectInfo, types.ID, error)
 
-	// CreateChangeInfos stores the given changes then updates the given docInfo.
+	// CreateChangeInfos stores the given changes at the server seqs after the
+	// document's, then moves the document's server seq past them. It never
+	// replaces a change already stored. When the stored document has moved
+	// past the server seq this call started from, it returns
+	// ErrConflictOnUpdate, keeps none of the given changes and caches none of
+	// them; the caller may retry, and the retry reads the stored document.
 	CreateChangeInfos(
 		ctx context.Context,
 		docRefKey types.DocRefKey,

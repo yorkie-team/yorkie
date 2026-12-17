@@ -62,6 +62,19 @@ const (
 	// used, since a cancelled or expired context is the likeliest reason for
 	// that failure and would make the work that repairs it a no-op.
 	compactionUndoTimeout = 5 * gotime.Second
+
+	// changeDiscardTimeout bounds the reads and deletes that clear the changes
+	// a refused CreateChangeInfos inserted. Like compactionUndoTimeout, they
+	// run detached from the context of the failed write.
+	changeDiscardTimeout = 5 * gotime.Second
+
+	// abandonedChangeAge is how old a change past the stored server seq must
+	// be before a push may delete it to take its seq. Such a change belongs
+	// to a write that inserted it and never moved the server seq onto it: a
+	// write that is still running must not lose it, so the age has to exceed
+	// the gap a live write leaves between its insert and its server seq
+	// update, which is one round trip.
+	abandonedChangeAge = gotime.Minute
 )
 
 // Client is a client that connects to Mongo DB and reads or saves Yorkie data.
@@ -2181,7 +2194,10 @@ func (c *Client) FindProjectInfosForRefresh(
 	return infos, tail, nil
 }
 
-// CreateChangeInfos stores the given changes and doc info.
+// CreateChangeInfos stores the given changes and doc info. The docInfo it
+// starts from comes from the document cache and can be behind the stored one,
+// as another node may have stored changes since; see insertChangeInfos for how
+// such a write is refused without touching what the other node stored.
 func (c *Client) CreateChangeInfos(
 	ctx context.Context,
 	refKey types.DocRefKey,
@@ -2222,57 +2238,23 @@ func (c *Client) CreateChangeInfos(
 		}
 	}
 
-	// 03. Store presence-only changes.
-	if len(prChanges) > 0 {
-		var prStore *ChangeStore
-		if cached, ok := c.presenceCache.Get(refKey); ok {
-			prStore = cached
-		} else {
-			prStore = NewChangeStore()
-			c.presenceCache.Add(refKey, prStore)
-		}
-		prStore.ReplaceOrInsert(prChanges)
-	}
-
-	// 04. Store operation changes.
+	// 03. Store operation changes. They are inserted, never upserted: a seq
+	// the docInfo above believes is free may already hold a change another
+	// node stored, when that docInfo is behind the stored document. The
+	// unique index on server_seq refuses such an insert where an upsert would
+	// replace the stored change.
 	if len(opChanges) > 0 {
-		var opModels []mongo.WriteModel
-		for _, c := range opChanges {
-			opModels = append(opModels, mongo.NewUpdateOneModel().SetFilter(bson.M{
-				"project_id": refKey.ProjectID,
-				"doc_id":     refKey.DocID,
-				"server_seq": c.ServerSeq,
-			}).SetUpdate(bson.M{"$set": bson.M{
-				"actor_id":        c.ActorID,
-				"client_seq":      c.ClientSeq,
-				"lamport":         c.Lamport,
-				"version_vector":  c.VersionVector,
-				"message":         c.Message,
-				"operations":      c.Operations,
-				"presence_change": c.PresenceChange,
-			}}).SetUpsert(true))
-		}
-
-		if _, err := c.collection(ColChanges).BulkWrite(
-			ctx,
-			opModels,
-			options.BulkWrite().SetOrdered(false),
-		); err != nil {
+		if err := c.insertChangeInfos(ctx, refKey, initialServerSeq, opChanges); err != nil {
+			if errors.Is(err, database.ErrConflictOnUpdate) {
+				c.docCache.Remove(refKey)
+			}
 			return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 		}
 	}
 
-	var opStore *ChangeStore
-	if cached, ok := c.changeCache.Get(refKey); ok {
-		opStore = cached
-	} else {
-		opStore = NewChangeStore()
-		c.changeCache.Add(refKey, opStore)
-	}
-	opStore.ReplaceOrInsert(opChanges)
-	opStore.ExpandRange(ChangeRange{From: initialServerSeq + 1, To: docInfo.ServerSeq})
-
-	// 05. Update the document info with the given changes.
+	// 04. Update the document info with the given changes. Moving server_seq
+	// past the inserted changes is what makes them visible to readers, which
+	// never read past it.
 	updateFields := bson.M{
 		"server_seq": docInfo.ServerSeq,
 	}
@@ -2293,13 +2275,41 @@ func (c *Client) CreateChangeInfos(
 		"$set": updateFields,
 	})
 	if err != nil {
+		// The update may have applied despite the error, which would make the
+		// inserted changes part of the history, so they stay.
 		c.docCache.Remove(refKey)
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 	}
 	if res.MatchedCount == 0 {
+		// The stored document moved past the docInfo. The changes inserted
+		// above sit at seqs another write took, either beyond its server_seq
+		// or at a presence-only seq that has no change of its own.
 		c.docCache.Remove(refKey)
+		c.discardChangeInfos(ctx, refKey, opChanges)
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, database.ErrConflictOnUpdate)
 	}
+
+	// 05. Cache the changes, now that they are part of the history.
+	if len(prChanges) > 0 {
+		var prStore *ChangeStore
+		if cached, ok := c.presenceCache.Get(refKey); ok {
+			prStore = cached
+		} else {
+			prStore = NewChangeStore()
+			c.presenceCache.Add(refKey, prStore)
+		}
+		prStore.ReplaceOrInsert(prChanges)
+	}
+
+	var opStore *ChangeStore
+	if cached, ok := c.changeCache.Get(refKey); ok {
+		opStore = cached
+	} else {
+		opStore = NewChangeStore()
+		c.changeCache.Add(refKey, opStore)
+	}
+	opStore.ReplaceOrInsert(opChanges)
+	opStore.ExpandRange(ChangeRange{From: initialServerSeq + 1, To: docInfo.ServerSeq})
 
 	if isRemoved {
 		docInfo.RemovedAt = now
@@ -2308,6 +2318,136 @@ func (c *Client) CreateChangeInfos(
 	c.docCache.Add(refKey, docInfo)
 
 	return docInfo, checkpoint, nil
+}
+
+// insertChangeInfos inserts the given changes, which take the seqs right after
+// headSeq. It returns ErrConflictOnUpdate, with none of the changes left
+// stored, when a seq is taken: by a change another write stored, when the
+// stored document is past headSeq, or by a change of a write still on its way.
+//
+// A seq past the stored server_seq can also hold a change that a write
+// inserted and never committed, as it failed in a way that left the change
+// behind. Such a change would refuse every insert at its seq for good, so one
+// older than abandonedChangeAge is deleted and the insert retried once.
+func (c *Client) insertChangeInfos(
+	ctx context.Context,
+	refKey types.DocRefKey,
+	headSeq int64,
+	changes []*database.ChangeInfo,
+) error {
+	for attempt := 0; ; attempt++ {
+		models := make([]mongo.WriteModel, 0, len(changes))
+		for _, cn := range changes {
+			// The ID is set here so that the changes can be deleted again by
+			// it, without touching a change of another write at the same seq.
+			cn.ID = types.ID(bson.NewObjectID().Hex())
+			models = append(models, mongo.NewInsertOneModel().SetDocument(bson.M{
+				"_id":             cn.ID,
+				"project_id":      refKey.ProjectID,
+				"doc_id":          refKey.DocID,
+				"server_seq":      cn.ServerSeq,
+				"actor_id":        cn.ActorID,
+				"client_seq":      cn.ClientSeq,
+				"lamport":         cn.Lamport,
+				"version_vector":  cn.VersionVector,
+				"message":         cn.Message,
+				"operations":      cn.Operations,
+				"presence_change": cn.PresenceChange,
+			}))
+		}
+
+		_, err := c.collection(ColChanges).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+		if err == nil {
+			return nil
+		}
+
+		// server_seq has not moved onto the changes, so none of the ones that
+		// did get in is part of the history yet.
+		c.discardChangeInfos(ctx, refKey, changes)
+		if !mongo.IsDuplicateKeyError(err) {
+			return err
+		}
+		if attempt > 0 {
+			return database.ErrConflictOnUpdate
+		}
+
+		reclaimed, err := c.reclaimAbandonedChangeInfos(ctx, refKey, headSeq)
+		if err != nil {
+			return err
+		}
+		if !reclaimed {
+			return database.ErrConflictOnUpdate
+		}
+	}
+}
+
+// discardChangeInfos deletes the given changes by the IDs insertChangeInfos
+// gave them. It runs on a context of its own, as the failure it cleans up
+// after may be the cancellation of the caller's. A delete that fails leaves
+// changes past the stored server_seq, which reclaimAbandonedChangeInfos
+// clears later.
+func (c *Client) discardChangeInfos(ctx context.Context, refKey types.DocRefKey, changes []*database.ChangeInfo) {
+	if len(changes) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeDiscardTimeout)
+	defer cancel()
+
+	ids := make([]types.ID, 0, len(changes))
+	for _, cn := range changes {
+		ids = append(ids, cn.ID)
+	}
+	if _, err := c.collection(ColChanges).DeleteMany(ctx, bson.M{
+		"project_id": refKey.ProjectID,
+		"doc_id":     refKey.DocID,
+		"_id":        bson.M{"$in": ids},
+	}); err != nil {
+		logging.From(ctx).Warnf("discard refused changes of %s: %v", refKey, err)
+	}
+}
+
+// reclaimAbandonedChangeInfos deletes the changes past headSeq that are older
+// than abandonedChangeAge, if the stored server_seq is still headSeq, and
+// reports whether it deleted any. A stored server_seq past headSeq means the
+// seqs were taken by a committed write, so nothing is deleted.
+func (c *Client) reclaimAbandonedChangeInfos(
+	ctx context.Context,
+	refKey types.DocRefKey,
+	headSeq int64,
+) (bool, error) {
+	var stored struct {
+		ServerSeq int64 `bson:"server_seq"`
+	}
+	if err := c.collection(ColDocuments).FindOne(ctx, bson.M{
+		"project_id": refKey.ProjectID,
+		"_id":        refKey.DocID,
+	}, options.FindOne().SetProjection(bson.M{"server_seq": 1})).Decode(&stored); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return false, fmt.Errorf("%s: %w", refKey, database.ErrDocumentNotFound)
+		}
+		return false, fmt.Errorf("find document of %s: %w", refKey, err)
+	}
+	if stored.ServerSeq != headSeq {
+		return false, nil
+	}
+
+	res, err := c.collection(ColChanges).DeleteMany(ctx, bson.M{
+		"project_id": refKey.ProjectID,
+		"doc_id":     refKey.DocID,
+		"server_seq": bson.M{"$gt": headSeq},
+		"_id":        bson.M{"$lt": bson.NewObjectIDFromTimestamp(gotime.Now().Add(-abandonedChangeAge))},
+	})
+	if err != nil {
+		return false, fmt.Errorf("reclaim abandoned changes of %s: %w", refKey, err)
+	}
+	if res.DeletedCount > 0 {
+		logging.From(ctx).Warnf(
+			"reclaimed %d abandoned changes of %s past server seq %d", res.DeletedCount, refKey, headSeq,
+		)
+	}
+
+	return res.DeletedCount > 0, nil
 }
 
 func (c *Client) CompactChangeInfos(

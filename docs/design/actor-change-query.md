@@ -24,8 +24,9 @@ The server already holds most of what this needs, but nothing exposes it:
   It has no actor filter, computes each page as a seq range from `page_size`
   (`api/types/change_summary.go`), and always returns full operations.
 - `ChangeInfo` has no timestamp (`server/backend/database/change_info.go`).
-  Changes are upserted without `_id`, so the ObjectID is minted on first insert
-  and is the only per-change time.
+  Each change is inserted with an ObjectID `_id` the server node mints at
+  insert time (see [Change Store Conflict](change-store-conflict.md)), which
+  is the only per-change time.
 - `server_seq` is only meaningful within an epoch. Compaction rebuilds the
   document as one change at `server_seq = 1` stamped with `InitialActorID`,
   purges the rest, increments `DocInfo.Epoch` and sets `compacted_at`

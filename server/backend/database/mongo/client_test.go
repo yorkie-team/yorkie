@@ -547,6 +547,108 @@ func TestClient_CompactChangeInfosAcrossNodes(t *testing.T) {
 	testcases.RunCompactChangeInfosAcrossNodesTest(t, nodeA, nodeB, dummyProjectID)
 }
 
+// TestClient_CreateChangeInfosAcrossNodes checks that a node whose cached
+// document is behind the stored one cannot overwrite the changes another node
+// stored: the database checks the server seq of the document only after the
+// changes are written, so a write that replaced a stored change would already
+// have done the damage by then.
+func TestClient_CreateChangeInfosAcrossNodes(t *testing.T) {
+	// Two clients on one database stand in for two server nodes: each keeps
+	// its own document and change caches.
+	nodeA := setupTestWithDummyData(t)
+	nodeB := setupTestWithDummyData(t)
+
+	testcases.RunCreateChangeInfosAcrossNodesTest(t, nodeA, nodeB, func(t *testing.T) database.Database {
+		return setupTestWithDummyData(t)
+	}, dummyProjectID)
+}
+
+// TestClient_CreateChangeInfosAbandonedChange checks the change a failed write
+// can leave past the server seq of the document. The insert-only store would
+// refuse every later push at that seq, so a push deletes such a change once it
+// is old enough to belong to no running write, and only then.
+func TestClient_CreateChangeInfosAbandonedChange(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	require.NoError(t, config.Validate())
+	cli, err := mongo.Dial(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, cli.Close()) })
+
+	raw, err := mongodriver.Connect(options.Client().ApplyURI(config.ConnectionURI))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, raw.Disconnect(ctx)) })
+	changes := raw.Database(config.YorkieDatabase).Collection(mongo.ColChanges)
+
+	clientInfo, err := cli.ActivateClient(ctx, dummyProjectID, t.Name(), nil)
+	require.NoError(t, err)
+	docInfo, err := cli.FindOrCreateDocInfo(
+		ctx, clientInfo.RefKey(), key.Key(fmt.Sprintf("tests$%s-%s", t.Name(), clientInfo.ID)), false,
+	)
+	require.NoError(t, err)
+	refKey := docInfo.RefKey()
+
+	// The raw driver has no codec for types.ID, so the rows name ObjectIDs.
+	oid := func(id types.ID) bson.ObjectID {
+		v, err := bson.ObjectIDFromHex(id.String())
+		require.NoError(t, err)
+		return v
+	}
+	leave := func(id bson.ObjectID, serverSeq int64) {
+		_, err := changes.InsertOne(ctx, bson.M{
+			"_id":        id,
+			"project_id": oid(refKey.ProjectID),
+			"doc_id":     oid(refKey.DocID),
+			"server_seq": serverSeq,
+			"actor_id":   bson.NewObjectID(),
+			"client_seq": 1,
+			"operations": bson.A{[]byte("abandoned")},
+		})
+		require.NoError(t, err)
+	}
+	push := func(clientSeq uint32) (*database.DocInfo, error) {
+		info, _, err := cli.CreateChangeInfos(ctx, refKey, change.InitialCheckpoint, []*database.ChangeInfo{{
+			ProjectID:  refKey.ProjectID,
+			DocID:      refKey.DocID,
+			ActorID:    clientInfo.ID,
+			ClientSeq:  clientSeq,
+			Operations: [][]byte{[]byte("pushed")},
+		}}, false)
+		return info, err
+	}
+
+	t.Run("old abandoned change is reclaimed test", func(t *testing.T) {
+		leave(bson.NewObjectIDFromTimestamp(time.Now().Add(-2*time.Minute)), 1)
+
+		stored, err := push(1)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), stored.ServerSeq)
+
+		infos, err := setupTestWithDummyData(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 1, 1)
+		require.NoError(t, err)
+		require.Len(t, infos, 1)
+		assert.Equal(t, clientInfo.ID, infos[0].ActorID)
+	})
+
+	t.Run("young change past the server seq is left alone test", func(t *testing.T) {
+		// A change this young may belong to a write about to move the server
+		// seq onto it.
+		young := bson.NewObjectID()
+		leave(young, 2)
+
+		_, err := push(2)
+		assert.ErrorIs(t, err, database.ErrConflictOnUpdate)
+
+		count, err := changes.CountDocuments(ctx, bson.M{"_id": young, "server_seq": int64(2)})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), count)
+
+		loaded, err := setupTestWithDummyData(t).FindDocInfoByRefKey(ctx, refKey)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), loaded.ServerSeq)
+	})
+}
+
 func TestClient_RotateProjectKeys(t *testing.T) {
 	t.Run("success: should rotate project API keys", func(t *testing.T) {
 		// Given
