@@ -97,6 +97,9 @@ func unlowerSets(ops []operations.Operation) []operations.Operation {
 	return result
 }
 
+// raceEnabled tells whether the tests run with the race detector.
+var raceEnabled = false
+
 var paragraphPattern = regexp.MustCompile(`<p[^>]*>([^<]*)</p>`)
 
 // editNamed makes one random edit on the tree or the array, or an undo or a
@@ -186,8 +189,14 @@ func TestCachedDocNamesCollected(t *testing.T) {
 	} {
 		t.Run(tc.name+" test", func(t *testing.T) {
 			ctx := context.Background()
+			seeds := tc.seeds
+			if raceEnabled {
+				// Under the race detector the full run takes about ten
+				// minutes, the package's time limit in CI.
+				seeds /= 10
+			}
 			builds, wrong, wrongAttach, rebuilt, stopped := 0, 0, 0, 0, 0
-			for seed := range tc.seeds {
+			for seed := range seeds {
 				rnd := rand.New(rand.NewSource(int64(seed))) //nolint:gosec // a reproducible test
 				d := newUndoDoc(t, nil)
 				var cs []*namedClient
@@ -249,7 +258,7 @@ func TestCachedDocNamesCollected(t *testing.T) {
 			}
 
 			t.Logf("%d docs, %d builds, %d wrong, %d wrong documents handed to a new client, "+
-				"%d rebuilds, %d clients stopped", tc.seeds, builds, wrong, wrongAttach, rebuilt, stopped)
+				"%d rebuilds, %d clients stopped", seeds, builds, wrong, wrongAttach, rebuilt, stopped)
 			require.Zero(t, wrong)
 			require.Zero(t, wrongAttach)
 		})
