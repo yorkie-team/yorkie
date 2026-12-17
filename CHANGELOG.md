@@ -47,7 +47,7 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   actor by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2458.
 - Keep a `Tree` node inserted into a concurrently removed parent until its
   inserter has seen the removal by @hackerwins in
-  https://github.com/yorkie-team/yorkie/pull/XXXX. Other replicas collected it
+  https://github.com/yorkie-team/yorkie/pull/2461. Other replicas collected it
   too early, and the inserter's next edit beside it failed to apply with
   `node not found` on every sync. Such a node no longer lowers
   `DocSize.Live` either.
