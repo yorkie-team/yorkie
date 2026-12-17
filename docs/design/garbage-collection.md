@@ -67,6 +67,11 @@ min([c1:2, c2:3, c3:4], [c1:3, c2:1, c3:5, c4:3])
 
 ```
 
+Only replicas take part. The server's own writes (admin document update,
+revision restore) push as the system client, which is never detached, so it
+stores no row and a row stored by an older server is ignored. See
+[Server Writes](server-writes.md).
+
 ## Seen implies never referenced again
 
 `minVersionVector` covering a removal certifies that every replica has **seen**

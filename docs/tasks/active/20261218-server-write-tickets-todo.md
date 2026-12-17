@@ -1,0 +1,49 @@
+# Server writes: duplicate tickets and a GC-pinning version vector
+
+**Created**: 2026-12-18
+
+Design: `docs/design/server-writes.md`.
+
+## Problem
+
+1. `documents.UpdateDocument` and `revisions.Restore` build the document at
+   `docInfo.ServerSeq` as the system actor (`time.InitialActorID`) and push
+   the edit as the system client. The RPCs share a read lock, and locks are
+   per process, so two server writes built at the same head mint changes
+   with the same actor and lamport, and therefore the same element tickets.
+   Replaying both keeps two elements under one identity; a snapshot round
+   trip drops one of them.
+2. The push goes through `PushPull` without `DisableGC`, so `pullPack` stores
+   a version vector row for the system client. Nothing detaches the system
+   client, so that row holds the min version vector at the write's lamport
+   and tombstones created later are never collected.
+
+## Plan
+
+- [x] Failing tests
+  - [x] `TestUpdateDocumentFromStaleHead`: two updates from one head
+  - [x] `TestConcurrentServerWrites`: updates and restores at once
+  - [x] `TestServerWriteDoesNotPinGC`: client garbage after a server write
+  - [x] `RunSystemVersionVectorIgnoredTest` (memory + Mongo): legacy row
+- [x] `packs.WriteAsServer`: build at head, edit, size check, push; retry
+      when a server write was stored after the build head
+- [x] `pushPack`: refuse a server write when a system-actor change was
+      stored after its build head (`ErrServerWriteConflict`)
+- [x] `pullPack`: skip min version vector tracking for the system client
+- [x] `GetMinVersionVector` (memory + Mongo): ignore the system client row
+- [x] Design doc + GC doc pointer
+- [x] `make verify`, integration tests on a private MongoDB
+
+## Dependencies
+
+- Cross-pod correctness relies on `CreateChangeInfos` refusing a write whose
+  expected `server_seq` moved instead of overwriting stored changes
+  (branch `fix-change-store-overwrite`).
+- Removing the system row's effect means a document whose only row was the
+  system's now reaches the empty-vector path of `CreateSnapshotInfo` once a
+  later server write no longer stores one (branch
+  `fix-snapshot-version-vector`). Legacy rows still count there.
+
+## Follow-ups
+
+- Migration that deletes legacy system rows from `versionvectors`.
