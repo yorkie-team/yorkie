@@ -51,5 +51,7 @@ everyone else `BAAAA`). Rows built on an empty row kept the gap.
   forbids those operations on an opt-out attachment; an SDK guard would
   enforce it.
 - The ticket walk costs about half of a snapshot decode on each load from a
-  stored row. If it shows up in profiles, mark rows stored by a fixed server
-  as complete and skip the walk for them.
+  stored row. If it shows up in profiles, skip it only for rows shown to
+  cover their snapshot, for example a flag set when the stored vector already
+  held every ticket. The server version is not enough: a fixed server still
+  stores an empty vector when no client has a versionvectors row.
