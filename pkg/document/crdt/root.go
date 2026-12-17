@@ -111,6 +111,10 @@ type Root struct {
 	// GarbageCollect may prune once every replica knows them.
 	ledgerHolders map[LedgerHolder]struct{}
 
+	// textRecreated is whether a replayed restore recreated a purged piece of a
+	// text (see MarkTextRecreated).
+	textRecreated bool
+
 	// sizeInGC maps every registered element whose size counts toward
 	// docSize.GC rather than docSize.Live to the exact amount charged. Each
 	// element's size belongs to exactly one of the two, and an element reaches
@@ -642,6 +646,19 @@ func (r *Root) GarbageCollect(vector time.VersionVector) (int, error) {
 // pruned (see LedgerHolder).
 func (r *Root) RegisterLedgerHolder(holder LedgerHolder) {
 	r.ledgerHolders[holder] = struct{}{}
+}
+
+// MarkTextRecreated records that a replayed restore recreated a purged piece of
+// a text. Its neighbours may be purged too, so it can stand elsewhere than on a
+// replica that purged nothing.
+func (r *Root) MarkTextRecreated() {
+	r.textRecreated = true
+}
+
+// TextRecreated tells whether MarkTextRecreated was called since this root was
+// created. A copy starts without the mark.
+func (r *Root) TextRecreated() bool {
+	return r.textRecreated
 }
 
 // pruneLedgers prunes every registered holder and drops the ones with nothing

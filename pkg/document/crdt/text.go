@@ -297,15 +297,8 @@ func (t *Text) DeepCopy() (Element, error) {
 
 	for _, node := range t.Nodes() {
 		current = rgaTreeSplit.InsertAfter(current, node.DeepCopy())
-		insPrevID := node.InsPrevID()
-		if insPrevID != nil {
-			insPrevNode := rgaTreeSplit.FindNode(insPrevID)
-			if insPrevNode == nil {
-				return nil, fmt.Errorf("insPrevNode should be presence")
-			}
-			current.SetInsPrev(insPrevNode)
-		}
 	}
+	rgaTreeSplit.LinkPieces()
 
 	text := NewText(rgaTreeSplit, t.createdAt)
 	text.movedAt = t.movedAt

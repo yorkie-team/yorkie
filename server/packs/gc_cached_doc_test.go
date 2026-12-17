@@ -18,6 +18,7 @@ package packs_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"testing"
@@ -29,8 +30,10 @@ import (
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/key"
 	"github.com/yorkie-team/yorkie/server/backend"
 	"github.com/yorkie-team/yorkie/server/backend/database"
@@ -58,6 +61,13 @@ func cacheWrongDoc(t *testing.T, be *backend.Backend, docInfo *database.DocInfo,
 	cached, err := document.NewInternalDocumentFromSnapshot(docInfo.Key, at, doc.Lamport(), doc.VersionVector(), snapshot)
 	require.NoError(t, err)
 	be.Cache.Snapshot.Add(docInfo.RefKey(), cached)
+}
+
+// uncopyable is an element whose copy fails.
+type uncopyable struct{ crdt.Element }
+
+func (uncopyable) DeepCopy() (crdt.Element, error) {
+	return nil, errors.New("cannot be copied")
 }
 
 func TestCachedDocIsCollected(t *testing.T) {
@@ -113,6 +123,26 @@ func TestCachedDocIsCollected(t *testing.T) {
 		require.Equal(t, 0, rebuilds(t, be, prometheus.SnapshotRebuildCache))
 	})
 
+	t.Run("evicts a cached copy that cannot be copied test", func(t *testing.T) {
+		be, docInfo, changes := setup(t)
+		docInfo = storeChanges(t, be, docInfo, changes...)
+		cached, err := packs.BuildUncollectedDoc(ctx, be, docInfo, docInfo.ServerSeq)
+		require.NoError(t, err)
+		want := cached.Marshal()
+		// An element of its own: setting one the object already holds does nothing.
+		element, err := crdt.NewPrimitive("x", time.MaxTicket)
+		require.NoError(t, err)
+		cached.RootObject().Set("broken", uncopyable{element})
+		be.Cache.Snapshot.Add(docInfo.RefKey(), cached)
+
+		for range 2 {
+			doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
+			require.NoError(t, err)
+			require.Equal(t, want, doc.Marshal())
+			require.Equal(t, 1, rebuilds(t, be, prometheus.SnapshotRebuildCache))
+		}
+	})
+
 	t.Run("storing a snapshot evicts a cached copy that differs test", func(t *testing.T) {
 		for _, at := range []int64{2, 3} {
 			be, docInfo, changes := setup(t)
@@ -157,6 +187,209 @@ func TestCachedDocIsCollected(t *testing.T) {
 		doc, err := packs.BuildInternalDocForServerSeq(ctx, be, docInfo, docInfo.ServerSeq)
 		require.NoError(t, err)
 		require.Equal(t, `{"list":["x","z"]}`, doc.Marshal())
+	})
+}
+
+// undoDoc is a document whose clients sync through PushPull, while the test
+// decides when the server builds it. No snapshot is stored, so nothing but a
+// rebuild evicts the cached document.
+type undoDoc struct {
+	t       *testing.T
+	be      *backend.Backend
+	project *types.Project
+	ref     types.DocRefKey
+	text    func(r *json.Object) *json.Text
+}
+
+func newUndoDoc(t *testing.T, text func(r *json.Object) *json.Text) *undoDoc {
+	be := newMemoryBackend(t)
+	projectInfo, err := be.DB.FindProjectInfoByID(context.Background(), database.DefaultProjectID)
+	require.NoError(t, err)
+	project := projectInfo.ToProject()
+	project.SnapshotThreshold = 1000
+	project.SnapshotInterval = 1 << 40
+	return &undoDoc{t: t, be: be, project: project, text: text}
+}
+
+func (d *undoDoc) attach(name string) *cacheFuzzClient {
+	ctx, docKey := context.Background(), key.Key("undo-of-collected-text")
+	info, err := clients.Activate(ctx, d.be, d.project, name, nil)
+	require.NoError(d.t, err)
+	docInfo, err := documents.FindOrCreateDocInfo(ctx, d.be, info, docKey, false)
+	require.NoError(d.t, err)
+	info, err = clients.AttachDocument(ctx, d.be, info, docInfo, false, 0, change.InitialCheckpoint)
+	require.NoError(d.t, err)
+	d.ref = docInfo.RefKey()
+	actor, err := info.ID.ToActorID()
+	require.NoError(d.t, err)
+	c := &cacheFuzzClient{doc: document.New(docKey), info: info}
+	c.doc.SetActor(actor)
+	return c
+}
+
+// attachBySnapshot attaches a client that gets the document as a snapshot.
+func (d *undoDoc) attachBySnapshot(name string) *cacheFuzzClient {
+	threshold := d.project.SnapshotThreshold
+	d.project.SnapshotThreshold = 1
+	c := d.attach(name)
+	d.sync(c)
+	d.project.SnapshotThreshold = threshold
+	return c
+}
+
+func (d *undoDoc) sync(cs ...*cacheFuzzClient) {
+	for _, c := range cs {
+		require.NoError(d.t, c.sync(d.t, context.Background(), d.be, d.project, d.ref))
+	}
+}
+
+func (d *undoDoc) edit(c *cacheFuzzClient, f func(*json.Text)) {
+	require.NoError(d.t, c.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+		f(d.text(r))
+		return nil
+	}))
+}
+
+func (d *undoDoc) build() *document.InternalDocument {
+	ctx := context.Background()
+	docInfo, err := d.be.DB.FindDocInfoByRefKey(ctx, d.ref)
+	require.NoError(d.t, err)
+	doc, err := packs.BuildInternalDocForServerSeq(ctx, d.be, docInfo, docInfo.ServerSeq)
+	require.NoError(d.t, err)
+	return doc
+}
+
+func (d *undoDoc) rebuilds() int {
+	return rebuilds(d.t, d.be, prometheus.SnapshotRebuildUndo)
+}
+
+// TestUndoOfCollectedSplitText: the server collected the first half of a split
+// text before the undo that brings it back arrived. On that document the half
+// comes back behind the second one, so the document has to be rebuilt: a client
+// that attached with it would put later edits elsewhere than the others.
+func TestUndoOfCollectedSplitText(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		create func(r *json.Object) *json.Text
+		text   func(r *json.Object) *json.Text
+	}{
+		{"in the root",
+			func(r *json.Object) *json.Text { return r.SetNewText("t") },
+			func(r *json.Object) *json.Text { return r.GetText("t") }},
+		{"in an object in an array",
+			func(r *json.Object) *json.Text { return r.SetNewArray("a").AddNewObject().SetNewText("t") },
+			func(r *json.Object) *json.Text { return r.GetArray("a").GetObject(0).GetText("t") }},
+		{"in an array in an object",
+			func(r *json.Object) *json.Text { return r.SetNewObject("o").SetNewArray("a").AddNewText() },
+			func(r *json.Object) *json.Text { return r.GetObject("o").GetArray("a").GetText(0) }},
+	} {
+		for _, undoneIn := range []string{"a build", "a snapshot pull"} {
+			t.Run(tc.name+", undone in "+undoneIn+" test", func(t *testing.T) {
+				d := newUndoDoc(t, tc.text)
+				a, b := d.attach("a"), d.attach("b")
+				require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+					tc.create(r).Edit(0, 0, "hello")
+					return nil
+				}))
+				require.NoError(t, a.doc.ClearHistory())
+				d.sync(a, b)
+				d.edit(b, func(text *json.Text) { text.Edit(1, 3, "") })
+				d.edit(a, func(text *json.Text) {
+					text.Edit(4, 4, "YY")
+					text.Edit(4, 5, "")
+					text.Edit(2, 4, "")
+				})
+				d.sync(a)
+				require.NoError(t, a.doc.Undo())
+				d.sync(b, b)
+				d.build() // collects what a deleted
+				require.Equal(t, 0, d.rebuilds())
+
+				pullsSnapshot := undoneIn == "a snapshot pull"
+				if pullsSnapshot {
+					d.project.SnapshotThreshold = 1
+				}
+				d.sync(a)
+				d.project.SnapshotThreshold = 1000
+				if !pullsSnapshot {
+					d.build()
+				}
+				require.Equal(t, 1, d.rebuilds(), "the server had collected what the undo brings back")
+				d.build()
+				require.Equal(t, 1, d.rebuilds(), "the rebuilt document is kept")
+
+				c := d.attachBySnapshot("c")
+				if !pullsSnapshot { // a snapshot clears the history
+					require.NoError(t, a.doc.Redo())
+				}
+				d.edit(c, func(text *json.Text) { text.Edit(2, 3, "Z") })
+				d.sync(a, b, c, a, b, c)
+				// b is left out: it collected the piece itself, so it has the two
+				// halves in the wrong order, a known limit of undo on the clients.
+				require.Equal(t, a.doc.Marshal(), c.doc.Marshal())
+			})
+		}
+	}
+}
+
+// TestUndoOfCollectedText: the pieces come back in order here, but the "a" of
+// "aPbcd" came back behind the "P" on the collected document.
+func TestUndoOfCollectedText(t *testing.T) {
+	setup := func(t *testing.T) (*undoDoc, *cacheFuzzClient, *cacheFuzzClient) {
+		d := newUndoDoc(t, func(r *json.Object) *json.Text { return r.GetText("t") })
+		a, b := d.attach("a"), d.attach("b")
+		require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+			r.SetNewText("t").Edit(0, 0, "abcd")
+			return nil
+		}))
+		d.sync(a, b, a, b)
+		d.edit(b, func(text *json.Text) { text.Edit(1, 1, "P") })
+		d.edit(b, func(text *json.Text) { text.Edit(0, 1, "") })
+		d.sync(b)
+		return d, a, b
+	}
+	const want = `{"t":[{"val":"a"},{"val":"P"},{"val":"bcd"}]}`
+
+	t.Run("a new client gets the text where it was test", func(t *testing.T) {
+		d, a, b := setup(t)
+		d.sync(a, a)
+		d.build() // collects the "a"
+		require.NoError(t, b.doc.Undo())
+		d.sync(b)
+		require.Equal(t, want, b.doc.Marshal())
+		require.Equal(t, want, d.build().Marshal())
+		require.Equal(t, want, d.attachBySnapshot("c").doc.Marshal())
+		require.Equal(t, 1, d.rebuilds())
+	})
+
+	t.Run("each undo costs one rebuild at most test", func(t *testing.T) {
+		d, a, b := setup(t)
+		for round := range 3 {
+			d.sync(a, b, a, b)
+			d.build() // collects the "a"
+			require.Equal(t, round, d.rebuilds())
+
+			require.NoError(t, b.doc.Undo())
+			d.sync(b)
+			for range 3 {
+				require.Equal(t, want, d.build().Marshal())
+				require.Equal(t, round+1, d.rebuilds())
+			}
+
+			require.NoError(t, b.doc.Redo())
+			d.sync(b)
+			d.build()
+			require.Equal(t, round+1, d.rebuilds())
+		}
+	})
+
+	t.Run("an undo of text that is not collected costs none test", func(t *testing.T) {
+		d, _, b := setup(t) // the other client has not seen the deletion
+		d.build()
+		require.NoError(t, b.doc.Undo())
+		d.sync(b)
+		require.Equal(t, want, d.build().Marshal())
+		require.Equal(t, 0, d.rebuilds())
 	})
 }
 
@@ -324,8 +557,9 @@ func TestCachedDocServesEveryBuild(t *testing.T) {
 		}
 	}
 
-	t.Logf("%d seeds, %d clients stopped, rebuilds: cache %d, stored %d, mismatch %d", cacheFuzzSeeds, stopped,
+	t.Logf("%d seeds, %d clients stopped, rebuilds: cache %d, undo %d, stored %d, mismatch %d", cacheFuzzSeeds, stopped,
 		rebuilds(t, be, prometheus.SnapshotRebuildCache),
+		rebuilds(t, be, prometheus.SnapshotRebuildUndo),
 		rebuilds(t, be, prometheus.SnapshotRebuildStored),
 		rebuilds(t, be, prometheus.SnapshotRebuildMismatch),
 	)

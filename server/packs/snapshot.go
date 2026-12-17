@@ -89,8 +89,9 @@ func BuildDocForCheckpoint(
 // had seen the node removed but had not purged it yet (yorkie#2443). Such a
 // change cannot be applied on the collected copy, so the cache entry is
 // evicted and the document is rebuilt from the closest stored snapshot, which
-// is never collected. Only apply errors trigger the rebuild; database errors
-// and a cancelled context are returned as is.
+// is never collected. A cached document that cannot be copied, or on which an
+// undo brings collected text back, is treated the same. Nothing else triggers
+// the rebuild; database errors and a cancelled context are returned as is.
 func BuildInternalDocForServerSeq(
 	ctx context.Context,
 	be *backend.Backend,
@@ -110,7 +111,7 @@ func BuildInternalDocForServerSeq(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildCache)
+		be.Metrics.AddSnapshotRebuild(applyErr.cacheReason())
 		be.Cache.Snapshot.Remove(docInfo.RefKey())
 		if doc, err = BuildUncollectedDoc(ctx, be, docInfo, serverSeq); err == nil {
 			err = ctx.Err()
@@ -174,8 +175,14 @@ func collectForCache(
 	return err
 }
 
+// errTextRecreated is the reason of a baseApplyError when an undo brought
+// collected text back. Nothing fails then, but the text can stand elsewhere than
+// the stored changes put it, and a client that gets it would differ for good.
+var errTextRecreated = errors.New("an undo brought collected text back")
+
 // baseApplyError is returned when stored changes cannot be applied on a
-// non-empty base, the cached document or a stored snapshot. A rebuild from
+// non-empty base, the cached document or a stored snapshot, or when the cached
+// document cannot be copied or had to bring collected text back. A rebuild from
 // serverSeq 0 may still succeed.
 type baseApplyError struct {
 	baseSeq int64
@@ -188,6 +195,14 @@ func (e *baseApplyError) Error() string {
 
 func (e *baseApplyError) Unwrap() error {
 	return e.err
+}
+
+// cacheReason is the reason to count when the cached document is dropped for e.
+func (e *baseApplyError) cacheReason() string {
+	if errors.Is(e, errTextRecreated) {
+		return prometheus.SnapshotRebuildUndo
+	}
+	return prometheus.SnapshotRebuildCache
 }
 
 // buildFromScratch builds the document at serverSeq by applying the stored
@@ -241,10 +256,14 @@ func buildFromCache(
 
 	doc, err := cached.DeepCopy()
 	if err != nil {
-		return nil, err
+		// The entry would fail every later build too. Let the caller evict it.
+		return nil, &baseApplyError{baseSeq: cached.Checkpoint().ServerSeq, err: err}
 	}
 	if err := applyStoredChanges(ctx, be, docInfo, doc, serverSeq); err != nil {
 		return nil, err
+	}
+	if doc.Root().TextRecreated() {
+		return nil, &baseApplyError{baseSeq: cached.Checkpoint().ServerSeq, err: errTextRecreated}
 	}
 
 	return doc, nil

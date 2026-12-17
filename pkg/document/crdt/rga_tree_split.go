@@ -642,6 +642,25 @@ func (s *RGATreeSplitNode[V]) DeepCopy() *RGATreeSplitNode[V] {
 	return node
 }
 
+// LinkPieces links every piece to the one before it in its insertion. Call it
+// on a split whose nodes were just read from another one or from a snapshot.
+//
+// The link is the nearest lower offset of the same insertion, so the IDs alone
+// give it. Looking up a stored link while reading does not: an undo can bring a
+// purged piece back behind a later piece of its insertion, so a piece can be
+// read before the one it links to.
+func (s *RGATreeSplit[V]) LinkPieces() {
+	for node := s.initialHead.next; node != nil; node = node.next {
+		if node.id.offset == 0 {
+			continue
+		}
+		before := NewRGATreeSplitNodeID(node.createdAt(), node.id.offset-1)
+		if prev := s.findFloorNode(before); prev != nil {
+			node.SetInsPrev(prev)
+		}
+	}
+}
+
 // SetInsPrev sets previous node of this node insertion.
 func (s *RGATreeSplitNode[V]) SetInsPrev(node *RGATreeSplitNode[V]) {
 	s.insPrev = node

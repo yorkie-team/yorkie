@@ -207,7 +207,8 @@ a change fails, or rarely lands elsewhere without an error:
 
 | What happens | What the server does | `reason` |
 |---|---|---|
-| A change fails on the cached document | evicts it and rebuilds from the closest stored snapshot | `cache` |
+| The cached document cannot be copied, or a change fails on it | evicts it and rebuilds from the closest stored snapshot | `cache` |
+| An undo brings collected text back on the cached document | the same; expected, not a fault | `undo` |
 | The cached document differs from the one built for a snapshot | evicts it | `mismatch` |
 | A change fails on a stored snapshot (collected before v0.6.13) | rebuilds from serverSeq 0 | `stored` |
 
@@ -216,6 +217,11 @@ errors and cancelled requests do not trigger a rebuild. The comparison runs once
 per stored snapshot, so a copy that differs can be read, and sent in a snapshot
 response, until then.
 
+- An undo that brings back collected text costs one rebuild. The collected copy
+  no longer knows what stood around the text, so it can put it elsewhere than a
+  replay does: in `abcd`, type `P` after the `a`, delete the `a` and undo, and
+  the copy has `Pabcd` instead of `aPbcd`. The text is live in the rebuilt
+  document, so it costs nothing more until it is deleted and collected again.
 - The document is not collected while changes are stored after it. One of them
   may name a node the vector covers, because the vector counts what a producer
   saw by the time it pushed, not by the time it made the change.
