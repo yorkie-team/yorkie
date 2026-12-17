@@ -639,7 +639,11 @@ func pullPack(
 			// directly via SyncLamport.
 			resPack.VersionVector = nil
 		}
-	} else {
+	} else if !clientInfo.IsServerClient() {
+		// The system client is not a replica: it is never stored and never
+		// detaches, so a row stored for it would hold the min version vector
+		// back for good. Its reply is discarded, so it needs no vector either.
+		// See docs/design/server-writes.md.
 		minVersionVector, err := be.DB.UpdateMinVersionVector(ctx, clientInfo, docInfo.RefKey(), reqPack.VersionVector)
 		if err != nil {
 			return nil, err

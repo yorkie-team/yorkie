@@ -1,0 +1,86 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package documents_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yorkie-team/yorkie/api/converter"
+	"github.com/yorkie-team/yorkie/api/types"
+	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/json"
+	"github.com/yorkie-team/yorkie/pkg/document/presence"
+	"github.com/yorkie-team/yorkie/pkg/document/yson"
+	"github.com/yorkie-team/yorkie/server/documents"
+	"github.com/yorkie-team/yorkie/server/packs"
+)
+
+// A server write must not leave a version vector row behind. The system
+// client is never detached, so such a row would hold the min version vector
+// at the write's lamport and keep every later tombstone uncollected.
+func TestServerWriteDoesNotPinGC(t *testing.T) {
+	ctx := context.Background()
+	be, project := newServerWriteBackend(t)
+	clientInfo, docInfo := newServerWriteDoc(t, be, project)
+
+	clientInfo, err := be.DB.TryAttaching(ctx, clientInfo.RefKey(), docInfo.ID)
+	require.NoError(t, err)
+	require.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+	actor, err := clientInfo.OwnActorID()
+	require.NoError(t, err)
+
+	doc := document.New(docInfo.Key)
+	doc.SetActor(actor)
+	sync := func() {
+		res, err := packs.PushPull(ctx, be, project, clientInfo, docInfo.RefKey(), doc.CreateChangePack(),
+			packs.PushPullOptions{Mode: types.SyncModePushPull, Status: document.StatusAttached})
+		require.NoError(t, err)
+		pbPack, err := res.ToPBChangePack()
+		require.NoError(t, err)
+		pack, err := converter.FromChangePack(pbPack)
+		require.NoError(t, err)
+		require.NoError(t, doc.ApplyChangePack(pack))
+	}
+
+	require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetNewArray("l").AddInteger(1, 2, 3, 4)
+		return nil
+	}))
+	sync()
+
+	_, err = documents.UpdateDocument(ctx, be, project, latestDocInfo(t, be, docInfo),
+		yson.Object{"server": int32(1)}, nil, documents.UpdateModeRootOnly)
+	require.NoError(t, err)
+	sync()
+
+	for range 4 {
+		require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+			r.GetArray("l").Delete(0)
+			return nil
+		}))
+		// The first sync pushes the delete; the second carries the min
+		// version vector that covers it.
+		sync()
+		sync()
+	}
+	assert.Equal(t, 0, doc.GarbageLen())
+}

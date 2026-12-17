@@ -2472,6 +2472,11 @@ func (d *DB) GetMinVersionVector(
 	var infos []database.VersionVectorInfo
 	for raw := iterator.Next(); raw != nil; raw = iterator.Next() {
 		vvi := raw.(*database.VersionVectorInfo)
+		// Servers before the fix stored a row for the system client, which
+		// never detaches. See docs/design/server-writes.md.
+		if vvi.ClientID == database.SystemClientID {
+			continue
+		}
 		infos = append(infos, *vvi)
 	}
 

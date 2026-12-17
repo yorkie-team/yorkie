@@ -3555,6 +3555,48 @@ func RunVersionVectorStableActorTest(t *testing.T, db database.Database, project
 	})
 }
 
+// RunSystemVersionVectorIgnoredTest verifies that a version vector row stored
+// for the system client does not hold the min version vector back. Servers
+// before the fix stored such a row on every server write (admin document
+// update, revision restore) and nothing ever removed it, so it pinned GC for
+// the document until compaction or purge. The row is written here the way
+// those servers wrote it.
+func RunSystemVersionVectorIgnoredTest(t *testing.T, db database.Database, projectID types.ID) {
+	t.Run("system client version vector is ignored test", func(t *testing.T) {
+		ctx := context.Background()
+		docKey := helper.TestKey(t)
+
+		clientInfo, err := db.ActivateClient(ctx, projectID, t.Name(), nil)
+		assert.NoError(t, err)
+		actor, err := clientInfo.OwnActorID()
+		assert.NoError(t, err)
+		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		assert.NoError(t, err)
+		docRefKey := docInfo.RefKey()
+		assert.NoError(t, clientInfo.AttachDocument(docRefKey.DocID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+		assert.NoError(t, db.UpdateClientInfoAfterPushPull(ctx, clientInfo, docInfo))
+
+		// 01. A stale row of the system client, left by an old server write.
+		systemVV := time.VersionVector{time.InitialActorID: 1, actor: 1}
+		_, err = db.UpdateMinVersionVector(ctx, database.SystemClientInfo(projectID, docInfo), docRefKey, systemVV)
+		assert.NoError(t, err)
+
+		// 02. The only attached client has seen far more since.
+		clientVV := time.VersionVector{time.InitialActorID: 1, actor: 9}
+		minVV, err := db.UpdateMinVersionVector(ctx, clientInfo, docRefKey, clientVV)
+		assert.NoError(t, err)
+		v, ok := minVV.Get(actor)
+		assert.True(t, ok)
+		assert.Equal(t, int64(9), v, "the system row must not hold the min version vector back")
+
+		minVV, err = db.GetMinVersionVector(ctx, docRefKey, clientVV)
+		assert.NoError(t, err)
+		v, ok = minVV.Get(actor)
+		assert.True(t, ok)
+		assert.Equal(t, int64(9), v, "the system row must not hold the min version vector back")
+	})
+}
+
 // setupCompaction stores three changes, a snapshot at server seq 3 and the
 // client's version vector, and returns the document as stored with the
 // client's actor.

@@ -2944,7 +2944,9 @@ func (c *Client) UpdateMinVersionVector(
 
 	// 02. Update current client's version vector. If the client is detached, remove it.
 	// This is only for the current client and does not affect the version vector of other clients.
-	if vvMap, ok := c.vectorCache.Get(docRefKey); ok {
+	// The system client is left out of the cache as GetMinVersionVector leaves
+	// its stored row out.
+	if vvMap, ok := c.vectorCache.Get(docRefKey); ok && clientInfo.ID != database.SystemClientID {
 		attached, err := clientInfo.IsAttached(docRefKey.DocID)
 		if err != nil {
 			return nil, err
@@ -2976,9 +2978,13 @@ func (c *Client) GetMinVersionVector(
 	vvMap, ok := c.vectorCache.Get(docRefKey)
 	if !ok {
 		var infos []database.VersionVectorInfo
+		// Servers before the fix stored a row for the system client, which
+		// never detaches. Leave it out so it cannot pin GC. See
+		// docs/design/server-writes.md.
 		cursor, err := c.collection(ColVersionVectors).Find(ctx, bson.M{
 			"project_id": docRefKey.ProjectID,
 			"doc_id":     docRefKey.DocID,
+			"client_id":  bson.M{"$ne": database.SystemClientID},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("find min version vector: %w", err)

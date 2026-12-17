@@ -212,6 +212,10 @@ func TestClient(t *testing.T) {
 		testcases.RunVersionVectorStableActorTest(t, cli, dummyProjectID)
 	})
 
+	t.Run("SystemVersionVectorIgnored test", func(t *testing.T) {
+		testcases.RunSystemVersionVectorIgnoredTest(t, cli, dummyProjectID)
+	})
+
 	t.Run("UpdateProjectInfo test", func(t *testing.T) {
 		testcases.RunUpdateProjectInfoTest(t, cli)
 	})
