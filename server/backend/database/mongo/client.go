@@ -2927,11 +2927,22 @@ func (c *Client) UpdateMinVersionVector(
 	docRefKey types.DocRefKey,
 	vector time.VersionVector,
 ) (time.VersionVector, error) {
+	attached, err := clientInfo.IsAttached(docRefKey.DocID)
+	if err != nil {
+		return nil, err
+	}
+
 	// 01. Update synced version vector of the given client and document.
 	// NOTE(hackerwins): Considering removing the detached client's lamport
 	// from the other clients' version vectors. For now, we just ignore it.
+	//
+	// The write is skipped only for an attached client whose cached vector
+	// already matches. A detach must always delete the row: it usually comes
+	// with the vector the client synced last, since the presence clear it
+	// pushes carries no clock, and a row left behind would hold the minimum
+	// version vector back once the cache is loaded again.
 	needsUpdate := true
-	if vvMap, ok := c.vectorCache.Get(docRefKey); ok {
+	if vvMap, ok := c.vectorCache.Get(docRefKey); ok && attached {
 		if existing, ok := vvMap.Get(clientInfo.ID); ok && vector.Equal(existing) {
 			needsUpdate = false
 		}
@@ -2945,11 +2956,6 @@ func (c *Client) UpdateMinVersionVector(
 	// 02. Update current client's version vector. If the client is detached, remove it.
 	// This is only for the current client and does not affect the version vector of other clients.
 	if vvMap, ok := c.vectorCache.Get(docRefKey); ok {
-		attached, err := clientInfo.IsAttached(docRefKey.DocID)
-		if err != nil {
-			return nil, err
-		}
-
 		if attached {
 			vvMap.Upsert(clientInfo.ID, func(value time.VersionVector, exists bool) time.VersionVector {
 				return vector
@@ -2987,6 +2993,11 @@ func (c *Client) GetMinVersionVector(
 			return nil, fmt.Errorf("find min version vector: %w", err)
 		}
 
+		infos, err = c.removeVersionVectorsOfDeactivatedClients(ctx, docRefKey, infos)
+		if err != nil {
+			return nil, err
+		}
+
 		infoMap := cmap.New[types.ID, time.VersionVector]()
 		for i := range infos {
 			infoMap.Set(infos[i].ClientID, infos[i].VersionVector)
@@ -3001,6 +3012,78 @@ func (c *Client) GetMinVersionVector(
 	copy(vectors, vals)
 	vectors[len(vals)] = vector
 	return time.MinVersionVector(vectors...), nil
+}
+
+// removeVersionVectorsOfDeactivatedClients deletes those of the given rows of
+// a document whose client is no longer activated, and returns the rest.
+//
+// Earlier servers skipped the delete of a detach that came with the vector the
+// client had synced last, and left its row behind. Once the client is
+// deactivated it never syncs again, since ActivateClient makes a new client
+// row every time, so its row only holds the minimum version vector back.
+//
+// The row of a client that is activated but detached from the document stays.
+// An attach writes its row before the client row records the attach, so the
+// client of a row an attach in progress has just written still reads as
+// detached, and deleting that row would let collection pass changes the
+// client has not seen. Such a row goes on a load after the client is
+// deactivated.
+func (c *Client) removeVersionVectorsOfDeactivatedClients(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+	infos []database.VersionVectorInfo,
+) ([]database.VersionVectorInfo, error) {
+	if len(infos) == 0 {
+		return infos, nil
+	}
+
+	clientIDs := make([]types.ID, 0, len(infos))
+	for i := range infos {
+		clientIDs = append(clientIDs, infos[i].ClientID)
+	}
+	cursor, err := c.collection(ColClients).Find(ctx, bson.M{
+		"project_id": docRefKey.ProjectID,
+		"_id":        bson.M{"$in": clientIDs},
+		"status":     database.ClientActivated,
+	}, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return nil, fmt.Errorf("find activated clients of %s: %w", docRefKey, err)
+	}
+	var activated []struct {
+		ID types.ID `bson:"_id"`
+	}
+	if err := cursor.All(ctx, &activated); err != nil {
+		return nil, fmt.Errorf("find activated clients of %s: %w", docRefKey, err)
+	}
+	if len(activated) == len(infos) {
+		return infos, nil
+	}
+
+	isActivated := make(map[types.ID]bool, len(activated))
+	for _, client := range activated {
+		isActivated[client.ID] = true
+	}
+	var kept []database.VersionVectorInfo
+	var removed []types.ID
+	for _, info := range infos {
+		if isActivated[info.ClientID] {
+			kept = append(kept, info)
+		} else {
+			removed = append(removed, info.ClientID)
+		}
+	}
+
+	// The rows are left out of the minimum whether or not the delete lands:
+	// their clients are gone either way, and the next load tries again.
+	if _, err := c.collection(ColVersionVectors).DeleteMany(ctx, bson.M{
+		"project_id": docRefKey.ProjectID,
+		"doc_id":     docRefKey.DocID,
+		"client_id":  bson.M{"$in": removed},
+	}); err != nil {
+		logging.From(ctx).Warnf("remove version vectors of deactivated clients of %s: %v", docRefKey, err)
+	}
+
+	return kept, nil
 }
 
 // updateVersionVector updates the given version vector of the given client

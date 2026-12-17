@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
+	gotime "time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,6 +33,7 @@ import (
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/key"
 	"github.com/yorkie-team/yorkie/server/backend/database"
 	"github.com/yorkie-team/yorkie/server/backend/database/mongo"
@@ -507,7 +508,7 @@ func TestClient_DocCacheUnderReadRacingRemoval(t *testing.T) {
 	case <-readDone:
 		require.NoError(t, readErr)
 		t.Fatal("the read finished without reaching the hook")
-	case <-time.After(10 * time.Second):
+	case <-gotime.After(10 * gotime.Second):
 		t.Fatal("the read did not reach the hook")
 	}
 
@@ -523,7 +524,7 @@ func TestClient_DocCacheUnderReadRacingRemoval(t *testing.T) {
 	select {
 	case removeErr = <-removeDone:
 		removed = true
-	case <-time.After(2 * time.Second):
+	case <-gotime.After(2 * gotime.Second):
 	}
 	close(resume)
 	<-readDone
@@ -545,6 +546,83 @@ func TestClient_CompactChangeInfosAcrossNodes(t *testing.T) {
 	nodeB := setupTestWithDummyData(t)
 
 	testcases.RunCompactChangeInfosAcrossNodesTest(t, nodeA, nodeB, dummyProjectID)
+}
+
+func TestClient_VersionVectorDetachAcrossNodes(t *testing.T) {
+	// Two clients on one database stand in for two server nodes, or for one
+	// node before and after a restart: each keeps its own vector cache.
+	nodeA := setupTestWithDummyData(t)
+	nodeB := setupTestWithDummyData(t)
+
+	testcases.RunVersionVectorDetachTest(t, nodeA, nodeB, dummyProjectID)
+}
+
+// TestClient_VersionVectorOfDeactivatedClient checks that loading the version
+// vectors of a document drops the rows of clients that are no longer
+// activated. Servers up to v0.7.33 left the row of a client that detached
+// with the vector it had synced last, and that row held the minimum version
+// vector back on every later load.
+func TestClient_VersionVectorOfDeactivatedClient(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	nodeA := setupTestWithDummyData(t)
+	nodeB := setupTestWithDummyData(t)
+
+	raw, err := mongodriver.Connect(options.Client().ApplyURI(config.ConnectionURI))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, raw.Disconnect(ctx)) })
+	vectors := raw.Database(config.YorkieDatabase).Collection(mongo.ColVersionVectors)
+
+	docKey := helper.TestKey(t)
+	attach := func(name string) (*database.ClientInfo, types.DocRefKey, time.ActorID) {
+		clientInfo, err := nodeA.ActivateClient(ctx, dummyProjectID, name, nil)
+		require.NoError(t, err)
+		docInfo, err := nodeA.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		require.NoError(t, err)
+		require.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+		require.NoError(t, nodeA.UpdateClientInfoAfterPushPull(ctx, clientInfo, docInfo))
+		actorID, err := clientInfo.ID.ToActorID()
+		require.NoError(t, err)
+		return clientInfo, docInfo.RefKey(), actorID
+	}
+	leaving, refKey, leavingActor := attach(t.Name() + "-leaving")
+	idle, _, idleActor := attach(t.Name() + "-idle")
+	staying, _, stayingActor := attach(t.Name() + "-staying")
+
+	stayingVV := time.VersionVector{leavingActor: 2, idleActor: 3, stayingActor: 9}
+	for clientInfo, vector := range map[*database.ClientInfo]time.VersionVector{
+		leaving: {leavingActor: 2, idleActor: 3},
+		idle:    stayingVV,
+		staying: stayingVV,
+	} {
+		_, err := nodeA.UpdateMinVersionVector(ctx, clientInfo, refKey, vector)
+		require.NoError(t, err)
+	}
+
+	// Detach two clients the way the old server did: the client row records
+	// the detach and the version vector row stays. Then deactivate one.
+	for _, clientInfo := range []*database.ClientInfo{leaving, idle} {
+		require.NoError(t, clientInfo.DetachDocument(refKey.DocID))
+		require.NoError(t, nodeA.UpdateClientInfoAfterPushPull(ctx, clientInfo, &database.DocInfo{
+			ID:        refKey.DocID,
+			ProjectID: refKey.ProjectID,
+		}))
+	}
+	_, err = nodeA.DeactivateClient(ctx, leaving.RefKey())
+	require.NoError(t, err)
+
+	// A node that loads the rows drops the deactivated client's row, so the
+	// staying actor's minimum is no longer held at 0. The row of a client that
+	// is still activated stays: it may be the row of an attach in progress.
+	minVV, err := nodeB.GetMinVersionVector(ctx, refKey, stayingVV)
+	require.NoError(t, err)
+	assert.Equal(t, stayingVV, minVV)
+
+	docID, err := bson.ObjectIDFromHex(refKey.DocID.String())
+	require.NoError(t, err)
+	count, err := vectors.CountDocuments(ctx, bson.M{"doc_id": docID})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), count)
 }
 
 func TestClient_RotateProjectKeys(t *testing.T) {
