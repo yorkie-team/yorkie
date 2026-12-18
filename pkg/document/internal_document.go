@@ -113,6 +113,14 @@ func NewInternalDocument(k key.Key) *InternalDocument {
 }
 
 // NewInternalDocumentFromSnapshot creates a new instance of InternalDocument with the snapshot.
+//
+// The document's vector is the given one raised to every ticket the snapshot
+// holds. A stored vector can miss actors whose nodes the snapshot has: the
+// server stores an empty vector when no client has a versionvectors row for
+// the document, and snapshots built on such a row keep the gap. A deletion
+// made with that vector would not remove those nodes on any other replica,
+// since it would not seem to know them. See
+// docs/design/disable-gc-on-attach.md.
 func NewInternalDocumentFromSnapshot(
 	k key.Key,
 	serverSeq int64,
@@ -120,9 +128,12 @@ func NewInternalDocumentFromSnapshot(
 	vector time.VersionVector,
 	snapshot []byte,
 ) (*InternalDocument, error) {
-	obj, presences, err := converter.BytesToSnapshot(snapshot)
+	obj, presences, content, err := converter.BytesToSnapshotWithVector(snapshot)
 	if err != nil {
 		return nil, err
+	}
+	if vector != nil {
+		content.Max(&vector)
 	}
 
 	return &InternalDocument{
@@ -132,7 +143,7 @@ func NewInternalDocumentFromSnapshot(
 		presences:     presences,
 		onlineClients: make(map[string]bool),
 		checkpoint:    change.InitialCheckpoint.NextServerSeq(serverSeq),
-		changeID:      change.InitialID().SetClocks(lamport, vector),
+		changeID:      change.InitialID().SetClocks(lamport, content),
 
 		// The root came from a snapshot: never re-issue its tickets.
 		absorbedRemote: true,

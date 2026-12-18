@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 # Tasks Archive
@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 138
+Total archived tasks: 139
 
-## 2026/12 (5 tasks)
+## 2026/12 (6 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Cover a loaded snapshot's content in its version vector (2026-12-18) | [20261218-snapshot-version-vector-todo.md](./2026/12/20261218-snapshot-version-vector-todo.md) | [20261218-snapshot-version-vector-lessons.md](./2026/12/20261218-snapshot-version-vector-lessons.md) |
 | Deliver change events through the event webhook (2026-12-14) | [20261214-change-events-todo.md](./2026/12/20261214-change-events-todo.md) | [20261214-change-events-lessons.md](./2026/12/20261214-change-events-lessons.md) |
 | Actor change query: filtered change digests on admin ListChanges (2026-12-12) | [20261212-actor-change-query-todo.md](./2026/12/20261212-actor-change-query-todo.md) | [20261212-actor-change-query-lessons.md](./2026/12/20261212-actor-change-query-lessons.md) |
 | Send a failed provider login back to the dashboard (2026-12-07) | [20261207-login-error-redirect-todo.md](./2026/12/20261207-login-error-redirect-todo.md) | [20261207-login-error-redirect-lessons.md](./2026/12/20261207-login-error-redirect-lessons.md) |

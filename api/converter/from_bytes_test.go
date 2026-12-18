@@ -24,6 +24,11 @@ import (
 
 	"github.com/yorkie-team/yorkie/api/converter"
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
+	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/json"
+	"github.com/yorkie-team/yorkie/pkg/document/presence"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
+	"github.com/yorkie-team/yorkie/test/helper"
 )
 
 // validTicket returns a well-formed TimeTicket (ActorID must be exactly 12 bytes).
@@ -254,4 +259,39 @@ func TestBytesToSnapshotMalformed(t *testing.T) {
 			assert.Nil(t, obj)
 		})
 	}
+}
+
+func TestBytesToSnapshotWithVector(t *testing.T) {
+	t.Run("covers every ticket of the content test", func(t *testing.T) {
+		doc := document.New(helper.TestKey(t))
+		actor, err := time.ActorIDFromHex("000000000000000000000001")
+		assert.NoError(t, err)
+		doc.SetActor(actor)
+		assert.NoError(t, doc.Update(func(root *json.Object, p *presence.Presence) error {
+			root.SetNewText("t").Edit(0, 0, "AAAA")
+			root.SetNewTree("tree", json.TreeNode{
+				Type:     "r",
+				Children: []json.TreeNode{{Type: "text", Value: "AAAA"}},
+			})
+			return nil
+		}))
+		// The last change leaves only a removal ticket behind.
+		assert.NoError(t, doc.Update(func(root *json.Object, p *presence.Presence) error {
+			root.GetText("t").Edit(0, 2, "")
+			return nil
+		}))
+
+		bytes, err := converter.SnapshotToBytes(doc.RootObject(), doc.AllPresences())
+		assert.NoError(t, err)
+		obj, _, vector, err := converter.BytesToSnapshotWithVector(bytes)
+		assert.NoError(t, err)
+		assert.Equal(t, doc.RootObject().Marshal(), obj.Marshal())
+		assert.Equal(t, doc.VersionVector().Marshal(), vector.Marshal())
+	})
+
+	t.Run("empty snapshot test", func(t *testing.T) {
+		_, _, vector, err := converter.BytesToSnapshotWithVector(nil)
+		assert.NoError(t, err)
+		assert.Empty(t, vector)
+	})
 }

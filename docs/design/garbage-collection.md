@@ -198,6 +198,13 @@ anchors on (yorkie#2443, I3 above):
 `BuildInternalDocForServerSeq` collects the document it keeps in the snapshot
 cache with `minVersionVector`. Stored snapshots have not been collected since
 v0.6.13, so they always equal a replay of the stored changes from serverSeq 0.
+Their stored vector can miss actors (it is empty when no client has a
+`versionvectors` row), so loading one raises the vector to the snapshot's
+tickets; see "Stored Snapshot Vector" in
+[Disable GC on Attach](disable-gc-on-attach.md). A document nobody is attached
+to is then collected with that full vector, as one whose clients all caught up
+would be; a detached client's change anchored on a collected node is handled by
+the rebuild above.
 The cache can therefore be wrong without anything being lost, and it is treated
 that way. v0.7.31 to v0.7.33 did not collect it either, and held every
 tombstone of a long-lived document in memory.
