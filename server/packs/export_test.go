@@ -31,3 +31,10 @@ func SetAfterSnapshotPull(hook func(ctx context.Context, refKey types.DocRefKey)
 	afterSnapshotPull = hook
 	return func() { afterSnapshotPull = nil }
 }
+
+// SetAfterSnapshotBuild sets the hook pullSnapshot runs right after the build
+// has cached its document, and returns a function that clears it.
+func SetAfterSnapshotBuild(hook func(ctx context.Context, refKey types.DocRefKey)) func() {
+	afterSnapshotBuild = hook
+	return func() { afterSnapshotBuild = nil }
+}

@@ -512,6 +512,28 @@ func TestSnapshotPullCacheWrite(t *testing.T) {
 		require.Same(t, newer, cached)
 	})
 
+	t.Run("an entry evicted right after the build stays evicted test", func(t *testing.T) {
+		d, late := setup(t)
+		t.Cleanup(packs.SetAfterSnapshotBuild(func(_ context.Context, ref types.DocRefKey) {
+			d.be.Cache.Snapshot.Remove(ref)
+		}))
+		d.sync(late)
+		_, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.False(t, ok)
+	})
+
+	t.Run("an entry replaced right after the build stays test", func(t *testing.T) {
+		d, late := setup(t)
+		newer := document.NewInternalDocument(key.Key("newer"))
+		t.Cleanup(packs.SetAfterSnapshotBuild(func(_ context.Context, ref types.DocRefKey) {
+			d.be.Cache.Snapshot.Add(ref, newer)
+		}))
+		d.sync(late)
+		cached, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.True(t, ok)
+		require.Same(t, newer, cached)
+	})
+
 	t.Run("a cancelled pull caches nothing test", func(t *testing.T) {
 		d, late := setup(t)
 		// The build leaves its own document as the entry; the answer must not

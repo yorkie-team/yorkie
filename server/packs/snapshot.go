@@ -98,6 +98,21 @@ func BuildInternalDocForServerSeq(
 	docInfo *database.DocInfo,
 	serverSeq int64,
 ) (*document.InternalDocument, error) {
+	doc, _, err := buildInternalDocForServerSeq(ctx, be, docInfo, serverSeq)
+	return doc, err
+}
+
+// buildInternalDocForServerSeq is BuildInternalDocForServerSeq that also
+// returns the document it added to the snapshot cache, of which the first
+// result is a copy. A caller that later replaces the entry compares against
+// it: reading the entry back after the build can see an eviction or a
+// replacement that happened in between.
+func buildInternalDocForServerSeq(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	serverSeq int64,
+) (*document.InternalDocument, *document.InternalDocument, error) {
 	doc, err := buildFromCache(ctx, be, docInfo, serverSeq)
 	var applyErr *baseApplyError
 	if errors.As(err, &applyErr) {
@@ -106,7 +121,7 @@ func BuildInternalDocForServerSeq(
 		// rebuild; some range readers ignore ctx, so check it at both
 		// boundaries.
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		be.Metrics.AddSnapshotRebuild(applyErr.cacheReason())
 		be.Cache.Snapshot.Remove(docInfo.RefKey())
@@ -117,11 +132,11 @@ func BuildInternalDocForServerSeq(
 		doc, err = BuildUncollectedDoc(ctx, be, docInfo, serverSeq)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := collectForCache(ctx, be, docInfo, doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// NOTE(hackerwins): Store the last accessed document in the cache.
@@ -137,7 +152,11 @@ func BuildInternalDocForServerSeq(
 		)
 	}
 
-	return doc.DeepCopy()
+	cp, err := doc.DeepCopy()
+	if err != nil {
+		return nil, nil, err
+	}
+	return cp, doc, nil
 }
 
 // collectForCache collects the document with the minimum version vector. It

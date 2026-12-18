@@ -818,6 +818,10 @@ func completePullSnapshot(
 	return serverSeq, nil
 }
 
+// afterSnapshotBuild, when set, runs in pullSnapshot right after the build
+// has cached its document. It is a test seam; production code never sets it.
+var afterSnapshotBuild func(ctx context.Context, refKey types.DocRefKey)
+
 // afterSnapshotPull, when set, runs in pullSnapshot after the answer is built
 // and before it is cached. It is a test seam; production code never sets it.
 var afterSnapshotPull func(ctx context.Context, refKey types.DocRefKey)
@@ -843,13 +847,17 @@ func pullSnapshot(
 		pushedChanges = append(pushedChanges, cn)
 	}
 
-	doc, err := BuildInternalDocForServerSeq(ctx, be, docInfo, initialServerSeq)
+	// base is the document the build cached, which doc is a copy of. The
+	// answer replaces it only if nothing has replaced or evicted it by then.
+	// Take it from the build itself: reading the entry back could already see
+	// another request's eviction or replacement.
+	doc, base, err := buildInternalDocForServerSeq(ctx, be, docInfo, initialServerSeq)
 	if err != nil {
 		return nil, err
 	}
-	// The cached document the build left, which doc is a copy of. The answer
-	// replaces it only if nothing has replaced or evicted it by then.
-	base, _ := be.Cache.Snapshot.Peek(docInfo.RefKey())
+	if afterSnapshotBuild != nil {
+		afterSnapshotBuild(ctx, docInfo.RefKey())
+	}
 
 	serverSeq, err := completePullSnapshot(ctx, be, docInfo, pushedChanges, doc, true)
 	var applyErr *baseApplyError
@@ -910,8 +918,10 @@ func pullSnapshot(
 	//
 	// Keep it only while the entry is still base. Another request may have
 	// evicted base as wrong, and doc, built on base, would be as wrong; or it
-	// may have cached a later document. A cancelled request keeps nothing,
-	// since some range readers ignore ctx (see BuildInternalDocForServerSeq).
+	// may have cached a later document. After the rebuild from the stored
+	// snapshot base is nil, and doc is kept only if the slot is still empty.
+	// A cancelled request keeps nothing, since some range readers ignore ctx
+	// (see BuildInternalDocForServerSeq).
 	if afterSnapshotPull != nil {
 		afterSnapshotPull(ctx, docInfo.RefKey())
 	}
