@@ -681,8 +681,9 @@ func TestClient_CreateChangeInfosReclaimRace(t *testing.T) {
 
 // TestClient_CreateChangeInfosAbandonedChange checks the change a failed write
 // can leave past the server seq of the document. The insert-only store would
-// refuse every later push at that seq, so a push deletes such a change once it
-// is old enough to belong to no running write, and only then.
+// refuse every later push at that seq, so the first push that takes the seq
+// reclaims the change, whatever its age: it advances the write fence, which
+// keeps a write still on its way from committing, then deletes the change.
 func TestClient_CreateChangeInfosAbandonedChange(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)

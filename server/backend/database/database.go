@@ -377,13 +377,14 @@ type Database interface {
 
 	// CreateChangeInfos stores the given changes at the server seqs after the
 	// document's, then moves the document's server seq past them. It never
-	// replaces or deletes a committed change. When the stored document has
-	// moved past the server seq this call started from, it returns
-	// ErrConflictOnUpdate and caches none of the given changes; the caller
-	// may retry, and the retry reads the stored document. Deleting the
-	// changes it inserted is best effort: if that fails, they stay, past the
-	// stored server seq until a later push reclaims them, or for good at a
-	// presence-only seq at or below it.
+	// replaces or deletes a committed change. A call that writes, one with
+	// changes or isRemoved, returns ErrConflictOnUpdate when the stored
+	// document has moved past the server seq it started from, and caches
+	// none of the given changes; the caller may retry, and the retry reads
+	// the stored document. A call with neither returns the stored document
+	// without that check. Deleting the changes it inserted is best effort:
+	// if that fails, they stay, past the stored server seq until a later
+	// push reclaims them, or for good at a presence-only seq at or below it.
 	CreateChangeInfos(
 		ctx context.Context,
 		docRefKey types.DocRefKey,

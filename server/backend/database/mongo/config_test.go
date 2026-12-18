@@ -44,6 +44,16 @@ func TestConfig(t *testing.T) {
 		assert.Error(t, config.Validate())
 	})
 
+	t.Run("reject unacknowledged write concern test", func(t *testing.T) {
+		// Dial refuses it before connecting, so the host is never reached.
+		_, err := mongo.Dial(&mongo.Config{
+			ConnectionTimeout: "5s",
+			PingTimeout:       "5s",
+			ConnectionURI:     "mongodb://unreachable.invalid/?w=0",
+		})
+		assert.ErrorContains(t, err, "unacknowledged write concern")
+	})
+
 	t.Run("reject project cache TTL below cache.MinTTL", func(t *testing.T) {
 		config := &mongo.Config{
 			ConnectionTimeout: "5s",

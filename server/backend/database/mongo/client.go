@@ -125,6 +125,14 @@ func Dial(conf *Config) (*Client, error) {
 		ApplyURI(conf.ConnectionURI).
 		SetRegistry(registry)
 
+	// The change store reads refusals from write results: a duplicate key on
+	// insert, or a compare-and-set that matched nothing. An unacknowledged
+	// write reports neither, and its zero match count would read as a
+	// refusal, after which the store deletes changes it committed.
+	if wc := clientOptions.WriteConcern; wc != nil && !wc.Acknowledged() {
+		return nil, fmt.Errorf("connect to MongoDB: unacknowledged write concern (w=0) is not supported")
+	}
+
 	if conf.MonitoringEnabled {
 		threshold, err := gotime.ParseDuration(conf.MonitoringSlowQueryThreshold)
 		if err != nil {
@@ -2267,7 +2275,7 @@ func (c *Client) CreateChangeInfos(
 			ctx, refKey, docInfo, initialServerSeq, docInfo.ServerSeq, opChanges,
 		); err != nil {
 			c.docCache.Remove(refKey)
-			c.discardChangeInfos(ctx, refKey, opChanges)
+			c.refuseChangeInfos(ctx, refKey, opChanges)
 			return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 		}
 	}
@@ -2307,12 +2315,7 @@ func (c *Client) CreateChangeInfos(
 		// above sit at seqs another write took, either beyond its server_seq
 		// or at a presence-only seq that has no change of its own.
 		c.docCache.Remove(refKey)
-		c.discardChangeInfos(ctx, refKey, opChanges)
-		landed := make([]int64, 0, len(opChanges))
-		for _, cn := range opChanges {
-			landed = append(landed, cn.ServerSeq)
-		}
-		c.warnRefusedBelowHead(ctx, refKey, landed)
+		c.refuseChangeInfos(ctx, refKey, opChanges)
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, database.ErrConflictOnUpdate)
 	}
 
@@ -2435,6 +2438,18 @@ func landedSeqs(err error, changes []*database.ChangeInfo) []int64 {
 		}
 	}
 	return seqs
+}
+
+// refuseChangeInfos discards the given changes, which insertChangeInfos stored
+// in full, after the call was refused before or at its compare-and-set, and
+// logs if one of them may have been readable while it was stored.
+func (c *Client) refuseChangeInfos(ctx context.Context, refKey types.DocRefKey, changes []*database.ChangeInfo) {
+	c.discardChangeInfos(ctx, refKey, changes)
+	seqs := make([]int64, 0, len(changes))
+	for _, cn := range changes {
+		seqs = append(seqs, cn.ServerSeq)
+	}
+	c.warnRefusedBelowHead(ctx, refKey, seqs)
 }
 
 // discardChangeInfos deletes the given changes by the IDs insertChangeInfos
@@ -2580,13 +2595,14 @@ func writeFenceFilter(fence int64) any {
 	return fence
 }
 
-// warnRefusedBelowHead logs when refused changes, inserted at the given seqs,
-// sat at or below the stored server_seq between their insert and their
-// discard. Such a seq is one a
+// warnRefusedBelowHead logs a possible exposure of refused changes inserted
+// at the given seqs: it reads the stored server_seq once, after their
+// discard, and counts the seqs at or below it. Such a seq is one a
 // presence-only change took, which has no row to refuse the insert, and a
-// node that read the range in that window serves the refused change from its
-// change cache. Only a log: the window cannot be told apart from a committed
-// change by a reader.
+// node that read the range while the refused change was stored serves it
+// from its change cache. The head it reads may have moved only after the
+// discard, so a count is possible exposure, not proof. Only a log: a reader
+// cannot tell such a change from a committed one.
 func (c *Client) warnRefusedBelowHead(ctx context.Context, refKey types.DocRefKey, seqs []int64) {
 	if len(seqs) == 0 {
 		return
@@ -2613,7 +2629,7 @@ func (c *Client) warnRefusedBelowHead(ctx context.Context, refKey types.DocRefKe
 	}
 	if below > 0 {
 		logging.From(ctx).Warnf(
-			"%d refused changes of %s were stored at or below server seq %d until discarded",
+			"possible exposure: %d refused changes of %s had seqs at or below server seq %d, read after their discard",
 			below, refKey, stored.ServerSeq,
 		)
 	}
