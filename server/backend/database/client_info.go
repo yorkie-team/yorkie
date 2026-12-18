@@ -100,11 +100,16 @@ type ClientInfo struct {
 	UpdatedAt gotime.Time `bson:"updated_at"`
 }
 
+// SystemClientID is the ID of the system client, the client the server writes
+// documents as. It is never stored and never detaches, so it must not take
+// part in min version vector tracking. See docs/design/server-writes.md.
+var SystemClientID = types.IDFromActorID(time.InitialActorID)
+
 // SystemClientInfo returns a ClientInfo instance representing a system client.
 // It is used for server-side operations such as restoring documents.
 func SystemClientInfo(projectID types.ID, docInfo *DocInfo) *ClientInfo {
 	clientInfo := &ClientInfo{
-		ID:        types.IDFromActorID(time.InitialActorID),
+		ID:        SystemClientID,
 		ProjectID: projectID,
 		Documents: map[types.ID]*ClientDocInfo{
 			docInfo.ID: {

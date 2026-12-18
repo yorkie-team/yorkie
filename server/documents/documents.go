@@ -466,66 +466,53 @@ func UpdateDocument(
 		}
 	}
 
-	doc, err := packs.BuildDocForCheckpoint(ctx, be, docInfo, change.Checkpoint{
-		ServerSeq: docInfo.ServerSeq,
-		ClientSeq: 0,
-	}, time.InitialActorID)
-	if err != nil {
-		return nil, err
-	}
-
-	// 1. Update document root
-	if updateMode == UpdateModeRootOnly || updateMode == UpdateModeBoth {
-		if err = doc.Update(func(r *json.Object, p *presence.Presence) error {
-			r.SetYSON(root)
+	// 1. Validate the document root against the schema rules.
+	validate := func(doc *document.Document) error {
+		if updateMode == UpdateModeDetachSchema || schema == nil {
 			return nil
-		}); err != nil {
-			return nil, err
 		}
-	}
-
-	// 2. Validate document root against schema rules
-	if updateMode != UpdateModeDetachSchema && schema != nil {
 		result := yschema.ValidateYorkieRuleset(doc.RootObject(), schema.Rules)
 		if !result.Valid {
 			var errorMessages []string
 			for _, err := range result.Errors {
 				errorMessages = append(errorMessages, err.Message)
 			}
-			return nil, fmt.Errorf("%w: %s", document.ErrSchemaValidationFailed, strings.Join(errorMessages, ", "))
+			return fmt.Errorf("%w: %s", document.ErrSchemaValidationFailed, strings.Join(errorMessages, ", "))
 		}
+		return nil
 	}
 
-	// 3. Push changes to the server. The push gate only knows the document is
-	// over quota and would refuse this write, including one that shrinks the
-	// document back under the limit, so measure the rebuilt root instead.
+	// 2. Update the document root and store it as a change of the system
+	// client, or only validate the current root when the root is kept.
+	var doc *document.Document
+	var err error
 	if updateMode == UpdateModeRootOnly || updateMode == UpdateModeBoth {
-		if err = packs.CheckLiveSize(
-			docInfo.Key,
-			doc.DocSize(),
-			project.MaxSizePerDocument,
-		); err != nil {
+		doc, err = packs.WriteAsServer(ctx, be, project, docInfo, func(doc *document.Document) error {
+			if err := doc.Update(func(r *json.Object, p *presence.Presence) error {
+				r.SetYSON(root)
+				return nil
+			}); err != nil {
+				return err
+			}
+			return validate(doc)
+		})
+		if err != nil {
 			return nil, err
 		}
-
-		if _, err = packs.PushPull(
-			ctx,
-			be,
-			project,
-			database.SystemClientInfo(project.ID, docInfo),
-			docInfo.RefKey(),
-			doc.CreateChangePack(),
-			packs.PushPullOptions{
-				Mode:            types.SyncModePushOnly,
-				Status:          document.StatusAttached,
-				DisablePresence: docInfo.DisablePresence,
-				SizeChecked:     true,
-			}); err != nil {
+	} else {
+		doc, err = packs.BuildDocForCheckpoint(ctx, be, docInfo, change.Checkpoint{
+			ServerSeq: docInfo.ServerSeq,
+			ClientSeq: 0,
+		}, time.InitialActorID)
+		if err != nil {
+			return nil, err
+		}
+		if err := validate(doc); err != nil {
 			return nil, err
 		}
 	}
 
-	// 4. Update document schema
+	// 3. Update document schema
 	if updateMode != UpdateModeRootOnly {
 		docInfo.Schema = ""
 		if updateMode != UpdateModeDetachSchema {

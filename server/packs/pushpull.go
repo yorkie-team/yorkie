@@ -87,6 +87,10 @@ type PushPullOptions struct {
 	// no way back under the limit. Never set from a client request.
 	SizeChecked bool
 
+	// serverWrite is what a server write names among the nodes that existed
+	// at its build head, set by WriteAsServer. See checkServerWriteHead.
+	serverWrite *writeNames
+
 	// Subject is the end user the auth webhook verified for the request that
 	// pushes these changes, empty when there is none. It stamps the
 	// DocumentChangeEvent webhooks of the pushed changes and is never stored.
@@ -167,7 +171,7 @@ func PushPull(
 		maxSize = 0
 	}
 	pushedChanges, docInfo, initialSeq, cpAfterPush, err := pushPack(
-		ctx, be, clientInfo, docKey, reqPack, maxSize, statusChange,
+		ctx, be, clientInfo, docKey, reqPack, maxSize, statusChange, opts.serverWrite,
 	)
 	if err != nil {
 		be.Metrics.AddPushPullErrors(hostname, project, 1)
@@ -450,6 +454,7 @@ func pushPack(
 	reqPack *change.Pack,
 	maxSize int,
 	statusChange bool,
+	serverWrite *writeNames,
 ) ([]*database.ChangeInfo, *database.DocInfo, int64, change.Checkpoint, error) {
 	cpBeforePush := clientInfo.Checkpoint(docKey.DocID)
 
@@ -498,6 +503,16 @@ func pushPack(
 			// changes would be inserted into the in-memory changeCache, polluting
 			// it with operations that reference pre-compaction CRDT node IDs.
 			// preparePack will return ErrEpochMismatch to the client downstream.
+			//
+			// A server write pushes only, and a push-only reply skips that
+			// check, so the write would be dropped while its caller reports
+			// success. Refuse it instead, so it is rebuilt at the new epoch.
+			if clientInfo.IsServerClient() && len(pushables) > 0 {
+				return nil, nil, time.InitialLamport, change.InitialCheckpoint, fmt.Errorf(
+					"server write built at epoch %d of %s, compacted to %d: %w",
+					clientDocInfo.Epoch, docKey, currentDocInfo.Epoch, ErrServerWriteConflict,
+				)
+			}
 			if len(pushables) > 0 {
 				logging.From(ctx).Warnf(
 					"discarding %d changes from stale epoch: client(%d) != doc(%d)",
@@ -512,6 +527,17 @@ func pushPack(
 				connect.CodeInvalidArgument,
 				errors.InvalidArgument("checkpoint serverSeq exceeds server state").WithCode("ErrInvalidServerSeq"),
 			)
+		}
+
+		// 03b. Refuse a server write another write, or a client edit that
+		// may have removed a node it names, has overtaken. See
+		// checkServerWriteHead.
+		if clientInfo.IsServerClient() && len(pushables) > 0 && !epochMismatch {
+			if err := checkServerWriteHead(
+				ctx, be, docKey, cpBeforePush.ServerSeq, currentDocInfo.ServerSeq, serverWrite, pushableChanges,
+			); err != nil {
+				return nil, nil, time.InitialLamport, change.InitialCheckpoint, err
+			}
 		}
 
 		// 04. Enforce MaxSizePerDocument. A detach or remove still goes
@@ -629,7 +655,11 @@ func pullPack(
 			// directly via SyncLamport.
 			resPack.VersionVector = nil
 		}
-	} else {
+	} else if !clientInfo.IsServerClient() {
+		// The system client is not a replica: it is never stored and never
+		// detaches, so a row stored for it would hold the min version vector
+		// back for good. Its reply is discarded, so it needs no vector either.
+		// See docs/design/server-writes.md.
 		minVersionVector, err := be.DB.UpdateMinVersionVector(ctx, clientInfo, docInfo.RefKey(), reqPack.VersionVector)
 		if err != nil {
 			return nil, err
