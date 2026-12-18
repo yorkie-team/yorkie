@@ -7,6 +7,8 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [v0.7.34] - 2026-12-18
+
 ### Added
 
 - Add `yorkie_snapshot_rebuilds_total{reason}`, which counts documents whose
@@ -30,6 +32,19 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `ListChanges` counts two operations. Stored documents need no migration: a
   stored or received `ArraySet` keeps its meaning.
 
+- Refuse to start with an unacknowledged MongoDB write concern (`w=0`) by
+  @hackerwins in https://github.com/yorkie-team/yorkie/pull/2464. The change
+  store reads refusals from write results, which such a write does not report.
+- Refuse an admin `UpdateDocument` or a revision restore with
+  `FailedPrecondition` when it cannot land after five attempts, by @hackerwins
+  in https://github.com/yorkie-team/yorkie/pull/2465. A restore is retried when
+  a client removes or sets a root member the restore removes; other client
+  changes do not refuse it.
+- Rename the `undo` reason of `yorkie_snapshot_rebuilds_total` to `collected`
+  by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2467. It now also
+  counts a replayed `Tree` restore, `Add` or `ArraySet` that names a node or
+  slot the cache collected.
+
 ### Fixed
 
 - Keep `Array` replicas converged when garbage collection runs during moves,
@@ -51,6 +66,30 @@ and Yorkie adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   too early, and the inserter's next edit beside it failed to apply with
   `node not found` on every sync. Such a node no longer lowers
   `DocSize.Live` either.
+- Bring back collected `Text` that an undo restores in its place, also when
+  the document is loaded from a snapshot, by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2462.
+- Raise the version vector of a loaded snapshot to the tickets it holds by
+  @hackerwins in https://github.com/yorkie-team/yorkie/pull/2466. A snapshot
+  stored with an empty or lower vector lost `Text` and `Tree` deletions after a
+  cache miss.
+- Stop a node whose cached document is behind from overwriting changes another
+  node stored, by @hackerwins in https://github.com/yorkie-team/yorkie/pull/2464.
+  Changes are inserted instead of upserted, and a refused push removes only its
+  own changes.
+- Keep concurrent admin updates and restores from storing changes with the same
+  tickets, and stop them from holding garbage collection back, by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2465. A write from an epoch that a
+  compaction ended is refused instead of being dropped while reporting success.
+- Rebuild the cached document when a replayed `Tree` undo or an `ArraySet` from
+  an SDK before v0.7.34 names a node or slot the cache collected, and collect the
+  cache after an SDK attach, by @hackerwins in
+  https://github.com/yorkie-team/yorkie/pull/2467. A client could attach a
+  document in a different order than the stored one.
+- Apply a push answered with a snapshot after a lost reply only once, delete the
+  version vector row of a detaching client, drop rows of deactivated clients,
+  and skip a remote removal of an element the replica collected, by @hackerwins
+  in https://github.com/yorkie-team/yorkie/pull/2467.
 
 ## [v0.7.33] - 2026-12-14
 

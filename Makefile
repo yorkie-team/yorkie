@@ -1,4 +1,4 @@
-YORKIE_VERSION := 0.7.33
+YORKIE_VERSION := 0.7.34
 
 GO_PROJECT = github.com/yorkie-team/yorkie
 
