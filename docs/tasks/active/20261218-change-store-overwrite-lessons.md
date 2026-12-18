@@ -42,3 +42,16 @@
   effort in the interface contract; bounded, failure-aware waits in the
   reclaim race test; one document per abandoned-change subtest so `-run`
   on one works; the below-head warning counts only inserts that landed.
+- Round 3 (deploy-risk read of #2464): three fixes in de9ec533. A
+  presence-only push moved the head over a leftover past it and committed
+  that leftover as history, so its client got it twice; such pushes now
+  reclaim (head, new head] before the compare-and-set, one indexed range
+  read. During a rolling deploy an older node's upsert keeps the `_id` of
+  the row it overwrites, so a discard by `_id` alone deleted the older
+  node's committed change; the discard now also matches server seq, actor
+  and client seq, which leaves only the same change of the same client
+  (a retry). The one-minute age threshold refused a client's own retry at
+  a leftover's seq; with the fence carrying safety it was dropped.
+- A deploy-risk read (rollout strategy, mixed versions, the hot path's
+  round trips) found what two code reviews missed. Review the upgrade path
+  against the old code, not only the new code against itself.
