@@ -46,6 +46,9 @@ Design: `docs/design/server-writes.md`.
 ## Dependencies
 
 - Merge after #2466 and deploy with or after it (snapshot vector repair).
+- Merge after #2464: across servers the head check can read a stale cached
+  head, and only #2464's refusal of a moved `server_seq` protects the store.
+  Order: #2466, #2464, this PR.
 
 - Cross-pod correctness relies on `CreateChangeInfos` refusing a write whose
   expected `server_seq` moved instead of overwriting stored changes

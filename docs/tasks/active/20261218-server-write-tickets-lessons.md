@@ -78,7 +78,12 @@ one attempt; `TestRestoreRebuildsWhenNamedMemberReplaced` still rebuilds.
 Taking the system row out leaves more documents without any row, so their
 snapshots store an empty vector and lose Text and Tree deletions on a cache
 miss until #2466 repairs reads. The earlier claim that this PR could merge
-first in any order was wrong: it is safe before #2464 but must follow #2466.
+first in any order was wrong: it must follow #2466.
+
+It must follow #2464 too. Across servers the head check can read a stale
+cached head and pass, and only #2464's refusal of a moved `server_seq` keeps
+the write from overwriting changes stored after it. The order is #2466, then
+#2464, then this PR.
 
 ## Container name collision
 

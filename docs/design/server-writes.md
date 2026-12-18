@@ -159,16 +159,20 @@ like a document that never had a server write.
 That path loses Text and Tree deletions when the document is rebuilt from
 such a snapshot after a cache miss, which #2466 repairs on the read side.
 Taking the system row out puts more documents on that path, so this change
-must merge after #2466 and deploy with it or after it. It is safe to merge
-before #2464.
+must merge after #2466 and deploy with it or after it.
+
+It must also merge after #2464. Across servers the head check can read a
+stale cached head and pass, and only #2464's refusal of a moved `server_seq`
+keeps such a write from overwriting changes stored after that head. The merge
+order is #2466, then #2464, then this change.
 
 ### Risks and Mitigation
 
 | Risk | Mitigation |
 |------|------------|
-| A server write on a busy document keeps being refused | Only server writes refuse it; client and presence changes do not |
+| A server write on a busy document keeps being refused | Another server write or a compaction refuses any server write. A restore is also refused by a client change that removes a member the restore removes or sets a key the restore removes. Unrelated client changes and presence changes do not refuse the write; a writer that has not landed within five attempts gives up |
 | A large document is rebuilt on every attempt | Rebuilds after the first read the snapshot cache the first build filled |
-| Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (#2464) |
+| Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (#2464); merge after #2464 |
 | A compaction between build and push drops the write | Refused like a conflict and rebuilt at the new epoch |
 | A client collects a node the write names before it is stored | Refused when a change in between may have removed such a node, and rebuilt |
 | More documents store snapshots with an empty vector, losing Text and Tree deletions after a cache miss | Merge after #2466 and deploy with or after it |
