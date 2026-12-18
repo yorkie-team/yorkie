@@ -1659,6 +1659,51 @@ func RunFindClosestSnapshotInfoTest(t *testing.T, db database.Database, projectI
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), snapshot.ServerSeq)
 	})
+
+	t.Run("store an empty vector without a version vector row test", func(t *testing.T) {
+		// Nobody is attached, so versionvectors has no row for the document
+		// and the row keeps an empty vector. Loading the snapshot must still
+		// give a vector that covers the writer: a client that attaches from
+		// it deletes with that vector.
+		ctx := context.Background()
+		docKey := key.Key(fmt.Sprintf("tests$%s", t.Name()))
+
+		clientInfo, err := db.ActivateClient(ctx, projectID, t.Name(), nil)
+		assert.NoError(t, err)
+		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		assert.NoError(t, err)
+		docRefKey := docInfo.RefKey()
+
+		actorID, err := clientInfo.ID.ToActorID()
+		assert.NoError(t, err)
+		doc := document.New(docKey)
+		doc.SetActor(actorID)
+		assert.NoError(t, doc.Update(func(root *json.Object, p *presence.Presence) error {
+			root.SetNewText("t").Edit(0, 0, "AAAA")
+			return nil
+		}))
+		pack := change.NewPack(doc.Key(), doc.Checkpoint().NextServerSeq(1), nil, nil, nil)
+		assert.NoError(t, doc.ApplyChangePack(pack))
+
+		minVV, err := db.GetMinVersionVector(ctx, docRefKey, time.NewVersionVector())
+		assert.NoError(t, err)
+		assert.Empty(t, minVV, "sanity: no version vector row")
+
+		assert.NoError(t, db.CreateSnapshotInfo(ctx, docRefKey, doc.InternalDocumentForTest()))
+		info, err := db.FindClosestSnapshotInfo(ctx, docRefKey, change.MaxCheckpoint.ServerSeq, true)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(1), info.ServerSeq)
+		assert.Empty(t, info.VersionVector)
+
+		loaded, err := document.NewInternalDocumentFromSnapshot(
+			docKey, info.ServerSeq, info.Lamport, info.VersionVector, info.Snapshot,
+		)
+		assert.NoError(t, err)
+		want, _ := doc.VersionVector().Get(actorID)
+		got, ok := loaded.VersionVector().Get(actorID)
+		assert.True(t, ok, "loaded vector must cover the writer: %s", loaded.VersionVector().Marshal())
+		assert.Equal(t, want, got)
+	})
 }
 
 // RunListUserInfosTest runs the ListUserInfos test for the given db.
