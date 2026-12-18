@@ -625,6 +625,150 @@ func TestClient_VersionVectorOfDeactivatedClient(t *testing.T) {
 	assert.Equal(t, int64(2), count)
 }
 
+func TestClient_VersionVectorLoadRace(t *testing.T) {
+	ctx := context.Background()
+
+	// setup attaches clients to one document on a fresh node, and arms the
+	// node's hook: the first cache miss runs between, after it has read the
+	// rows and before it fills the cache.
+	setup := func(t *testing.T, names ...string) (
+		*mongo.Client, types.DocRefKey, []*database.ClientInfo, []time.ActorID,
+	) {
+		node := setupTestWithDummyData(t)
+		docKey := helper.TestKey(t)
+		var clients []*database.ClientInfo
+		var actors []time.ActorID
+		var refKey types.DocRefKey
+		for _, name := range names {
+			clientInfo, err := node.ActivateClient(ctx, dummyProjectID, t.Name()+"-"+name, nil)
+			require.NoError(t, err)
+			docInfo, err := node.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+			require.NoError(t, err)
+			require.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+			require.NoError(t, node.UpdateClientInfoAfterPushPull(ctx, clientInfo, docInfo))
+			actorID, err := clientInfo.ID.ToActorID()
+			require.NoError(t, err)
+			clients = append(clients, clientInfo)
+			actors = append(actors, actorID)
+			refKey = docInfo.RefKey()
+		}
+		return node, refKey, clients, actors
+	}
+	armOnce := func(node *mongo.Client, between func()) {
+		var once sync.Once
+		node.SetAfterVersionVectorRead(func(types.DocRefKey) { once.Do(between) })
+	}
+
+	t.Run("an attach during a load stays in the cached vectors", func(t *testing.T) {
+		node, refKey, clients, actors := setup(t, "staying", "joining")
+		staying, joining := clients[0], clients[1]
+		stayingVV := time.VersionVector{actors[0]: 5}
+		joiningVV := time.VersionVector{actors[0]: 1, actors[1]: 1}
+
+		// Write the staying client's row behind the node's back, so that its
+		// next call misses the cache.
+		other := setupTestWithDummyData(t)
+		_, err := other.UpdateMinVersionVector(ctx, staying, refKey, stayingVV)
+		require.NoError(t, err)
+
+		armOnce(node, func() {
+			_, err := node.UpdateMinVersionVector(ctx, joining, refKey, joiningVV)
+			require.NoError(t, err)
+		})
+		_, err = node.GetMinVersionVector(ctx, refKey, stayingVV)
+		require.NoError(t, err)
+
+		minVV, err := node.GetMinVersionVector(ctx, refKey, stayingVV)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), minVV.VersionOf(actors[0]))
+	})
+
+	t.Run("a detach during a load stays out of the cached vectors", func(t *testing.T) {
+		node, refKey, clients, actors := setup(t, "staying", "leaving")
+		staying, leaving := clients[0], clients[1]
+		stayingVV := time.VersionVector{actors[0]: 5, actors[1]: 5}
+		leavingVV := time.VersionVector{actors[0]: 1, actors[1]: 1}
+
+		other := setupTestWithDummyData(t)
+		for clientInfo, vector := range map[*database.ClientInfo]time.VersionVector{
+			staying: stayingVV,
+			leaving: leavingVV,
+		} {
+			_, err := other.UpdateMinVersionVector(ctx, clientInfo, refKey, vector)
+			require.NoError(t, err)
+		}
+
+		armOnce(node, func() {
+			require.NoError(t, leaving.DetachDocument(refKey.DocID))
+			_, err := node.UpdateMinVersionVector(ctx, leaving, refKey, leavingVV)
+			require.NoError(t, err)
+		})
+		_, err := node.GetMinVersionVector(ctx, refKey, stayingVV)
+		require.NoError(t, err)
+
+		minVV, err := node.GetMinVersionVector(ctx, refKey, stayingVV)
+		require.NoError(t, err)
+		assert.Equal(t, int64(5), minVV.VersionOf(actors[0]))
+	})
+}
+
+func TestClient_VersionVectorsOfManyDeactivatedClients(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	writer := setupTestWithDummyData(t)
+	reader := setupTestWithDummyData(t)
+
+	raw, err := mongodriver.Connect(options.Client().ApplyURI(config.ConnectionURI))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, raw.Disconnect(ctx)) })
+	vectors := raw.Database(config.YorkieDatabase).Collection(mongo.ColVersionVectors)
+
+	staying, err := writer.ActivateClient(ctx, dummyProjectID, t.Name()+"-staying", nil)
+	require.NoError(t, err)
+	docInfo, err := writer.FindOrCreateDocInfo(ctx, staying.RefKey(), helper.TestKey(t), false)
+	require.NoError(t, err)
+	refKey := docInfo.RefKey()
+	require.NoError(t, staying.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+	require.NoError(t, writer.UpdateClientInfoAfterPushPull(ctx, staying, docInfo))
+	stayingActor, err := staying.ID.ToActorID()
+	require.NoError(t, err)
+
+	// Load the writer's cache first: rows written through a cached map skip
+	// the cleanup, which would otherwise drop each one as it is written.
+	_, err = writer.GetMinVersionVector(ctx, refKey, time.NewVersionVector())
+	require.NoError(t, err)
+
+	// More rows of clients that are not activated than one cleanup query
+	// names, as a popular document collects from clients that leave.
+	const gone = 2100
+	for range gone {
+		clientInfo := &database.ClientInfo{
+			ID:        types.ID(bson.NewObjectID().Hex()),
+			ProjectID: dummyProjectID,
+			Documents: map[types.ID]*database.ClientDocInfo{
+				docInfo.ID: {Status: database.DocumentAttached},
+			},
+		}
+		actorID, err := clientInfo.ID.ToActorID()
+		require.NoError(t, err)
+		_, err = writer.UpdateMinVersionVector(ctx, clientInfo, refKey, time.VersionVector{actorID: 1})
+		require.NoError(t, err)
+	}
+	stayingVV := time.VersionVector{stayingActor: 7}
+	_, err = writer.UpdateMinVersionVector(ctx, staying, refKey, stayingVV)
+	require.NoError(t, err)
+
+	minVV, err := reader.GetMinVersionVector(ctx, refKey, stayingVV)
+	require.NoError(t, err)
+	assert.Equal(t, stayingVV, minVV)
+
+	docID, err := bson.ObjectIDFromHex(refKey.DocID.String())
+	require.NoError(t, err)
+	count, err := vectors.CountDocuments(ctx, bson.M{"doc_id": docID})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+}
+
 func TestClient_RotateProjectKeys(t *testing.T) {
 	t.Run("success: should rotate project API keys", func(t *testing.T) {
 		// Given

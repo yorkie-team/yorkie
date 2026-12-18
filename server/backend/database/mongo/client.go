@@ -100,6 +100,11 @@ type Client struct {
 	// pause a read there and interleave a write; production code never sets
 	// it.
 	afterDocRead func(refKey types.DocRefKey)
+
+	// afterVersionVectorRead, when set, runs in loadVersionVectors between the
+	// read of the rows and the cache fill. Tests use it to let another request
+	// load the map or write a row in that window.
+	afterVersionVectorRead func(refKey types.DocRefKey)
 }
 
 // Dial creates an instance of Client and dials the given MongoDB.
@@ -2955,18 +2960,25 @@ func (c *Client) UpdateMinVersionVector(
 
 	// 02. Update current client's version vector. If the client is detached, remove it.
 	// This is only for the current client and does not affect the version vector of other clients.
-	if vvMap, ok := c.vectorCache.Get(docRefKey); ok {
-		if attached {
-			vvMap.Upsert(clientInfo.ID, func(value time.VersionVector, exists bool) time.VersionVector {
-				return vector
-			})
-		} else {
-			vvMap.Delete(clientInfo.ID)
-		}
+	//
+	// The entry is set on the map loadVersionVectors returns, which loads it
+	// when the cache has none. A map another request loaded before the write
+	// above may still be added after it and miss the write; setting the entry
+	// here, after the load, keeps the client's own entry right either way.
+	vvMap, err := c.loadVersionVectors(ctx, docRefKey)
+	if err != nil {
+		return nil, err
+	}
+	if attached {
+		vvMap.Upsert(clientInfo.ID, func(value time.VersionVector, exists bool) time.VersionVector {
+			return vector
+		})
+	} else {
+		vvMap.Delete(clientInfo.ID)
 	}
 
 	// 03. Calculate the minimum version vector of the given document.
-	return c.GetMinVersionVector(ctx, docRefKey, vector)
+	return minVersionVector(vvMap, vector), nil
 }
 
 // GetMinVersionVector returns the minimum version vector of the given document.
@@ -2975,43 +2987,68 @@ func (c *Client) GetMinVersionVector(
 	docRefKey types.DocRefKey,
 	vector time.VersionVector,
 ) (time.VersionVector, error) {
+	vvMap, err := c.loadVersionVectors(ctx, docRefKey)
+	if err != nil {
+		return nil, err
+	}
+	return minVersionVector(vvMap, vector), nil
+}
+
+// loadVersionVectors returns the cached version vectors of the clients of the
+// given document, and loads them from the database when the cache has none.
+func (c *Client) loadVersionVectors(
+	ctx context.Context,
+	docRefKey types.DocRefKey,
+) (*cmap.Map[types.ID, time.VersionVector], error) {
 	// NOTE(hackerwins): Keep the loaded map instead of reading it back from the
 	// cache. vectorCache is a sharded LRU, so a concurrent Add on the same shard
 	// can evict this key between the Add and the read-back, and the read-back
 	// then reports a missing version vector for a document that has one.
-	vvMap, ok := c.vectorCache.Get(docRefKey)
-	if !ok {
-		var infos []database.VersionVectorInfo
-		cursor, err := c.collection(ColVersionVectors).Find(ctx, bson.M{
-			"project_id": docRefKey.ProjectID,
-			"doc_id":     docRefKey.DocID,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("find min version vector: %w", err)
-		}
-		if err := cursor.All(ctx, &infos); err != nil {
-			return nil, fmt.Errorf("find min version vector: %w", err)
-		}
-
-		infos, err = c.removeVersionVectorsOfDeactivatedClients(ctx, docRefKey, infos)
-		if err != nil {
-			return nil, err
-		}
-
-		infoMap := cmap.New[types.ID, time.VersionVector]()
-		for i := range infos {
-			infoMap.Set(infos[i].ClientID, infos[i].VersionVector)
-		}
-
-		c.vectorCache.Add(docRefKey, infoMap)
-		vvMap = infoMap
+	if vvMap, ok := c.vectorCache.Get(docRefKey); ok {
+		return vvMap, nil
 	}
 
+	var infos []database.VersionVectorInfo
+	cursor, err := c.collection(ColVersionVectors).Find(ctx, bson.M{
+		"project_id": docRefKey.ProjectID,
+		"doc_id":     docRefKey.DocID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find min version vector: %w", err)
+	}
+	if err := cursor.All(ctx, &infos); err != nil {
+		return nil, fmt.Errorf("find min version vector: %w", err)
+	}
+
+	infos = c.removeVersionVectorsOfDeactivatedClients(ctx, docRefKey, infos)
+	if c.afterVersionVectorRead != nil {
+		c.afterVersionVectorRead(docRefKey)
+	}
+
+	infoMap := cmap.New[types.ID, time.VersionVector]()
+	for i := range infos {
+		infoMap.Set(infos[i].ClientID, infos[i].VersionVector)
+	}
+
+	// Another request may have loaded the map while this one read the rows.
+	// Keep the one that is there: entries set on it since its load are newer
+	// than these rows.
+	if loaded, ok := c.vectorCache.PeekOrAdd(docRefKey, infoMap); ok {
+		return loaded, nil
+	}
+	return infoMap, nil
+}
+
+// minVersionVector returns the minimum of the given vectors and the vector.
+func minVersionVector(
+	vvMap *cmap.Map[types.ID, time.VersionVector],
+	vector time.VersionVector,
+) time.VersionVector {
 	vals := vvMap.Values()
 	vectors := make([]time.VersionVector, len(vals)+1)
 	copy(vectors, vals)
 	vectors[len(vals)] = vector
-	return time.MinVersionVector(vectors...), nil
+	return time.MinVersionVector(vectors...)
 }
 
 // removeVersionVectorsOfDeactivatedClients deletes those of the given rows of
@@ -3032,37 +3069,44 @@ func (c *Client) removeVersionVectorsOfDeactivatedClients(
 	ctx context.Context,
 	docRefKey types.DocRefKey,
 	infos []database.VersionVectorInfo,
-) ([]database.VersionVectorInfo, error) {
+) []database.VersionVectorInfo {
 	if len(infos) == 0 {
-		return infos, nil
+		return infos
 	}
 
-	clientIDs := make([]types.ID, 0, len(infos))
-	for i := range infos {
-		clientIDs = append(clientIDs, infos[i].ClientID)
+	// The cleanup is best effort: when the clients cannot be read, every row
+	// counts, as on earlier servers, and a later load tries again.
+	isActivated := make(map[types.ID]bool, len(infos))
+	for start := 0; start < len(infos); start += versionVectorCleanupBatchSize {
+		end := min(start+versionVectorCleanupBatchSize, len(infos))
+		clientIDs := make([]types.ID, 0, end-start)
+		for i := start; i < end; i++ {
+			clientIDs = append(clientIDs, infos[i].ClientID)
+		}
+		cursor, err := c.collection(ColClients).Find(ctx, bson.M{
+			"project_id": docRefKey.ProjectID,
+			"_id":        bson.M{"$in": clientIDs},
+			"status":     database.ClientActivated,
+		}, options.Find().SetProjection(bson.M{"_id": 1}))
+		if err != nil {
+			logging.From(ctx).Warnf("find activated clients of %s: %v", docRefKey, err)
+			return infos
+		}
+		var activated []struct {
+			ID types.ID `bson:"_id"`
+		}
+		if err := cursor.All(ctx, &activated); err != nil {
+			logging.From(ctx).Warnf("find activated clients of %s: %v", docRefKey, err)
+			return infos
+		}
+		for _, client := range activated {
+			isActivated[client.ID] = true
+		}
 	}
-	cursor, err := c.collection(ColClients).Find(ctx, bson.M{
-		"project_id": docRefKey.ProjectID,
-		"_id":        bson.M{"$in": clientIDs},
-		"status":     database.ClientActivated,
-	}, options.Find().SetProjection(bson.M{"_id": 1}))
-	if err != nil {
-		return nil, fmt.Errorf("find activated clients of %s: %w", docRefKey, err)
-	}
-	var activated []struct {
-		ID types.ID `bson:"_id"`
-	}
-	if err := cursor.All(ctx, &activated); err != nil {
-		return nil, fmt.Errorf("find activated clients of %s: %w", docRefKey, err)
-	}
-	if len(activated) == len(infos) {
-		return infos, nil
+	if len(isActivated) == len(infos) {
+		return infos
 	}
 
-	isActivated := make(map[types.ID]bool, len(activated))
-	for _, client := range activated {
-		isActivated[client.ID] = true
-	}
 	var kept []database.VersionVectorInfo
 	var removed []types.ID
 	for _, info := range infos {
@@ -3075,16 +3119,25 @@ func (c *Client) removeVersionVectorsOfDeactivatedClients(
 
 	// The rows are left out of the minimum whether or not the delete lands:
 	// their clients are gone either way, and the next load tries again.
-	if _, err := c.collection(ColVersionVectors).DeleteMany(ctx, bson.M{
-		"project_id": docRefKey.ProjectID,
-		"doc_id":     docRefKey.DocID,
-		"client_id":  bson.M{"$in": removed},
-	}); err != nil {
-		logging.From(ctx).Warnf("remove version vectors of deactivated clients of %s: %v", docRefKey, err)
+	for start := 0; start < len(removed); start += versionVectorCleanupBatchSize {
+		end := min(start+versionVectorCleanupBatchSize, len(removed))
+		if _, err := c.collection(ColVersionVectors).DeleteMany(ctx, bson.M{
+			"project_id": docRefKey.ProjectID,
+			"doc_id":     docRefKey.DocID,
+			"client_id":  bson.M{"$in": removed[start:end]},
+		}); err != nil {
+			logging.From(ctx).Warnf("remove version vectors of deactivated clients of %s: %v", docRefKey, err)
+			break
+		}
 	}
 
-	return kept, nil
+	return kept
 }
+
+// versionVectorCleanupBatchSize is the most client IDs one query of
+// removeVersionVectorsOfDeactivatedClients names, so that a document with many
+// rows left behind stays under the size limit of a command.
+const versionVectorCleanupBatchSize = 1000
 
 // updateVersionVector updates the given version vector of the given client
 func (c *Client) updateVersionVector(

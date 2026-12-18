@@ -24,3 +24,10 @@ import "github.com/yorkie-team/yorkie/api/types"
 func (c *Client) SetAfterDocRead(hook func(refKey types.DocRefKey)) {
 	c.afterDocRead = hook
 }
+
+// SetAfterVersionVectorRead sets the hook loadVersionVectors runs between the
+// read of the rows of a cache miss and the cache fill. Set it before the client
+// is used concurrently.
+func (c *Client) SetAfterVersionVectorRead(hook func(refKey types.DocRefKey)) {
+	c.afterVersionVectorRead = hook
+}
