@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
@@ -42,6 +43,48 @@ func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
 		return nil, nil, fmt.Errorf("unmarshal snapshot: %w", err)
 	}
 
+	return fromSnapshot(pbSnapshot)
+}
+
+// BytesToSnapshotWithVector is BytesToSnapshot that also returns the version
+// vector of the snapshot's content: for each actor, the largest lamport of the
+// tickets the snapshot holds. Whoever holds the snapshot has seen every one of
+// those tickets, so the vector never claims more than its holder knows.
+func BytesToSnapshotWithVector(snapshot []byte) (*crdt.Object, *presence.Map, time.VersionVector, error) {
+	vector := time.NewVersionVector()
+	if len(snapshot) == 0 {
+		obj, presences, err := BytesToSnapshot(snapshot)
+		return obj, presences, vector, err
+	}
+
+	pbSnapshot := &api.Snapshot{}
+	if err := proto.Unmarshal(snapshot, pbSnapshot); err != nil {
+		return nil, nil, nil, fmt.Errorf("unmarshal snapshot: %w", err)
+	}
+
+	obj, presences, err := fromSnapshot(pbSnapshot)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	// Key by the raw actor bytes so that a ticket costs a map lookup, not a
+	// conversion.
+	lamports := make(map[string]int64)
+	collectTickets(pbSnapshot.ProtoReflect(), lamports)
+	for actor, lamport := range lamports {
+		// The root decoded above, so a ticket left out here is one the
+		// conversion does not read.
+		actorID, err := time.ActorIDFromBytes([]byte(actor))
+		if err != nil || actorID == time.MaxActorID {
+			continue
+		}
+		vector.Set(actorID, lamport)
+	}
+
+	return obj, presences, vector, nil
+}
+
+func fromSnapshot(pbSnapshot *api.Snapshot) (*crdt.Object, *presence.Map, error) {
 	obj, err := fromJSONElement(pbSnapshot.GetRoot())
 	if err != nil {
 		return nil, nil, err
@@ -53,6 +96,45 @@ func BytesToSnapshot(snapshot []byte) (*crdt.Object, *presence.Map, error) {
 
 	presences := fromPresences(pbSnapshot.GetPresences())
 	return root, presences, nil
+}
+
+// ticketName is the full name of the TimeTicket message.
+var ticketName = (&api.TimeTicket{}).ProtoReflect().Descriptor().FullName()
+
+// collectTickets raises lamports to every TimeTicket found in the message. It
+// walks the message by reflection, so a ticket a future field adds is covered
+// without changing this function.
+func collectTickets(m protoreflect.Message, lamports map[string]int64) {
+	if m.Descriptor().FullName() == ticketName {
+		// The initial ticket is a marker, not an event.
+		ticket := m.Interface().(*api.TimeTicket)
+		if ticket.Lamport > 0 && ticket.Lamport > lamports[string(ticket.ActorId)] {
+			lamports[string(ticket.ActorId)] = ticket.Lamport
+		}
+		return
+	}
+
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsMap():
+			if fd.MapValue().Message() == nil {
+				return true
+			}
+			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+				collectTickets(mv.Message(), lamports)
+				return true
+			})
+		case fd.Message() == nil:
+		case fd.IsList():
+			list := v.List()
+			for i := range list.Len() {
+				collectTickets(list.Get(i).Message(), lamports)
+			}
+		default:
+			collectTickets(v.Message(), lamports)
+		}
+		return true
+	})
 }
 
 // BytesToObject creates an Object from the given byte array.

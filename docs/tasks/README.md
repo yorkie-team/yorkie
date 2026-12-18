@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Tasks Index
@@ -20,6 +20,9 @@ Track task-specific plan/review and lessons files using the active/archive layou
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Advance the deactivation cursor past pages without candidates (2026-12-14) | [20261214-deactivation-cursor-todo.md](./active/20261214-deactivation-cursor-todo.md) | [20261214-deactivation-cursor-lessons.md](./active/20261214-deactivation-cursor-lessons.md) |
+| Bound the admin GetDocuments fan-out (2026-12-14) | [20261214-bound-getdocuments-fanout-todo.md](./active/20261214-bound-getdocuments-fanout-todo.md) | [20261214-bound-getdocuments-fanout-lessons.md](./active/20261214-bound-getdocuments-fanout-lessons.md) |
+| Record server_seq and epoch on revisions (2026-12-12) | [20261212-revision-anchors-todo.md](./active/20261212-revision-anchors-todo.md) | [20261212-revision-anchors-lessons.md](./active/20261212-revision-anchors-lessons.md) |
 | Property-based convergence tests for Json.Counter (2026-11-18) | [20261118-counter-property-convergence-todo.md](./active/20261118-counter-property-convergence-todo.md) | [20261118-counter-property-convergence-lessons.md](./active/20261118-counter-property-convergence-lessons.md) |
 | Stop trusting the wire Project in ClusterService GetDocument (2026-11-18) | [20261118-cluster-getdocument-project-trust-todo.md](./active/20261118-cluster-getdocument-project-trust-todo.md) | [20261118-cluster-getdocument-project-trust-lessons.md](./active/20261118-cluster-getdocument-project-trust-lessons.md) |
 | Make the agent workflows read the repository's values from configuration (2026-11-14) | [20261114-agent-harness-workflows-todo.md](./active/20261114-agent-harness-workflows-todo.md) | [20261114-agent-harness-workflows-lessons.md](./active/20261114-agent-harness-workflows-lessons.md) |
@@ -41,5 +44,5 @@ Track task-specific plan/review and lessons files using the active/archive layou
 
 ## Archive
 
-- Archived task count: 137
+- Archived task count: 139
 - Archive index: [archive/README.md](./archive/README.md)
