@@ -3600,6 +3600,55 @@ func RunVersionVectorStableActorTest(t *testing.T, db database.Database, project
 	})
 }
 
+// RunVersionVectorDetachTest detaches a client on nodeA and reads the minimum
+// version vector on nodeB, whose vector cache is empty as after a restart, an
+// eviction or a move of the document to another node. Pass the same database
+// twice for a backend without a cache.
+func RunVersionVectorDetachTest(t *testing.T, nodeA, nodeB database.Database, projectID types.ID) {
+	t.Run("detach with an unchanged vector removes the row test", func(t *testing.T) {
+		ctx := context.Background()
+		docKey := helper.TestKey(t)
+
+		attach := func(name string) (*database.ClientInfo, types.DocRefKey, time.ActorID) {
+			clientInfo, err := nodeA.ActivateClient(ctx, projectID, name, nil)
+			assert.NoError(t, err)
+			docInfo, err := nodeA.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+			assert.NoError(t, err)
+			assert.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+			assert.NoError(t, nodeA.UpdateClientInfoAfterPushPull(ctx, clientInfo, docInfo))
+			actorID, err := clientInfo.ID.ToActorID()
+			assert.NoError(t, err)
+			return clientInfo, docInfo.RefKey(), actorID
+		}
+		leaving, refKey, leavingActor := attach(t.Name() + "-leaving")
+		staying, _, stayingActor := attach(t.Name() + "-staying")
+
+		// 01. The leaving client syncs before the staying client's changes
+		// reach it, so its row holds the staying actor at 0.
+		leavingVV := time.VersionVector{leavingActor: 2}
+		_, err := nodeA.UpdateMinVersionVector(ctx, leaving, refKey, leavingVV)
+		assert.NoError(t, err)
+		stayingVV := time.VersionVector{leavingActor: 2, stayingActor: 9}
+		_, err = nodeA.UpdateMinVersionVector(ctx, staying, refKey, stayingVV)
+		assert.NoError(t, err)
+
+		// 02. It detaches with the vector it synced last: the presence clear a
+		// detach pushes carries no clock.
+		assert.NoError(t, leaving.DetachDocument(refKey.DocID))
+		_, err = nodeA.UpdateMinVersionVector(ctx, leaving, refKey, leavingVV)
+		assert.NoError(t, err)
+
+		// 03. The detached client's row must be gone: a node that loads the
+		// rows must not take the staying actor's minimum back to 0.
+		minVV, err := nodeA.GetMinVersionVector(ctx, refKey, stayingVV)
+		assert.NoError(t, err)
+		assert.Equal(t, stayingVV, minVV)
+		minVV, err = nodeB.GetMinVersionVector(ctx, refKey, stayingVV)
+		assert.NoError(t, err)
+		assert.Equal(t, stayingVV, minVV, "the detached client's row must not hold the minimum back")
+	})
+}
+
 // RunSystemVersionVectorIgnoredTest verifies that a version vector row stored
 // for the system client does not hold the min version vector back. Servers
 // before the fix stored such a row on every server write (admin document

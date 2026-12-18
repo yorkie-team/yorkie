@@ -19,6 +19,7 @@ package cache
 
 import (
 	"hash/maphash"
+	"sync"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 )
@@ -31,6 +32,9 @@ var hashSeed = maphash.MakeSeed()
 // Keys are distributed across multiple shards to reduce lock contention.
 type LRU[K comparable, V any] struct {
 	shards [numShards]*lru.Cache[K, V]
+	// writes serializes the writes to a shard, so that AddIf can check the
+	// value there and replace it in one step.
+	writes [numShards]sync.Mutex
 	stats  *Stats
 	name   string
 }
@@ -73,7 +77,35 @@ func (c *LRU[K, V]) Get(key K) (V, bool) {
 
 // Add adds a value to the cache.
 func (c *LRU[K, V]) Add(key K, value V) bool {
-	return c.shards[c.shard(key)].Add(key, value)
+	i := c.shard(key)
+	c.writes[i].Lock()
+	defer c.writes[i].Unlock()
+	return c.shards[i].Add(key, value)
+}
+
+// AddIf adds the value if keep, given the value there and whether there is one,
+// returns true. No other write to the key comes between the check and the add.
+func (c *LRU[K, V]) AddIf(key K, value V, keep func(current V, ok bool) bool) bool {
+	i := c.shard(key)
+	c.writes[i].Lock()
+	defer c.writes[i].Unlock()
+	current, ok := c.shards[i].Peek(key)
+	if !keep(current, ok) {
+		return false
+	}
+	c.shards[i].Add(key, value)
+	return true
+}
+
+// PeekOrAdd adds the value unless the key is already there, and returns the
+// value already there if it is. The check and the add take one lock, so two
+// callers that load the same key at once keep one value between them.
+func (c *LRU[K, V]) PeekOrAdd(key K, value V) (V, bool) {
+	i := c.shard(key)
+	c.writes[i].Lock()
+	defer c.writes[i].Unlock()
+	previous, ok, _ := c.shards[i].PeekOrAdd(key, value)
+	return previous, ok
 }
 
 // Contains checks if a key exists in the cache without updating statistics.
@@ -88,13 +120,18 @@ func (c *LRU[K, V]) Peek(key K) (V, bool) {
 
 // Remove removes a key from the cache.
 func (c *LRU[K, V]) Remove(key K) bool {
-	return c.shards[c.shard(key)].Remove(key)
+	i := c.shard(key)
+	c.writes[i].Lock()
+	defer c.writes[i].Unlock()
+	return c.shards[i].Remove(key)
 }
 
 // Purge clears all entries from the cache.
 func (c *LRU[K, V]) Purge() {
 	for i := range numShards {
+		c.writes[i].Lock()
 		c.shards[i].Purge()
+		c.writes[i].Unlock()
 	}
 }
 

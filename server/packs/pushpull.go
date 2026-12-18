@@ -203,7 +203,7 @@ func PushPull(
 
 	// 03. pull the pack from the database.
 	resPack, err := pullPack(ctx, be, clientInfo, project.SnapshotThreshold,
-		docInfo, reqPack, cpAfterPush, initialSeq, opts)
+		docInfo, reqPack, pushedChanges, cpAfterPush, initialSeq, opts)
 
 	if err != nil {
 		be.Metrics.AddPushPullErrors(hostname, project, 1)
@@ -592,13 +592,14 @@ func pullPack(
 	snapshotThreshold int64,
 	docInfo *database.DocInfo,
 	reqPack *change.Pack,
+	pushed []*database.ChangeInfo,
 	cpAfterPush change.Checkpoint,
 	initialSeq int64,
 	opts PushPullOptions,
 ) (*ServerPack, error) {
 	// 01. pull changes or a snapshot from the database and create a response pack.
 	resPack, err := preparePack(ctx, be, clientInfo, snapshotThreshold,
-		docInfo, reqPack, cpAfterPush, initialSeq, opts)
+		docInfo, reqPack, pushed, cpAfterPush, initialSeq, opts)
 
 	if err != nil {
 		// NOTE(hackerwins): When a client detaches after a compaction, the epoch
@@ -704,7 +705,8 @@ func pullPack(
 	return resPack, nil
 }
 
-// preparePack prepares the response pack for the given request pack.
+// preparePack prepares the response pack for the given request pack. pushed
+// are the changes of it that pushPack stored.
 func preparePack(
 	ctx context.Context,
 	be *backend.Backend,
@@ -712,6 +714,7 @@ func preparePack(
 	snapshotThreshold int64,
 	docInfo *database.DocInfo,
 	reqPack *change.Pack,
+	pushed []*database.ChangeInfo,
 	cpAfterPush change.Checkpoint,
 	initialServerSeq int64,
 	opts PushPullOptions,
@@ -765,30 +768,33 @@ func preparePack(
 
 	// NOTE(hackerwins): If the size of changes for the response is greater than the snapshot threshold,
 	// we pull the snapshot from DB to reduce the size of the response.
-	return pullSnapshot(ctx, be, clientInfo, docInfo, reqPack, cpAfterPush, initialServerSeq, opts)
+	return pullSnapshot(ctx, be, clientInfo, docInfo, reqPack, pushed, cpAfterPush, initialServerSeq, opts)
 }
 
 // completePullSnapshot brings the document, built at the server seq before this
-// request's push, up to the server seq of the response and collects it. It
-// returns that server seq, or a baseApplyError if a change does not apply or,
-// on a collected document, brings collected text back.
+// request's push, up to the server seq of the response and collects it. pushed
+// are the changes this request stored. It returns that server seq, or a
+// baseApplyError if a change does not apply or, on a collected document, brings
+// collected text back.
 func completePullSnapshot(
 	ctx context.Context,
 	be *backend.Backend,
 	docInfo *database.DocInfo,
-	reqPack *change.Pack,
+	pushed []*change.Change,
 	doc *document.InternalDocument,
 	collected bool,
 ) (int64, error) {
 	baseSeq := doc.Checkpoint().ServerSeq
 
-	// NOTE(hackerwins): If the client has pushed changes, we need to apply the
-	// changes to the document to build the snapshot with the changes.
-	if reqPack.HasChanges() {
+	// Apply only the changes this request stored, not every change it carries:
+	// a client whose reply was lost sends the stored ones again, and the
+	// document already has them. The client drops its changes up to the
+	// reply's client seq and applies the snapshot without them.
+	if len(pushed) > 0 {
 		if err := doc.ApplyChangePack(change.NewPack(
 			docInfo.Key,
 			doc.Checkpoint().NextServerSeq(docInfo.ServerSeq),
-			reqPack.Changes,
+			pushed,
 			nil,
 			nil,
 		), be.Config.SnapshotDisableGC); err != nil {
@@ -831,8 +837,8 @@ func completePullSnapshot(
 			}
 		}
 
-		if collected && doc.Root().TextRecreated() {
-			return 0, &baseApplyError{baseSeq: baseSeq, err: errTextRecreated}
+		if collected && doc.Root().NamedCollected() {
+			return 0, &baseApplyError{baseSeq: baseSeq, err: errNamedCollected}
 		}
 		if _, err := doc.GarbageCollect(vector); err != nil {
 			return 0, err
@@ -842,6 +848,14 @@ func completePullSnapshot(
 	return serverSeq, nil
 }
 
+// afterSnapshotBuild, when set, runs in pullSnapshot right after the build
+// has cached its document. It is a test seam; production code never sets it.
+var afterSnapshotBuild func(ctx context.Context, refKey types.DocRefKey)
+
+// afterSnapshotPull, when set, runs in pullSnapshot after the answer is built
+// and before it is cached. It is a test seam; production code never sets it.
+var afterSnapshotPull func(ctx context.Context, refKey types.DocRefKey)
+
 // pullSnapshot pulls the snapshot from DB.
 func pullSnapshot(
 	ctx context.Context,
@@ -849,34 +863,49 @@ func pullSnapshot(
 	clientInfo *database.ClientInfo,
 	docInfo *database.DocInfo,
 	reqPack *change.Pack,
+	pushed []*database.ChangeInfo,
 	cpAfterPush change.Checkpoint,
 	initialServerSeq int64,
 	opts PushPullOptions,
 ) (*ServerPack, error) {
-	doc, err := BuildInternalDocForServerSeq(ctx, be, docInfo, initialServerSeq)
+	pushedChanges := make([]*change.Change, 0, len(pushed))
+	for _, info := range pushed {
+		cn, err := info.ToChange()
+		if err != nil {
+			return nil, err
+		}
+		pushedChanges = append(pushedChanges, cn)
+	}
+
+	// base is the document the build cached, which doc is a copy of. The
+	// answer replaces it only if nothing has replaced or evicted it by then.
+	// Take it from the build itself: reading the entry back could already see
+	// another request's eviction or replacement.
+	doc, base, err := buildInternalDocForServerSeq(ctx, be, docInfo, initialServerSeq)
 	if err != nil {
 		return nil, err
 	}
+	if afterSnapshotBuild != nil {
+		afterSnapshotBuild(ctx, docInfo.RefKey())
+	}
 
-	serverSeq, err := completePullSnapshot(ctx, be, docInfo, reqPack, doc, true)
+	serverSeq, err := completePullSnapshot(ctx, be, docInfo, pushedChanges, doc, true)
 	var applyErr *baseApplyError
 	if stderrors.As(err, &applyErr) {
 		// The document came from the cache, which is collected, and a change
 		// stored after it names or restores a node it no longer has. Start
 		// over from the stored snapshot.
-		logging.From(ctx).Warnf(
-			"PULL: rebuild '%s' after the cached document at %d failed: %v",
-			docInfo.Key, applyErr.baseSeq, applyErr.err,
-		)
+		logCacheRebuild(ctx, "PULL", docInfo, applyErr)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		be.Metrics.AddSnapshotRebuild(applyErr.cacheReason())
 		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		base = nil
 		if doc, err = BuildUncollectedDoc(ctx, be, docInfo, initialServerSeq); err != nil {
 			return nil, err
 		}
-		serverSeq, err = completePullSnapshot(ctx, be, docInfo, reqPack, doc, false)
+		serverSeq, err = completePullSnapshot(ctx, be, docInfo, pushedChanges, doc, false)
 	}
 	if err != nil {
 		return nil, err
@@ -909,6 +938,32 @@ func pullSnapshot(
 
 	pack := NewServerPack(docInfo.Key, cpAfterPull, nil, snapshot)
 	pack.VersionVector = doc.VersionVector()
+
+	// Keep the document as the cached one. It holds every change stored up to
+	// serverSeq and was collected with a vector read before that seq, so no
+	// stored change names a node it purged, as for the client that gets it.
+	// The build at initialServerSeq cannot be collected when this request
+	// pushed a change, as every SDK attach does (see collectForCache). From
+	// here on the document is only read.
+	//
+	// Keep it only while the entry is still base. Another request may have
+	// evicted base as wrong, and doc, built on base, would be as wrong; or it
+	// may have cached a later document. After the rebuild from the stored
+	// snapshot base is nil, and doc is kept only if the slot is still empty.
+	// A cancelled request keeps nothing, since some range readers ignore ctx
+	// (see BuildInternalDocForServerSeq).
+	if afterSnapshotPull != nil {
+		afterSnapshotPull(ctx, docInfo.RefKey())
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	be.Cache.Snapshot.AddIf(docInfo.RefKey(), doc, func(current *document.InternalDocument, ok bool) bool {
+		if base == nil {
+			return !ok
+		}
+		return ok && current == base
+	})
 	return pack, nil
 }
 

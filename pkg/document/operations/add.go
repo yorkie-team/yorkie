@@ -91,6 +91,11 @@ func (o *Add) Execute(root *crdt.Root, source OpSource, _ time.VersionVector) (E
 		}
 	}
 
+	// See Root.MarkNamedCollected and Array.HoldsSlot.
+	if source == OpSourceReplay && !obj.HoldsSlot(o.prevCreatedAt) {
+		root.MarkNamedCollected()
+	}
+
 	value, err := o.value.DeepCopy()
 	if err != nil {
 		return ExecutionResult{}, err

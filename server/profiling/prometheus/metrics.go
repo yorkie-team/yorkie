@@ -191,7 +191,7 @@ func NewMetrics() (*Metrics, error) {
 			Subsystem: "snapshot",
 			Name:      "rebuilds_total",
 			Help: "The total count of documents whose cached or stored base was dropped, " +
-				"by reason: cache, stored or mismatch.",
+				"by reason: cache, collected, stored or mismatch.",
 		}, []string{"reason"}),
 		backgroundGoroutinesTotal: promauto.With(reg).NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: namespace,
@@ -350,9 +350,11 @@ const (
 	// SnapshotRebuildCache is a cached document that could not be copied, or on
 	// which a stored change failed.
 	SnapshotRebuildCache = "cache"
-	// SnapshotRebuildUndo is an undo that brought collected text back on the
-	// cached document. It is expected, not a fault.
-	SnapshotRebuildUndo = "undo"
+	// SnapshotRebuildCollected is a stored change that named what the cached
+	// document collected: an undo that restores collected content, or an array
+	// edit of an SDK before v0.7.34 that names a collected slot. It is
+	// expected, not a fault.
+	SnapshotRebuildCollected = "collected"
 	// SnapshotRebuildStored is a stored change that failed on a stored snapshot.
 	SnapshotRebuildStored = "stored"
 	// SnapshotRebuildMismatch is a cached document that differed from the stored changes.

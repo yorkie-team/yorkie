@@ -1282,6 +1282,35 @@ func (t *Tree) Restore(spans []*TreeRestoreSpan, measure bool) (
 	return untombstoned, recreated, nil, diff, edits, nil
 }
 
+// HoldsRestoreSpans reports whether this tree holds every node and text range
+// the spans name, removed or not. A tree that collected nothing holds them all,
+// so a span it does not hold names something collected: Restore then recreates
+// it, makes it born removed or skips it, wherever what is left puts it.
+func (t *Tree) HoldsRestoreSpans(spans []*TreeRestoreSpan) bool {
+	for _, span := range spans {
+		if !span.kindAgrees() {
+			continue
+		}
+		if !span.IsText {
+			if node := t.findFloorNode(span.ID); node == nil || !node.id.Equal(span.ID) {
+				return false
+			}
+			continue
+		}
+		cursor, end := span.ID.Offset, span.ID.Offset+span.Length
+		for _, piece := range t.findPiecesOverlapping(span.ID.CreatedAt, cursor, end) {
+			if piece.id.Offset > cursor {
+				return false
+			}
+			cursor = max(cursor, piece.id.Offset+piece.Length())
+		}
+		if cursor < end {
+			return false
+		}
+	}
+	return true
+}
+
 // isolateTextRange splits piece so that a node exactly covering the absolute
 // offset interval [from, to) of its insertion exists, and returns it. Splitting
 // at the caller's boundaries — rather than skipping a straddler — is what lets

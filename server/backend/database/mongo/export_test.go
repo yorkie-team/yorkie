@@ -25,6 +25,20 @@ func (c *Client) SetAfterDocRead(hook func(refKey types.DocRefKey)) {
 	c.afterDocRead = hook
 }
 
+// SetAfterVersionVectorRead sets the hook loadVersionVectors runs between the
+// read of the rows of a cache miss and the cache fill. Set it before the client
+// is used concurrently.
+func (c *Client) SetAfterVersionVectorRead(hook func(refKey types.DocRefKey)) {
+	c.afterVersionVectorRead = hook
+}
+
+// SetBeforeActivatedClientsRead sets the hook the cleanup of version vector
+// rows runs before each read of the clients; an error it returns counts as a
+// failed read. Set it before the client is used concurrently.
+func (c *Client) SetBeforeActivatedClientsRead(hook func(refKey types.DocRefKey) error) {
+	c.beforeActivatedClientsRead = hook
+}
+
 // SetAfterChangesInserted sets the hook CreateChangeInfos runs between the
 // insert of the changes and the update of the server seq. Set it before the
 // client is used concurrently.

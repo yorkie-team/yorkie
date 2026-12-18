@@ -430,6 +430,16 @@ func (a *Array) ResolveHistoryAnchor(
 	return a.elements.ResolveHistoryAnchor(prev, ctx, elementFirst)
 }
 
+// HoldsSlot reports whether this array holds the slot of the given identity,
+// live or dead. An Add or an ArraySet that names a slot this array does not
+// hold is placed after the current slot of the element of that identity
+// instead, while a replica that still holds the slot places it after that
+// slot.
+func (a *Array) HoldsSlot(createdAt *time.Ticket) bool {
+	_, ok := a.elements.nodeMapByCreatedAt[createdAt.Key()]
+	return ok
+}
+
 // HoldsElement reports whether this array holds the element of the given
 // identity, removed or not.
 func (a *Array) HoldsElement(createdAt *time.Ticket) bool {

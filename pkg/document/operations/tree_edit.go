@@ -265,6 +265,12 @@ func (e *TreeEdit) Execute(
 			// books the same size into Live — the node just became visible.
 			// Recreated nodes are brand new, so they only need the Live
 			// addition, plus any live-split overhead. Mirrors Text restore.
+			// A replay that names a node the tree collected restores it
+			// wherever what is left puts it, and a replica that collected
+			// nothing revives it in place (see Root.MarkNamedCollected).
+			if source == OpSourceReplay && !obj.HoldsRestoreSpans(toRestore) {
+				root.MarkNamedCollected()
+			}
 			untombstoned, recreated, restorePairs, restoreDiff, restoreEdits, err := obj.Restore(
 				toRestore, measure,
 			)

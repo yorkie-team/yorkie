@@ -98,18 +98,30 @@ func BuildInternalDocForServerSeq(
 	docInfo *database.DocInfo,
 	serverSeq int64,
 ) (*document.InternalDocument, error) {
+	doc, _, err := buildInternalDocForServerSeq(ctx, be, docInfo, serverSeq)
+	return doc, err
+}
+
+// buildInternalDocForServerSeq is BuildInternalDocForServerSeq that also
+// returns the document it added to the snapshot cache, of which the first
+// result is a copy. A caller that later replaces the entry compares against
+// it: reading the entry back after the build can see an eviction or a
+// replacement that happened in between.
+func buildInternalDocForServerSeq(
+	ctx context.Context,
+	be *backend.Backend,
+	docInfo *database.DocInfo,
+	serverSeq int64,
+) (*document.InternalDocument, *document.InternalDocument, error) {
 	doc, err := buildFromCache(ctx, be, docInfo, serverSeq)
 	var applyErr *baseApplyError
 	if errors.As(err, &applyErr) {
-		logging.From(ctx).Warnf(
-			"SNAP: rebuild '%s' after the cached document at %d failed: %v",
-			docInfo.Key, applyErr.baseSeq, applyErr.err,
-		)
+		logCacheRebuild(ctx, "SNAP", docInfo, applyErr)
 		// NOTE: A cancelled request must not evict the base or cache a
 		// rebuild; some range readers ignore ctx, so check it at both
 		// boundaries.
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		be.Metrics.AddSnapshotRebuild(applyErr.cacheReason())
 		be.Cache.Snapshot.Remove(docInfo.RefKey())
@@ -120,11 +132,11 @@ func BuildInternalDocForServerSeq(
 		doc, err = BuildUncollectedDoc(ctx, be, docInfo, serverSeq)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := collectForCache(ctx, be, docInfo, doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// NOTE(hackerwins): Store the last accessed document in the cache.
@@ -140,7 +152,11 @@ func BuildInternalDocForServerSeq(
 		)
 	}
 
-	return doc.DeepCopy()
+	cp, err := doc.DeepCopy()
+	if err != nil {
+		return nil, nil, err
+	}
+	return cp, doc, nil
 }
 
 // collectForCache collects the document with the minimum version vector. It
@@ -175,14 +191,15 @@ func collectForCache(
 	return err
 }
 
-// errTextRecreated is the reason of a baseApplyError when an undo brought
-// collected text back. Nothing fails then, but the text can stand elsewhere than
-// the stored changes put it, and a client that gets it would differ for good.
-var errTextRecreated = errors.New("an undo brought collected text back")
+// errNamedCollected is the reason of a baseApplyError when a stored change
+// named something the cached document collected (Root.NamedCollected). Nothing
+// fails then, but the change can land elsewhere than the stored changes put it,
+// and a client that gets the document would differ for good.
+var errNamedCollected = errors.New("a change named what the cached document collected")
 
 // baseApplyError is returned when stored changes cannot be applied on a
 // non-empty base, the cached document or a stored snapshot, or when the cached
-// document cannot be copied or had to bring collected text back. A rebuild from
+// document cannot be copied or a change named what it collected. A rebuild from
 // serverSeq 0 may still succeed.
 type baseApplyError struct {
 	baseSeq int64
@@ -197,10 +214,20 @@ func (e *baseApplyError) Unwrap() error {
 	return e.err
 }
 
+// logCacheRebuild logs that the cached document is dropped for e: as a
+// warning, unless it is the expected errNamedCollected.
+func logCacheRebuild(ctx context.Context, op string, docInfo *database.DocInfo, e *baseApplyError) {
+	logf := logging.From(ctx).Warnf
+	if errors.Is(e, errNamedCollected) {
+		logf = logging.From(ctx).Infof
+	}
+	logf("%s: rebuild '%s' after the cached document at %d failed: %v", op, docInfo.Key, e.baseSeq, e.err)
+}
+
 // cacheReason is the reason to count when the cached document is dropped for e.
 func (e *baseApplyError) cacheReason() string {
-	if errors.Is(e, errTextRecreated) {
-		return prometheus.SnapshotRebuildUndo
+	if errors.Is(e, errNamedCollected) {
+		return prometheus.SnapshotRebuildCollected
 	}
 	return prometheus.SnapshotRebuildCache
 }
@@ -262,8 +289,8 @@ func buildFromCache(
 	if err := applyStoredChanges(ctx, be, docInfo, doc, serverSeq); err != nil {
 		return nil, err
 	}
-	if doc.Root().TextRecreated() {
-		return nil, &baseApplyError{baseSeq: cached.Checkpoint().ServerSeq, err: errTextRecreated}
+	if doc.Root().NamedCollected() {
+		return nil, &baseApplyError{baseSeq: cached.Checkpoint().ServerSeq, err: errNamedCollected}
 	}
 
 	return doc, nil
@@ -489,8 +516,9 @@ func storeSnapshot(
 
 // verifyCachedDoc compares the cached document with the uncollected one built
 // for the snapshot, and evicts it if they differ. Collection can make a stored
-// change land elsewhere without an error, and nothing else would notice.
-// changes are the stored changes since the previous snapshot at prevSeq.
+// change land elsewhere without an error, and nothing else would notice. An
+// undo that brings collected text back evicts it too, as the next build from it
+// would. changes are the stored changes since the previous snapshot at prevSeq.
 func verifyCachedDoc(
 	ctx context.Context,
 	be *backend.Backend,
@@ -527,6 +555,15 @@ func verifyCachedDoc(
 			nil,
 			nil,
 		), true)
+	}
+	if err == nil && copied.Root().NamedCollected() {
+		logging.From(ctx).Infof(
+			"SNAP: evict '%s' from the cache, a change after %d named what it collected",
+			docInfo.Key, from,
+		)
+		be.Metrics.AddSnapshotRebuild(prometheus.SnapshotRebuildCollected)
+		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		return
 	}
 	if err == nil && copied.RootObject().Marshal() == doc.RootObject().Marshal() {
 		return

@@ -17,6 +17,8 @@
 package operations
 
 import (
+	"errors"
+
 	"github.com/yorkie-team/yorkie/pkg/document/crdt"
 	"github.com/yorkie-team/yorkie/pkg/document/time"
 )
@@ -99,6 +101,14 @@ func (o *Remove) Execute(root *crdt.Root, source OpSource, _ time.VersionVector)
 
 	elem, err := parent.DeleteByCreatedAt(o.createdAt, o.executedAt)
 	if err != nil {
+		// A target this replica collected was removed already: collection
+		// waits until every replica has seen that removal, so this one is a
+		// later removal of a removed element and changes nothing. JS clients
+		// up to v0.7.33 send one when a key is deleted again, and the servers
+		// keep their changes.
+		if errors.Is(err, crdt.ErrChildNotFound) {
+			return skipUnlessLocal(source, err)
+		}
 		return ExecutionResult{}, err
 	}
 	if elem != nil {
