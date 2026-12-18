@@ -87,6 +87,10 @@ type PushPullOptions struct {
 	// no way back under the limit. Never set from a client request.
 	SizeChecked bool
 
+	// serverWrite is what a server write names among the nodes that existed
+	// at its build head, set by WriteAsServer. See checkServerWriteHead.
+	serverWrite *writeNames
+
 	// Subject is the end user the auth webhook verified for the request that
 	// pushes these changes, empty when there is none. It stamps the
 	// DocumentChangeEvent webhooks of the pushed changes and is never stored.
@@ -167,7 +171,7 @@ func PushPull(
 		maxSize = 0
 	}
 	pushedChanges, docInfo, initialSeq, cpAfterPush, err := pushPack(
-		ctx, be, clientInfo, docKey, reqPack, maxSize, statusChange,
+		ctx, be, clientInfo, docKey, reqPack, maxSize, statusChange, opts.serverWrite,
 	)
 	if err != nil {
 		be.Metrics.AddPushPullErrors(hostname, project, 1)
@@ -450,6 +454,7 @@ func pushPack(
 	reqPack *change.Pack,
 	maxSize int,
 	statusChange bool,
+	serverWrite *writeNames,
 ) ([]*database.ChangeInfo, *database.DocInfo, int64, change.Checkpoint, error) {
 	cpBeforePush := clientInfo.Checkpoint(docKey.DocID)
 
@@ -529,7 +534,7 @@ func pushPack(
 		// checkServerWriteHead.
 		if clientInfo.IsServerClient() && len(pushables) > 0 && !epochMismatch {
 			if err := checkServerWriteHead(
-				ctx, be, docKey, cpBeforePush.ServerSeq, currentDocInfo.ServerSeq, pushableChanges,
+				ctx, be, docKey, cpBeforePush.ServerSeq, currentDocInfo.ServerSeq, serverWrite, pushableChanges,
 			); err != nil {
 				return nil, nil, time.InitialLamport, change.InitialCheckpoint, err
 			}

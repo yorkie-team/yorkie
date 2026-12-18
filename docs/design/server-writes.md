@@ -81,9 +81,12 @@ removed one of them:
 
 - An admin update sets root members. It names only the root, which is never
   removed, so client changes never refuse it.
-- A restore also removes root members by their tickets. Only an operation on
-  the root can remove a root member, so it is refused when a change in
-  between has an operation on the root. Edits inside members do not refuse it.
+- A restore sets the keys the revision has, which names only the root, and
+  removes by ticket only the members whose keys the revision lacks. Only a
+  `Remove` of one of those members, or a `Set` that replaces the value under
+  one of their keys, can remove one, so only such a change refuses the
+  restore. Writes to other root keys, including keys the revision sets, and
+  edits inside members do not.
 - Any other write is refused by any operation-carrying client change in
   between, because the ancestors of the nodes it names are not known there.
 
@@ -110,9 +113,10 @@ of the refused write is stored, so the rebuild is safe, and the admin's intent
 ### Attempts
 
 A refusal for another server write or a compaction costs one attempt per
-such writer or compaction. A restore on a document whose root keys clients
-keep changing can also be refused by them. A writer that has not landed
-within five attempts gives up. A writer that runs out
+such writer or compaction. A restore is also refused when a client removes
+or replaces a member the revision lacks; a client that keeps replacing such a
+key can still make a restore give up. A writer that has not landed within
+five attempts gives up. A writer that runs out
 returns `ErrServerWriteConflict` (`FailedPrecondition`) to the caller.
 
 ### Across servers
@@ -152,6 +156,12 @@ vector it stores today. A new document whose only writers are the server and
 GC-free clients now has no row, so its snapshots take the empty-vector path
 like a document that never had a server write.
 
+That path loses Text and Tree deletions when the document is rebuilt from
+such a snapshot after a cache miss, which #2466 repairs on the read side.
+Taking the system row out puts more documents on that path, so this change
+must merge after #2466 and deploy with it or after it. It is safe to merge
+before #2464.
+
 ### Risks and Mitigation
 
 | Risk | Mitigation |
@@ -161,6 +171,7 @@ like a document that never had a server write.
 | Cross-server store races | Needs `CreateChangeInfos` to refuse a moved `server_seq` instead of overwriting (#2464) |
 | A compaction between build and push drops the write | Refused like a conflict and rebuilt at the new epoch |
 | A client collects a node the write names before it is stored | Refused when a change in between may have removed such a node, and rebuilt |
+| More documents store snapshots with an empty vector, losing Text and Tree deletions after a cache miss | Merge after #2466 and deploy with or after it |
 | Rolling deploy | Old servers skip the head check and still store system rows until every server is upgraded |
 | Legacy system rows stay in `versionvectors` | They no longer count for GC; purge removes them with the document |
 

@@ -18,6 +18,7 @@ package documents_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,8 +31,11 @@ import (
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
+	"github.com/yorkie-team/yorkie/server/backend"
+	"github.com/yorkie-team/yorkie/server/backend/database"
 	"github.com/yorkie-team/yorkie/server/documents"
 	"github.com/yorkie-team/yorkie/server/packs"
+	"github.com/yorkie-team/yorkie/server/revisions"
 )
 
 // A server write must not leave a version vector row behind. The system
@@ -141,16 +145,9 @@ func TestServerWriteAfterCollectedRemoval(t *testing.T) {
 			require.Equal(t, 0, doc.GarbageLen(), "the client must have collected the removal")
 		}
 
-		// The restore: remove every member by its ticket, then set the root.
+		// The restore removes "k" by its ticket: the revision has no "k".
 		return sdoc.Update(func(r *json.Object, _ *presence.Presence) error {
-			var keys []string
-			for k := range r.Object.Members() {
-				keys = append(keys, k)
-			}
-			for _, k := range keys {
-				r.Delete(k)
-			}
-			r.SetYSON(yson.Object{"restored": int32(1)})
+			revisions.RestoreRoot(r, yson.Object{"restored": int32(1)})
 			return nil
 		})
 	})
@@ -158,5 +155,131 @@ func TestServerWriteAfterCollectedRemoval(t *testing.T) {
 	assert.Equal(t, 2, attempts, "the restore must be rebuilt past the removal")
 
 	require.NoError(t, sync(), "the client must apply the stored restore")
+	assert.Equal(t, `{"restored":1}`, doc.Marshal())
+}
+
+// attachedClient attaches a client to the document and returns its document
+// and a function that syncs it, push and pull.
+func attachedClient(
+	t *testing.T,
+	be *backend.Backend,
+	project *types.Project,
+	clientInfo *database.ClientInfo,
+	docInfo *database.DocInfo,
+) (*document.Document, func() error) {
+	ctx := context.Background()
+	clientInfo, err := be.DB.TryAttaching(ctx, clientInfo.RefKey(), docInfo.ID)
+	require.NoError(t, err)
+	require.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+	actor, err := clientInfo.OwnActorID()
+	require.NoError(t, err)
+
+	doc := document.New(docInfo.Key)
+	doc.SetActor(actor)
+	return doc, func() error {
+		res, err := packs.PushPull(ctx, be, project, clientInfo, docInfo.RefKey(), doc.CreateChangePack(),
+			packs.PushPullOptions{Mode: types.SyncModePushPull, Status: document.StatusAttached})
+		if err != nil {
+			return err
+		}
+		pbPack, err := res.ToPBChangePack()
+		if err != nil {
+			return err
+		}
+		pack, err := converter.FromChangePack(pbPack)
+		if err != nil {
+			return err
+		}
+		return doc.ApplyChangePack(pack)
+	}
+}
+
+// restoreUnder runs a restore to root whose every attempt first lets the
+// client make the given edit after the build head and sync until it collects.
+// It returns the number of attempts.
+func restoreUnder(
+	t *testing.T,
+	be *backend.Backend,
+	project *types.Project,
+	docInfo *database.DocInfo,
+	root yson.Object,
+	doc *document.Document,
+	sync func() error,
+	edit func(attempt int, r *json.Object),
+) int {
+	ctx := context.Background()
+	attempts := 0
+	_, err := packs.WriteAsServer(ctx, be, project, latestDocInfo(t, be, docInfo), func(sdoc *document.Document) error {
+		attempts++
+		if edit != nil {
+			require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+				edit(attempts, r)
+				return nil
+			}))
+			require.NoError(t, sync())
+			require.NoError(t, sync())
+		}
+		return sdoc.Update(func(r *json.Object, _ *presence.Presence) error {
+			revisions.RestoreRoot(r, root)
+			return nil
+		})
+	})
+	require.NoError(t, err)
+	return attempts
+}
+
+// A restore on a document whose clients keep writing root keys must land:
+// only a change that removes or replaces a member the restore removes by its
+// ticket refuses it.
+func TestRestoreUnderRootWrites(t *testing.T) {
+	be, project := newServerWriteBackend(t)
+	clientInfo, docInfo := newServerWriteDoc(t, be, project)
+	doc, sync := attachedClient(t, be, project, clientInfo, docInfo)
+
+	require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetString("title", "a")
+		r.SetNewObject("k").SetInteger("v", 1)
+		return nil
+	}))
+	require.NoError(t, sync())
+
+	// Every attempt, the client replaces "title", which the revision sets,
+	// and adds a key the build head did not have.
+	attempts := restoreUnder(t, be, project, docInfo,
+		yson.Object{"title": "restored"}, doc, sync,
+		func(attempt int, r *json.Object) {
+			r.SetString("title", fmt.Sprintf("t%d", attempt))
+			r.SetInteger(fmt.Sprintf("n%d", attempt), attempt)
+		})
+	assert.Equal(t, 1, attempts)
+
+	require.NoError(t, sync())
+	assert.NotContains(t, doc.Marshal(), `"k"`)
+	assert.Contains(t, doc.Marshal(), `"n1":1`)
+}
+
+// A restore must be rebuilt when a client replaces a member it removes by its
+// ticket, and the client must apply the rebuilt one.
+func TestRestoreRebuildsWhenNamedMemberReplaced(t *testing.T) {
+	be, project := newServerWriteBackend(t)
+	clientInfo, docInfo := newServerWriteDoc(t, be, project)
+	doc, sync := attachedClient(t, be, project, clientInfo, docInfo)
+
+	require.NoError(t, doc.Update(func(r *json.Object, _ *presence.Presence) error {
+		r.SetNewObject("k").SetInteger("v", 1)
+		return nil
+	}))
+	require.NoError(t, sync())
+
+	attempts := restoreUnder(t, be, project, docInfo,
+		yson.Object{"restored": int32(1)}, doc, sync,
+		func(attempt int, r *json.Object) {
+			if attempt == 1 {
+				r.SetNewObject("k").SetInteger("v", 2)
+			}
+		})
+	assert.Equal(t, 2, attempts)
+
+	require.NoError(t, sync())
 	assert.Equal(t, `{"restored":1}`, doc.Marshal())
 }

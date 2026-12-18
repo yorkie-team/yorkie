@@ -61,6 +61,25 @@ any operation otherwise). A transient row was rejected because MongoDB caches
 rows per server and admin writes may run on a non-owner. Lesson: when removing
 something that looks like a leak, ask what it was accidentally protecting.
 
+## Review: refuse on what was removed, not on where
+
+The first named-node check refused a restore on any root-level operation in
+between. The client-facing RestoreRevision RPC needs an attached client, so a
+restore runs on documents clients are editing; if they keep setting a root key
+such as a title, every rebuild was refused and the restore failed after five
+attempts. Two changes fixed it: the check now compares the in-between
+`Remove` targets and `Set` keys with the members the restore removes, and the
+restore no longer removes members the revision sets anyway, since the `Set`
+replaces them. `TestRestoreUnderRootWrites` failed on fa0d4fda and passes in
+one attempt; `TestRestoreRebuildsWhenNamedMemberReplaced` still rebuilds.
+
+## Review: merge order follows the snapshot fix
+
+Taking the system row out leaves more documents without any row, so their
+snapshots store an empty vector and lose Text and Tree deletions on a cache
+miss until #2466 repairs reads. The earlier claim that this PR could merge
+first in any order was wrong: it is safe before #2464 but must follow #2466.
+
 ## Container name collision
 
 `yorkie-it-mongo-a` already existed (exited, created 2026-12-13, bound to

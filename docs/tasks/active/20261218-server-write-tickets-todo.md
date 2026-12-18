@@ -35,12 +35,17 @@ Design: `docs/design/server-writes.md`.
 - [x] `pushPack`: refuse a server write when a client change in between may
       have removed a node it names (`TestServerWriteAfterCollectedRemoval`,
       from CodeRabbit on #2465)
+- [x] Restore: refuse only on a Remove or replacing Set of a member it
+      removes; remove only keys the revision lacks
+      (`TestRestoreUnderRootWrites`, `TestRestoreRebuildsWhenNamedMemberReplaced`)
 - [x] `pullPack`: skip min version vector tracking for the system client
 - [x] `GetMinVersionVector` (memory + Mongo): ignore the system client row
 - [x] Design doc + GC doc pointer
 - [x] `make verify`, integration tests on a private MongoDB
 
 ## Dependencies
+
+- Merge after #2466 and deploy with or after it (snapshot vector repair).
 
 - Cross-pod correctness relies on `CreateChangeInfos` refusing a write whose
   expected `server_seq` moved instead of overwriting stored changes

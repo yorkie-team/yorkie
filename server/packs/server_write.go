@@ -71,9 +71,17 @@ func WriteAsServer(
 			return nil, err
 		}
 
+		// The keys of the root members at the build head, so the check can
+		// tell which key a member the write removes sits under.
+		before := make(map[string]string)
+		for k, elem := range doc.RootObject().Members() {
+			before[elem.CreatedAt().Key()] = k
+		}
+
 		if err := edit(doc); err != nil {
 			return nil, err
 		}
+		pack := doc.CreateChangePack()
 
 		// The whole root is known here, so measure it against the quota. The
 		// push gate only knows the document is over quota and would refuse
@@ -88,12 +96,13 @@ func WriteAsServer(
 			project,
 			database.SystemClientInfo(project.ID, docInfo),
 			docInfo.RefKey(),
-			doc.CreateChangePack(),
+			pack,
 			PushPullOptions{
 				Mode:            types.SyncModePushOnly,
 				Status:          document.StatusAttached,
 				DisablePresence: docInfo.DisablePresence,
 				SizeChecked:     true,
+				serverWrite:     namesOf(before, pack.Changes),
 			},
 		)
 		if err == nil {
@@ -133,13 +142,16 @@ func checkServerWriteHead(
 	docKey types.DocRefKey,
 	builtAt int64,
 	head int64,
+	names *writeNames,
 	changes []*change.Change,
 ) error {
 	if head <= builtAt {
 		return nil
 	}
 
-	names := namedNodesOf(changes)
+	if names == nil {
+		names = namesOf(nil, changes)
+	}
 	infos, err := be.DB.FindChangeInfosBetweenServerSeqs(ctx, docKey, builtAt+1, head)
 	if err != nil {
 		return fmt.Errorf("check server write head of %s: %w", docKey, err)
@@ -166,29 +178,29 @@ func checkServerWriteHead(
 	return nil
 }
 
-// namedNodes is what a server write names among the nodes that existed
-// before it.
-type namedNodes int
+// writeNames is what a server write names among the nodes that existed at
+// its build head, other than the root, which is never removed.
+type writeNames struct {
+	// any is set when the write names nodes whose ancestors are not known
+	// here. Any client edit may have removed one of them or an ancestor.
+	any bool
 
-const (
-	// namesNothing names only the root as the parent of a Set, and the root
-	// is never removed.
-	namesNothing namedNodes = iota
+	// members holds the tickets of the root members the write removes, and
+	// keys the keys they sat under at the build head. Only a Remove of one
+	// of them, or a Set that replaces the value under one of the keys, can
+	// remove such a member.
+	members map[string]bool
+	keys    map[string]bool
+}
 
-	// namesRootMembers also names members of the root, by Remove. Only an
-	// operation on the root can remove one.
-	namesRootMembers
-
-	// namesAny names other nodes, whose ancestors are not known here. Any
-	// client edit may have removed one of them or an ancestor.
-	namesAny
-)
-
-// namedNodesOf classifies the nodes the given changes of a server write name.
-// Admin updates set root members, which names only the root; restores also
-// remove root members. Other writes are treated as naming any node.
-func namedNodesOf(changes []*change.Change) namedNodes {
-	named := namesNothing
+// namesOf returns what the given changes of a server write name. before maps
+// the tickets of the root members at the build head to their keys; without
+// it, a removed root member is treated as naming any node.
+//
+// An admin update sets root members: a Set names only its parent, the root,
+// and the value it sets is new. A restore also removes root members.
+func namesOf(before map[string]string, changes []*change.Change) *writeNames {
+	names := &writeNames{members: make(map[string]bool), keys: make(map[string]bool)}
 	for _, cn := range changes {
 		for _, op := range cn.Operations() {
 			parent := op.ParentCreatedAt()
@@ -196,33 +208,40 @@ func namedNodesOf(changes []*change.Change) namedNodes {
 			if parent.ActorID() == time.InitialActorID && parent.Lamport() == cn.ID().Lamport() {
 				continue
 			}
-			isRoot := parent.Compare(time.InitialTicket) == 0
-			switch op.(type) {
+			if parent.Compare(time.InitialTicket) != 0 {
+				names.any = true
+				return names
+			}
+			switch op := op.(type) {
 			case *operations.Set:
-				if !isRoot {
-					return namesAny
-				}
 			case *operations.Remove:
-				if !isRoot {
-					return namesAny
+				key, ok := before[op.CreatedAt().Key()]
+				if !ok {
+					names.any = true
+					return names
 				}
-				named = namesRootMembers
+				names.members[op.CreatedAt().Key()] = true
+				names.keys[key] = true
 			default:
-				return namesAny
+				names.any = true
+				return names
 			}
 		}
 	}
-	return named
+	return names
 }
 
 // mayRemoveNamed reports whether the given stored change may have removed a
-// node of the kind names describes, or an ancestor of one.
-func mayRemoveNamed(info *database.ChangeInfo, names namedNodes) (bool, error) {
-	if names == namesNothing || !info.HasOperations() {
+// node the write names, or an ancestor of one.
+func mayRemoveNamed(info *database.ChangeInfo, names *writeNames) (bool, error) {
+	if !info.HasOperations() {
 		return false, nil
 	}
-	if names == namesAny {
+	if names.any {
 		return true, nil
+	}
+	if len(names.members) == 0 {
+		return false, nil
 	}
 
 	cn, err := info.ToChange()
@@ -230,7 +249,19 @@ func mayRemoveNamed(info *database.ChangeInfo, names namedNodes) (bool, error) {
 		return false, err
 	}
 	for _, op := range cn.Operations() {
-		if op.ParentCreatedAt().Compare(time.InitialTicket) == 0 {
+		if op.ParentCreatedAt().Compare(time.InitialTicket) != 0 {
+			continue
+		}
+		switch op := op.(type) {
+		case *operations.Remove:
+			if names.members[op.CreatedAt().Key()] {
+				return true, nil
+			}
+		case *operations.Set:
+			if names.keys[op.Key()] {
+				return true, nil
+			}
+		default:
 			return true, nil
 		}
 	}

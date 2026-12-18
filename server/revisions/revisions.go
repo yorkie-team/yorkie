@@ -199,16 +199,7 @@ func Restore(
 	// the system client.
 	if _, err := packs.WriteAsServer(ctx, be, project, docInfo, func(doc *document.Document) error {
 		return doc.Update(func(r *json.Object, p *presence.Presence) error {
-			// Delete all existing keys
-			var keys []string
-			for key := range r.Object.Members() {
-				keys = append(keys, key)
-			}
-			for _, key := range keys {
-				r.Delete(key)
-			}
-
-			r.SetYSON(obj)
+			RestoreRoot(r, obj)
 			return nil
 		})
 	}); err != nil {
@@ -216,4 +207,23 @@ func Restore(
 	}
 
 	return nil
+}
+
+// RestoreRoot makes r hold root. It removes the members root does not have and
+// sets the others. A member root also has is replaced by its Set, so it is not
+// removed first: a removal names the member by its ticket, and a client change
+// to its key during the write would then make packs.WriteAsServer rebuild the
+// restore. See docs/design/server-writes.md.
+func RestoreRoot(r *json.Object, root yson.Object) {
+	var keys []string
+	for key := range r.Object.Members() {
+		if _, ok := root[key]; !ok {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		r.Delete(key)
+	}
+
+	r.SetYSON(root)
 }
