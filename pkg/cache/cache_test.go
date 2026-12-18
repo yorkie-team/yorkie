@@ -230,3 +230,24 @@ func TestLRUWithExpiresRemoveIf(t *testing.T) {
 	assert.False(t, c.Contains("a:2"))
 	assert.True(t, c.Contains("b:1"))
 }
+
+func TestLRUAddIf(t *testing.T) {
+	c, err := cache.NewLRU[string, int](16, "test-cache")
+	assert.NoError(t, err)
+
+	keepIfAbsent := func(_ int, ok bool) bool { return !ok }
+	assert.True(t, c.AddIf("key", 1, keepIfAbsent))
+	assert.False(t, c.AddIf("key", 2, keepIfAbsent))
+	val, _ := c.Peek("key")
+	assert.Equal(t, 1, val)
+
+	assert.True(t, c.AddIf("key", 3, func(current int, ok bool) bool { return ok && current == 1 }))
+	val, _ = c.Peek("key")
+	assert.Equal(t, 3, val)
+
+	previous, ok := c.PeekOrAdd("key", 4)
+	assert.True(t, ok)
+	assert.Equal(t, 3, previous)
+	_, ok = c.PeekOrAdd("other", 5)
+	assert.False(t, ok)
+}

@@ -465,6 +465,82 @@ func TestSnapshotPullCollectsCachedDoc(t *testing.T) {
 	}
 }
 
+// TestSnapshotPullCacheWrite: a snapshot pull keeps its answer as the cached
+// document only while the entry is still the one its build started from, and
+// not at all when the request is cancelled.
+func TestSnapshotPullCacheWrite(t *testing.T) {
+	// setup makes a document with tombstones and a cached document, and
+	// returns a client that is about to attach by snapshot.
+	setup := func(t *testing.T) (*undoDoc, *cacheFuzzClient) {
+		d := newUndoDoc(t, func(r *json.Object) *json.Text { return r.GetText("t") })
+		a := d.attach("a")
+		require.NoError(t, a.doc.Update(func(r *json.Object, _ *presence.Presence) error {
+			r.SetNewText("t")
+			return nil
+		}))
+		for range 5 {
+			d.edit(a, func(text *json.Text) { text.Edit(0, 0, "xx") })
+			d.edit(a, func(text *json.Text) { text.Edit(0, 2, "") })
+		}
+		d.sync(a)
+		d.build()
+		_, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.True(t, ok)
+		d.project.SnapshotThreshold = 1
+		return d, d.attach("late")
+	}
+
+	t.Run("an entry evicted during the pull stays evicted test", func(t *testing.T) {
+		d, late := setup(t)
+		t.Cleanup(packs.SetAfterSnapshotPull(func(_ context.Context, ref types.DocRefKey) {
+			d.be.Cache.Snapshot.Remove(ref)
+		}))
+		d.sync(late)
+		_, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.False(t, ok)
+	})
+
+	t.Run("an entry replaced during the pull stays test", func(t *testing.T) {
+		d, late := setup(t)
+		newer := document.NewInternalDocument(key.Key("newer"))
+		t.Cleanup(packs.SetAfterSnapshotPull(func(_ context.Context, ref types.DocRefKey) {
+			d.be.Cache.Snapshot.Add(ref, newer)
+		}))
+		d.sync(late)
+		cached, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.True(t, ok)
+		require.Same(t, newer, cached)
+	})
+
+	t.Run("a cancelled pull caches nothing test", func(t *testing.T) {
+		d, late := setup(t)
+		// The build leaves its own document as the entry; the answer must not
+		// replace that one.
+		var before *document.InternalDocument
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		t.Cleanup(packs.SetAfterSnapshotPull(func(_ context.Context, ref types.DocRefKey) {
+			before, _ = d.be.Cache.Snapshot.Get(ref)
+			cancel()
+		}))
+		_, err := packs.PushPull(ctx, d.be, d.project, late.info, d.ref, late.doc.CreateChangePack(),
+			packs.PushPullOptions{Mode: types.SyncModePushPull, Status: document.StatusAttached})
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotNil(t, before)
+		cached, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.True(t, ok)
+		require.Same(t, before, cached)
+	})
+
+	t.Run("an untouched entry is replaced test", func(t *testing.T) {
+		d, late := setup(t)
+		d.sync(late)
+		cached, ok := d.be.Cache.Snapshot.Get(d.ref)
+		require.True(t, ok)
+		require.Equal(t, 0, cached.GarbageLen())
+	})
+}
+
 // TestRetriedPushAnsweredWithSnapshot: a client whose push reply was lost sends
 // the same changes again. The server stored them the first time and does not
 // store them again, and a snapshot reply holds them once: the client drops its

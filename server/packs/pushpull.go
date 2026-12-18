@@ -818,6 +818,10 @@ func completePullSnapshot(
 	return serverSeq, nil
 }
 
+// afterSnapshotPull, when set, runs in pullSnapshot after the answer is built
+// and before it is cached. It is a test seam; production code never sets it.
+var afterSnapshotPull func(ctx context.Context, refKey types.DocRefKey)
+
 // pullSnapshot pulls the snapshot from DB.
 func pullSnapshot(
 	ctx context.Context,
@@ -843,6 +847,9 @@ func pullSnapshot(
 	if err != nil {
 		return nil, err
 	}
+	// The cached document the build left, which doc is a copy of. The answer
+	// replaces it only if nothing has replaced or evicted it by then.
+	base, _ := be.Cache.Snapshot.Peek(docInfo.RefKey())
 
 	serverSeq, err := completePullSnapshot(ctx, be, docInfo, pushedChanges, doc, true)
 	var applyErr *baseApplyError
@@ -856,6 +863,7 @@ func pullSnapshot(
 		}
 		be.Metrics.AddSnapshotRebuild(applyErr.cacheReason())
 		be.Cache.Snapshot.Remove(docInfo.RefKey())
+		base = nil
 		if doc, err = BuildUncollectedDoc(ctx, be, docInfo, initialServerSeq); err != nil {
 			return nil, err
 		}
@@ -899,7 +907,23 @@ func pullSnapshot(
 	// The build at initialServerSeq cannot be collected when this request
 	// pushed a change, as every SDK attach does (see collectForCache). From
 	// here on the document is only read.
-	be.Cache.Snapshot.Add(docInfo.RefKey(), doc)
+	//
+	// Keep it only while the entry is still base. Another request may have
+	// evicted base as wrong, and doc, built on base, would be as wrong; or it
+	// may have cached a later document. A cancelled request keeps nothing,
+	// since some range readers ignore ctx (see BuildInternalDocForServerSeq).
+	if afterSnapshotPull != nil {
+		afterSnapshotPull(ctx, docInfo.RefKey())
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	be.Cache.Snapshot.AddIf(docInfo.RefKey(), doc, func(current *document.InternalDocument, ok bool) bool {
+		if base == nil {
+			return !ok
+		}
+		return ok && current == base
+	})
 	return pack, nil
 }
 

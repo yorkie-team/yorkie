@@ -16,5 +16,18 @@
 
 package packs
 
+import (
+	"context"
+
+	"github.com/yorkie-team/yorkie/api/types"
+)
+
 // StoreSnapshot exposes storeSnapshot to the external tests.
 var StoreSnapshot = storeSnapshot
+
+// SetAfterSnapshotPull sets the hook pullSnapshot runs between building its
+// answer and caching it, and returns a function that clears it.
+func SetAfterSnapshotPull(hook func(ctx context.Context, refKey types.DocRefKey)) func() {
+	afterSnapshotPull = hook
+	return func() { afterSnapshotPull = nil }
+}
