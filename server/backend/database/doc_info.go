@@ -68,6 +68,13 @@ type DocInfo struct {
 	// thereafter; the empty (false) value matches documents created before
 	// this option existed.
 	DisablePresence bool `bson:"disable_presence,omitempty"`
+
+	// WriteFence fences off pushes that inserted their changes before a push
+	// reclaimed abandoned changes (MongoDB only). A push moves ServerSeq only
+	// if WriteFence is still the value it read; a reclaim increments it
+	// before it deletes anything. Documents written before it existed have no
+	// such field, which reads as zero.
+	WriteFence int64 `bson:"write_fence,omitempty"`
 }
 
 // IncreaseServerSeq increases server sequence of the document.
@@ -101,6 +108,7 @@ func (info *DocInfo) DeepCopy() *DocInfo {
 		CompactedAt:     info.CompactedAt,
 		Epoch:           info.Epoch,
 		DisablePresence: info.DisablePresence,
+		WriteFence:      info.WriteFence,
 	}
 }
 
