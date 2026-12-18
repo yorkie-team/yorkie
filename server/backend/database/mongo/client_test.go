@@ -719,6 +719,62 @@ func TestClient_VersionVectorLoadRace(t *testing.T) {
 	})
 }
 
+func TestClient_VersionVectorCleanupReadFails(t *testing.T) {
+	ctx := context.Background()
+	writer := setupTestWithDummyData(t)
+	reader := setupTestWithDummyData(t)
+
+	docKey := helper.TestKey(t)
+	attach := func(name string) (*database.ClientInfo, types.DocRefKey, time.ActorID) {
+		clientInfo, err := writer.ActivateClient(ctx, dummyProjectID, t.Name()+"-"+name, nil)
+		require.NoError(t, err)
+		docInfo, err := writer.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		require.NoError(t, err)
+		require.NoError(t, clientInfo.AttachDocument(docInfo.ID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+		require.NoError(t, writer.UpdateClientInfoAfterPushPull(ctx, clientInfo, docInfo))
+		actorID, err := clientInfo.ID.ToActorID()
+		require.NoError(t, err)
+		return clientInfo, docInfo.RefKey(), actorID
+	}
+	leaving, refKey, leavingActor := attach("leaving")
+	staying, _, stayingActor := attach("staying")
+
+	stayingVV := time.VersionVector{leavingActor: 4, stayingActor: 9}
+	_, err := writer.UpdateMinVersionVector(ctx, leaving, refKey, time.VersionVector{leavingActor: 2})
+	require.NoError(t, err)
+	_, err = writer.UpdateMinVersionVector(ctx, staying, refKey, stayingVV)
+	require.NoError(t, err)
+
+	// Detach the leaving client the way earlier servers did, which left its
+	// row behind, and deactivate it.
+	require.NoError(t, leaving.DetachDocument(refKey.DocID))
+	require.NoError(t, writer.UpdateClientInfoAfterPushPull(ctx, leaving, &database.DocInfo{
+		ID:        refKey.DocID,
+		ProjectID: refKey.ProjectID,
+	}))
+	_, err = writer.DeactivateClient(ctx, leaving.RefKey())
+	require.NoError(t, err)
+
+	// The first read of the clients fails: the row counts for that call, and
+	// the map it loaded must not stay cached.
+	failed := false
+	reader.SetBeforeActivatedClientsRead(func(types.DocRefKey) error {
+		if failed {
+			return nil
+		}
+		failed = true
+		return fmt.Errorf("clients unavailable")
+	})
+	minVV, err := reader.GetMinVersionVector(ctx, refKey, stayingVV)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), minVV.VersionOf(leavingActor))
+
+	// The next call reads the clients again and drops the row.
+	minVV, err = reader.GetMinVersionVector(ctx, refKey, stayingVV)
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), minVV.VersionOf(leavingActor))
+}
+
 func TestClient_VersionVectorsOfManyDeactivatedClients(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)

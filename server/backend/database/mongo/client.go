@@ -105,6 +105,12 @@ type Client struct {
 	// read of the rows and the cache fill. Tests use it to let another request
 	// load the map or write a row in that window.
 	afterVersionVectorRead func(refKey types.DocRefKey)
+
+	// beforeActivatedClientsRead, when set, runs in
+	// removeVersionVectorsOfDeactivatedClients before each read of the
+	// clients, and an error it returns counts as a failed read. Tests use it
+	// to make the read fail; production code never sets it.
+	beforeActivatedClientsRead func(refKey types.DocRefKey) error
 }
 
 // Dial creates an instance of Client and dials the given MongoDB.
@@ -3022,7 +3028,7 @@ func (c *Client) loadVersionVectors(
 		return nil, fmt.Errorf("find min version vector: %w", err)
 	}
 
-	infos = c.removeVersionVectorsOfDeactivatedClients(ctx, docRefKey, infos)
+	infos, classified := c.removeVersionVectorsOfDeactivatedClients(ctx, docRefKey, infos)
 	if c.afterVersionVectorRead != nil {
 		c.afterVersionVectorRead(docRefKey)
 	}
@@ -3030,6 +3036,14 @@ func (c *Client) loadVersionVectors(
 	infoMap := cmap.New[types.ID, time.VersionVector]()
 	for i := range infos {
 		infoMap.Set(infos[i].ClientID, infos[i].VersionVector)
+	}
+
+	// When the clients could not be read, the map may still hold rows of
+	// deactivated clients. Return it for this call, which keeps the minimum
+	// conservative, but leave it out of the cache so that a later call reads
+	// the clients again instead of holding collection back until eviction.
+	if !classified {
+		return infoMap, nil
 	}
 
 	// Another request may have loaded the map while this one read the rows.
@@ -3054,7 +3068,9 @@ func minVersionVector(
 }
 
 // removeVersionVectorsOfDeactivatedClients deletes those of the given rows of
-// a document whose client is no longer activated, and returns the rest.
+// a document whose client is no longer activated, and returns the rest. It
+// also reports whether the clients of the rows could be read; when they could
+// not, every row is returned.
 //
 // Earlier servers skipped the delete of a detach that came with the vector the
 // client had synced last, and left its row behind. Once the client is
@@ -3071,13 +3087,21 @@ func (c *Client) removeVersionVectorsOfDeactivatedClients(
 	ctx context.Context,
 	docRefKey types.DocRefKey,
 	infos []database.VersionVectorInfo,
-) []database.VersionVectorInfo {
+) ([]database.VersionVectorInfo, bool) {
 	if len(infos) == 0 {
-		return infos
+		return infos, true
 	}
 
 	// The cleanup is best effort: when the clients cannot be read, every row
 	// counts, as on earlier servers, and a later load tries again.
+	//
+	// The clients are read from the primary whatever read preference the URI
+	// sets. A lagging secondary may not have the activation of a new client
+	// yet, and the row of that live client would then be deleted.
+	clients := c.collection(
+		ColClients,
+		options.Collection().SetReadPreference(readpref.Primary()),
+	)
 	isActivated := make(map[types.ID]bool, len(infos))
 	for start := 0; start < len(infos); start += versionVectorCleanupBatchSize {
 		end := min(start+versionVectorCleanupBatchSize, len(infos))
@@ -3085,28 +3109,34 @@ func (c *Client) removeVersionVectorsOfDeactivatedClients(
 		for i := start; i < end; i++ {
 			clientIDs = append(clientIDs, infos[i].ClientID)
 		}
-		cursor, err := c.collection(ColClients).Find(ctx, bson.M{
+		if c.beforeActivatedClientsRead != nil {
+			if err := c.beforeActivatedClientsRead(docRefKey); err != nil {
+				logging.From(ctx).Warnf("find activated clients of %s: %v", docRefKey, err)
+				return infos, false
+			}
+		}
+		cursor, err := clients.Find(ctx, bson.M{
 			"project_id": docRefKey.ProjectID,
 			"_id":        bson.M{"$in": clientIDs},
 			"status":     database.ClientActivated,
 		}, options.Find().SetProjection(bson.M{"_id": 1}))
 		if err != nil {
 			logging.From(ctx).Warnf("find activated clients of %s: %v", docRefKey, err)
-			return infos
+			return infos, false
 		}
 		var activated []struct {
 			ID types.ID `bson:"_id"`
 		}
 		if err := cursor.All(ctx, &activated); err != nil {
 			logging.From(ctx).Warnf("find activated clients of %s: %v", docRefKey, err)
-			return infos
+			return infos, false
 		}
 		for _, client := range activated {
 			isActivated[client.ID] = true
 		}
 	}
 	if len(isActivated) == len(infos) {
-		return infos
+		return infos, true
 	}
 
 	var kept []database.VersionVectorInfo
@@ -3120,7 +3150,8 @@ func (c *Client) removeVersionVectorsOfDeactivatedClients(
 	}
 
 	// The rows are left out of the minimum whether or not the delete lands:
-	// their clients are gone either way, and the next load tries again.
+	// their clients are gone either way, and a load after this entry leaves
+	// the cache tries again.
 	for start := 0; start < len(removed); start += versionVectorCleanupBatchSize {
 		end := min(start+versionVectorCleanupBatchSize, len(removed))
 		if _, err := c.collection(ColVersionVectors).DeleteMany(ctx, bson.M{
@@ -3133,7 +3164,7 @@ func (c *Client) removeVersionVectorsOfDeactivatedClients(
 		}
 	}
 
-	return kept
+	return kept, true
 }
 
 // versionVectorCleanupBatchSize is the most client IDs one query of
