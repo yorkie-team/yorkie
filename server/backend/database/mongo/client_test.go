@@ -33,6 +33,7 @@ import (
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/presence"
 	"github.com/yorkie-team/yorkie/pkg/key"
 	"github.com/yorkie-team/yorkie/server/backend/database"
 	"github.com/yorkie-team/yorkie/server/backend/database/mongo"
@@ -565,16 +566,15 @@ func TestClient_CreateChangeInfosAcrossNodes(t *testing.T) {
 
 // TestClient_CreateChangeInfosReclaimRace runs a reclaim against a write that
 // is still running. nodeA inserts its change and stalls before it moves the
-// server seq. nodeB, which counts every change past the head as abandoned (as
-// a clock skew or a stall past abandonedChangeAge would make it), deletes
-// nodeA's change, and nodeA's update of the server seq runs right then. Only
-// one of the two may commit, and the committed seq must hold its change: an
-// acknowledged push must never leave a seq without its change.
+// server seq. nodeB collides with it and, as a change past the head may be one
+// a failed write left, reclaims nodeA's change; nodeA's update of the server
+// seq runs right then. Only one of the two may commit, and the committed seq
+// must hold its change: an acknowledged push must never leave a seq without
+// its change.
 func TestClient_CreateChangeInfosReclaimRace(t *testing.T) {
 	ctx := context.Background()
 	nodeA := setupTestWithDummyData(t)
 	nodeB := setupTestWithDummyData(t)
-	nodeB.SetAbandonedChangeAge(-time.Hour)
 
 	clientInfo, err := nodeA.ActivateClient(ctx, dummyProjectID, t.Name(), nil)
 	require.NoError(t, err)
@@ -750,23 +750,83 @@ func TestClient_CreateChangeInfosAbandonedChange(t *testing.T) {
 		assert.Equal(t, actorID, infos[0].ActorID)
 	})
 
-	t.Run("young change past the server seq is left alone test", func(t *testing.T) {
-		// A change this young may belong to a write about to move the server
-		// seq onto it. It sits at the seq the next push takes.
+	t.Run("young abandoned change is reclaimed at once test", func(t *testing.T) {
+		// The write fence, not the age, keeps a live write from losing its
+		// change, so a young one is reclaimed too rather than refusing pushes
+		// at its seq until it ages.
 		refKey, actorID := newDoc(t)
 		young := bson.NewObjectID()
 		leave(refKey, young, 1)
 
+		stored, err := push(refKey, actorID)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), stored.ServerSeq)
+
+		infos, err := setupTestWithDummyData(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 1, 1)
+		require.NoError(t, err)
+		require.Len(t, infos, 1)
+		assert.Equal(t, actorID, infos[0].ActorID)
+	})
+
+	t.Run("push without a change of its own does not commit a leftover test", func(t *testing.T) {
+		// A presence-only change takes a seq but inserts nothing there, so
+		// the unique index does not see the leftover at that seq.
+		refKey, actorID := newDoc(t)
+		leave(refKey, bson.NewObjectID(), 1)
+
+		stored, _, err := cli.CreateChangeInfos(ctx, refKey, change.InitialCheckpoint, []*database.ChangeInfo{{
+			ProjectID: refKey.ProjectID,
+			DocID:     refKey.DocID,
+			ActorID:   actorID,
+			ClientSeq: 1,
+			PresenceChange: &presence.Change{
+				ChangeType: presence.Put,
+				Presence:   presence.Data{"k": "v"},
+			},
+		}}, false)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), stored.ServerSeq)
+
+		infos, err := setupTestWithDummyData(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 1, 1)
+		require.NoError(t, err)
+		assert.Empty(t, infos, "the leftover must not read as the change at seq 1")
+	})
+
+	t.Run("discard spares a row an older node rewrote test", func(t *testing.T) {
+		// An older node upserts by server_seq and keeps the _id of the row it
+		// finds. Here it rewrites this node's row between its insert and its
+		// compare-and-set, then commits; this node's discard must not delete
+		// the change the older node acknowledged.
+		refKey, actorID := newDoc(t)
+		oldActor := bson.NewObjectID()
+		documents := raw.Database(config.YorkieDatabase).Collection(mongo.ColDocuments)
+		cli.SetAfterChangesInserted(func(types.DocRefKey) {
+			_, err := changes.UpdateOne(ctx, bson.M{
+				"project_id": oid(refKey.ProjectID),
+				"doc_id":     oid(refKey.DocID),
+				"server_seq": int64(1),
+			}, bson.M{"$set": bson.M{
+				"actor_id":   oldActor,
+				"client_seq": 7,
+				"operations": bson.A{[]byte("old node")},
+			}}, options.UpdateOne().SetUpsert(true))
+			require.NoError(t, err)
+			_, err = documents.UpdateOne(ctx, bson.M{
+				"project_id": oid(refKey.ProjectID),
+				"_id":        oid(refKey.DocID),
+				"server_seq": int64(0),
+			}, bson.M{"$set": bson.M{"server_seq": int64(1)}})
+			require.NoError(t, err)
+		})
+		t.Cleanup(func() { cli.SetAfterChangesInserted(nil) })
+
 		_, err := push(refKey, actorID)
 		assert.ErrorIs(t, err, database.ErrConflictOnUpdate)
 
-		count, err := changes.CountDocuments(ctx, bson.M{"_id": young, "server_seq": int64(1)})
+		infos, err := setupTestWithDummyData(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 1, 1)
 		require.NoError(t, err)
-		assert.Equal(t, int64(1), count)
-
-		loaded, err := setupTestWithDummyData(t).FindDocInfoByRefKey(ctx, refKey)
-		require.NoError(t, err)
-		assert.Equal(t, int64(0), loaded.ServerSeq)
+		require.Len(t, infos, 1, "the older node's acknowledged change stays")
+		assert.Equal(t, types.ID(oldActor.Hex()), infos[0].ActorID)
 	})
 }
 

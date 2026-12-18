@@ -67,13 +67,6 @@ const (
 	// a refused CreateChangeInfos inserted. Like compactionUndoTimeout, they
 	// run detached from the context of the failed write.
 	changeDiscardTimeout = 5 * gotime.Second
-
-	// abandonedChangeAge is how old, by its ObjectID time, a change past the
-	// stored server seq must be before a push reclaims it. Safety does not
-	// rest on it: the write fence keeps a reclaimed write from committing,
-	// whatever the clocks say. It only keeps two live pushes from reclaiming
-	// each other's changes, which would refuse both.
-	abandonedChangeAge = gotime.Minute
 )
 
 // Client is a client that connects to Mongo DB and reads or saves Yorkie data.
@@ -113,16 +106,11 @@ type Client struct {
 	// it.
 	afterDocRead func(refKey types.DocRefKey)
 
-	// abandonedChangeAge is how old a change past the stored server seq must
-	// be before a push reclaims it. It is abandonedChangeAge unless a test
-	// changes it.
-	abandonedChangeAge gotime.Duration
-
 	// afterChangesInserted and afterAbandonedDeleted are test seams like
 	// afterDocRead. afterChangesInserted runs in CreateChangeInfos between the
 	// insert of the changes and the update of the server seq;
-	// afterAbandonedDeleted runs once reclaimAbandonedChangeInfos deleted
-	// abandoned changes, before the insert is retried.
+	// afterAbandonedDeleted runs once reclaimChangeInfos deleted leftover
+	// changes, before the push goes on.
 	afterChangesInserted  func(refKey types.DocRefKey)
 	afterAbandonedDeleted func(refKey types.DocRefKey)
 }
@@ -239,8 +227,6 @@ func Dial(conf *Config) (*Client, error) {
 		changeCache:   changeCache,
 		presenceCache: presenceCache,
 		vectorCache:   vectorCache,
-
-		abandonedChangeAge: abandonedChangeAge,
 	}
 
 	if conf.CacheStatsEnabled {
@@ -2271,7 +2257,22 @@ func (c *Client) CreateChangeInfos(
 		}
 	}
 
-	// 04. Update the document info with the given changes. Moving server_seq
+	// 04. Clear changes other writes left at the seqs this call takes without
+	// inserting a change there: a presence-only change, or one with neither
+	// operations nor presence. The unique index cannot catch those, and the
+	// update below would commit such a leftover as part of the history. Only
+	// calls with such a seq pay for the check, a range read on the index.
+	if len(opChanges) < len(changes) {
+		if _, err := c.reclaimChangeInfos(
+			ctx, refKey, docInfo, initialServerSeq, docInfo.ServerSeq, opChanges,
+		); err != nil {
+			c.docCache.Remove(refKey)
+			c.discardChangeInfos(ctx, refKey, opChanges)
+			return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
+		}
+	}
+
+	// 05. Update the document info with the given changes. Moving server_seq
 	// past the inserted changes is what makes them visible to readers, which
 	// never read past it. The write fence must also be the one read before
 	// the insert: a reclaim that ran since may have deleted the changes.
@@ -2315,7 +2316,7 @@ func (c *Client) CreateChangeInfos(
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, database.ErrConflictOnUpdate)
 	}
 
-	// 05. Cache the changes, now that they are part of the history.
+	// 06. Cache the changes, now that they are part of the history.
 	if len(prChanges) > 0 {
 		var prStore *ChangeStore
 		if cached, ok := c.presenceCache.Get(refKey); ok {
@@ -2353,9 +2354,9 @@ func (c *Client) CreateChangeInfos(
 //
 // A seq past the stored server_seq can also hold a change that a write
 // inserted and never committed, as it failed in a way that left the change
-// behind. Such a change would refuse every insert at its seq for good, so one
-// older than abandonedChangeAge is reclaimed and the insert retried once. The
-// reclaim moves the write fence, which docInfo then carries.
+// behind. Such a change would refuse every insert at its seq for good, so it
+// is reclaimed behind the write fence (reclaimChangeInfos), which docInfo
+// then carries, and the insert retried once.
 //
 // On a refusal it also returns the seqs at which one of its inserts did get
 // in before it was discarded.
@@ -2404,12 +2405,12 @@ func (c *Client) insertChangeInfos(
 			return landed, database.ErrConflictOnUpdate
 		}
 
-		reclaimed, err := c.reclaimAbandonedChangeInfos(ctx, refKey, docInfo, headSeq)
-		if err != nil {
+		toSeq := changes[len(changes)-1].ServerSeq
+		if _, err := c.reclaimChangeInfos(ctx, refKey, docInfo, headSeq, toSeq, nil); err != nil {
+			if errors.Is(err, database.ErrConflictOnUpdate) {
+				return landed, err
+			}
 			return nil, err
-		}
-		if !reclaimed {
-			return landed, database.ErrConflictOnUpdate
 		}
 	}
 }
@@ -2439,9 +2440,15 @@ func landedSeqs(err error, changes []*database.ChangeInfo) []int64 {
 // discardChangeInfos deletes the given changes by the IDs insertChangeInfos
 // gave them. It runs on a context of its own, as the failure it cleans up
 // after may be the cancellation of the caller's. A delete that fails leaves
-// the changes in place: past the stored server_seq, reclaimAbandonedChangeInfos
-// clears them later; at a presence-only seq at or below it, they stay and read
-// as part of the history.
+// the changes in place: past the stored server_seq, a later push reclaims
+// them; at a presence-only seq at or below it, they stay and read as part of
+// the history.
+//
+// The filter also names the actor, client seq and server seq of each change.
+// A node from before insert-only writes upserts by server seq and keeps the
+// _id of the row it finds, so it can rewrite this call's row with its own
+// change and commit it; matching on content too spares that change, unless
+// it is the very same change of the same client.
 func (c *Client) discardChangeInfos(ctx context.Context, refKey types.DocRefKey, changes []*database.ChangeInfo) {
 	if len(changes) == 0 {
 		return
@@ -2450,25 +2457,31 @@ func (c *Client) discardChangeInfos(ctx context.Context, refKey types.DocRefKey,
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeDiscardTimeout)
 	defer cancel()
 
-	ids := make([]types.ID, 0, len(changes))
+	rows := make(bson.A, 0, len(changes))
 	for _, cn := range changes {
-		ids = append(ids, cn.ID)
+		rows = append(rows, bson.M{
+			"_id":        cn.ID,
+			"server_seq": cn.ServerSeq,
+			"actor_id":   cn.ActorID,
+			"client_seq": cn.ClientSeq,
+		})
 	}
 	if _, err := c.collection(ColChanges).DeleteMany(ctx, bson.M{
 		"project_id": refKey.ProjectID,
 		"doc_id":     refKey.DocID,
-		"_id":        bson.M{"$in": ids},
+		"$or":        rows,
 	}); err != nil {
 		logging.From(ctx).Warnf("discard refused changes of %s: %v", refKey, err)
 	}
 }
 
-// reclaimAbandonedChangeInfos deletes the changes past headSeq that are older
-// than abandonedChangeAge and reports whether it deleted any.
+// reclaimChangeInfos deletes the changes in (headSeq, toSeq] other than the
+// given ones, which this call inserted, and reports whether it deleted any.
+// Such a change belongs to a write that has not moved server_seq onto it:
+// one that failed and left it behind, or one still on its way.
 //
-// A change past the head may belong to a write that is still running, which
-// would move server_seq onto it right after the delete and so commit a seq
-// with no change. Hence the order:
+// A write still on its way would move server_seq onto its change right after
+// the delete and so commit a seq with no change. Hence the order:
 //
 //  1. Collect the changes to delete. Each write that inserted one read the
 //     write fence before its insert, so before this step.
@@ -2476,35 +2489,44 @@ func (c *Client) discardChangeInfos(ctx context.Context, refKey types.DocRefKey,
 //     fence is still the one docInfo holds. Every write from step 1 now fails
 //     its update of server_seq, which filters on the fence it read; a write
 //     that already committed moved server_seq, and the increment matches
-//     nothing.
+//     nothing, which returns ErrConflictOnUpdate.
 //  3. Delete the collected changes by _id, never a change inserted after
 //     step 1.
 //
-// None of this depends on clocks: the age only picks which changes look
-// abandoned, and a wrong pick refuses a live write instead of losing it.
-func (c *Client) reclaimAbandonedChangeInfos(
+// Nothing here reads a clock, so a live write it fences off is refused and
+// retries; it never loses a change. Two writes racing at the same head end
+// with one of them committed.
+func (c *Client) reclaimChangeInfos(
 	ctx context.Context,
 	refKey types.DocRefKey,
 	docInfo *database.DocInfo,
-	headSeq int64,
+	headSeq, toSeq int64,
+	keep []*database.ChangeInfo,
 ) (bool, error) {
-	// 01. Collect the changes past the head that look abandoned.
-	cursor, err := c.collection(ColChanges).Find(ctx, bson.M{
+	// 01. Collect the changes other writes left in the range.
+	filter := bson.M{
 		"project_id": refKey.ProjectID,
 		"doc_id":     refKey.DocID,
-		"server_seq": bson.M{"$gt": headSeq},
-		"_id":        bson.M{"$lt": bson.NewObjectIDFromTimestamp(gotime.Now().Add(-c.abandonedChangeAge))},
-	}, options.Find().SetProjection(bson.M{"_id": 1}))
-	if err != nil {
-		return false, fmt.Errorf("find abandoned changes of %s: %w", refKey, err)
+		"server_seq": bson.M{"$gt": headSeq, "$lte": toSeq},
 	}
-	var abandoned []struct {
+	if len(keep) > 0 {
+		ids := make([]types.ID, 0, len(keep))
+		for _, cn := range keep {
+			ids = append(ids, cn.ID)
+		}
+		filter["_id"] = bson.M{"$nin": ids}
+	}
+	cursor, err := c.collection(ColChanges).Find(ctx, filter, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return false, fmt.Errorf("find leftover changes of %s: %w", refKey, err)
+	}
+	var leftovers []struct {
 		ID types.ID `bson:"_id"`
 	}
-	if err := cursor.All(ctx, &abandoned); err != nil {
-		return false, fmt.Errorf("find abandoned changes of %s: %w", refKey, err)
+	if err := cursor.All(ctx, &leftovers); err != nil {
+		return false, fmt.Errorf("find leftover changes of %s: %w", refKey, err)
 	}
-	if len(abandoned) == 0 {
+	if len(leftovers) == 0 {
 		return false, nil
 	}
 
@@ -2521,13 +2543,13 @@ func (c *Client) reclaimAbandonedChangeInfos(
 		return false, fmt.Errorf("fence writes of %s: %w", refKey, err)
 	}
 	if res.MatchedCount == 0 {
-		return false, nil
+		return false, database.ErrConflictOnUpdate
 	}
 	docInfo.WriteFence++
 
 	// 03. Delete them.
-	ids := make([]types.ID, 0, len(abandoned))
-	for _, row := range abandoned {
+	ids := make([]types.ID, 0, len(leftovers))
+	for _, row := range leftovers {
 		ids = append(ids, row.ID)
 	}
 	deleted, err := c.collection(ColChanges).DeleteMany(ctx, bson.M{
@@ -2537,10 +2559,10 @@ func (c *Client) reclaimAbandonedChangeInfos(
 		"_id":        bson.M{"$in": ids},
 	})
 	if err != nil {
-		return false, fmt.Errorf("reclaim abandoned changes of %s: %w", refKey, err)
+		return false, fmt.Errorf("reclaim leftover changes of %s: %w", refKey, err)
 	}
 	logging.From(ctx).Warnf(
-		"reclaimed %d abandoned changes of %s past server seq %d", deleted.DeletedCount, refKey, headSeq,
+		"reclaimed %d leftover changes of %s past server seq %d", deleted.DeletedCount, refKey, headSeq,
 	)
 	if c.afterAbandonedDeleted != nil {
 		c.afterAbandonedDeleted(refKey)

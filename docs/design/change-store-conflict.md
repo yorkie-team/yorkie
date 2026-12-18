@@ -50,31 +50,40 @@ changes is how the changes get there and what happens when the move fails.
    mints. The unique index on `(doc_id, project_id, server_seq)` refuses an
    insert at a taken seq, where an upsert replaced the change there.
 2. **Discard on refusal.** When an insert is refused, or the compare-and-set
-   matches nothing, the node deletes its own changes by the `_id`s it
-   minted, on a context detached from the request's. None of them is
-   committed: only this call's compare-and-set commits them. A change of
-   another write at the same seq has a different `_id` and is not touched.
-   This also clears a refused change that landed on a presence-only seq,
-   which has no row of its own and so does not refuse the insert.
-3. **Reclaim abandoned changes behind a write fence.** A write that fails in
-   a way the node cannot clean up (the delete fails, the compare-and-set
-   returns an error that may or may not have applied, or the process dies)
-   leaves changes past `server_seq`. An insert-only store would then refuse
-   every later push at that seq. So when an insert is refused, the node
-   collects the changes past its head that look abandoned (ObjectID time
-   older than one minute), then increments `documents.write_fence` with a
-   compare-and-set on `server_seq` and the fence it read, then deletes the
-   collected changes by `_id` and retries the insert once. Every push's
-   compare-and-set also filters on the fence it read before its insert, so a
-   write whose change was collected can no longer commit: it read the fence
-   before the increment. A write that committed first moved `server_seq`,
-   and the increment matches nothing. Changes inserted after the collection
-   are not deleted. Safety does not depend on clocks: the age only decides
-   which changes look abandoned, and a wrong guess refuses a live write
-   (which retries) instead of losing it. A document written before the field
-   existed has no `write_fence`, which the filter reads as zero; `$inc`
-   creates it. Compaction only `$set`s other fields of the row, so it keeps
-   the fence.
+   matches nothing, the node deletes its own changes, on a context detached
+   from the request's. None of them is committed: only this call's
+   compare-and-set commits them. The delete matches each change by its
+   `_id`, server seq, actor and client seq, so it never touches a change of
+   another write at the same seq, including one an older node upserted over
+   this call's row while keeping its `_id` (see the rollout caveat). This also
+   clears a refused change that landed on a presence-only seq, which has no
+   row of its own and so does not refuse the insert.
+3. **Reclaim leftovers behind a write fence.** A write that fails in a way
+   the node cannot clean up (the delete fails, the compare-and-set returns an
+   error that may or may not have applied, or the process dies) leaves
+   changes past `server_seq`. They have to go before anything commits their
+   seqs: an insert-only push would be refused there for good, and a push that
+   takes the seq without inserting (presence-only, or no operations and no
+   presence) would commit the leftover as history, so the leftover's client
+   gets it twice when its retry lands at a new seq. So the node reclaims the
+   other writes' changes in the seqs it takes, (head, new head]: when its
+   insert is refused, and before the compare-and-set of every call that has
+   a seq without an insert of its own. Reclaiming collects those changes,
+   then increments `documents.write_fence` with a compare-and-set on
+   `server_seq` and the fence it read, then deletes the collected changes by
+   `_id`; an insert is then retried once. Every push's compare-and-set also
+   filters on the fence it read before its insert, so a write whose change
+   was collected can no longer commit: it read the fence before the
+   increment. A write that committed first moved `server_seq`, the increment
+   matches nothing, and the call is refused with nothing deleted. Changes
+   inserted after the collection are not deleted. Nothing reads a clock: a
+   live write that loses its change this way is refused and retries; two
+   writes racing at the same head end with one committed. A document written
+   before the field existed has no `write_fence`, which the filter reads as
+   zero; `$inc` creates it. Compaction only `$set`s other fields of the row,
+   so it keeps the fence. The check costs presence-only pushes, the hottest
+   path, one range read on the `(doc_id, project_id, server_seq)` index that
+   normally finds nothing; operation-only pushes pay nothing extra.
 4. **Cache after commit.** The change and presence caches are filled only
    after the compare-and-set succeeds. On `ErrConflictOnUpdate` the document
    cache entry is dropped, so the retry reads the stored document.
@@ -85,15 +94,20 @@ The contract other code may rely on:
 > acknowledged push always has its changes at the seqs it was given. When the
 > stored `server_seq` (or write fence) differs from the one the call started
 > from, it returns `ErrConflictOnUpdate` and the node's caches hold none of
-> the call's changes. It then deletes the changes it inserted. If that delete
-> fails or the process dies first, a change past the head stays until a later
-> push reclaims it. A change at a presence-only seq at or below the head stays
-> for good and reads as part of the history.
+> the call's changes. It then deletes the changes it inserted (best effort).
+> If that delete fails or the process dies first, a change past the head
+> stays until the next push that takes its seq reclaims it, and is never
+> committed by one. A change at a presence-only seq at or below the head
+> stays for good and reads as part of the history.
 
 The guarantee holds only once every node runs this implementation. During a
 rolling upgrade an older node still upserts its changes, so it can replace a
 stored change as before, and its compare-and-set does not check
-`write_fence`, so it can commit after a newer node reclaimed its change. Roll
+`write_fence`, so it can commit after a newer node reclaimed its change. An
+older node's upsert can also land on a newer node's uncommitted row and keep
+its `_id`; the newer node's discard then spares it, as it matches actor and
+client seq too, unless the older node wrote the very same change of the same
+client (a retry), which the discard then deletes from a committed seq. Roll
 out with that window in mind, or drain the older nodes before relying on the
 contract.
 
@@ -113,8 +127,8 @@ across nodes the change times in the change query can disagree with
 |------|------------|
 | A stale change on a presence-only seq at or below the head is read by another node before its delete, and that node caches it | Needs a stale node and a read in the window; logged by the refusing node. Before this change the row stayed for good. Closing it needs a row per presence-only seq or a commit marker per change, both a write on the hot path |
 | The delete of such a change fails, or the process dies before it | The change stays below the head for good; reclaim only clears past the head |
-| A live write looks abandoned (clock skew, a stall over a minute) | The fence refuses its compare-and-set; it retries. Nothing committed is lost |
-| A document stays refused for up to a minute after a write left an abandoned change | Only after an ambiguous failure or a crash; the refusal is `ErrConflictOnUpdate` |
+| A reclaim fences off a write that was about to commit | That write is refused and retries; nothing committed is lost. Two nodes write one document at once only with stale routing |
+| Presence-only pushes pay a range read | Indexed, usually empty; the alternative is committing leftovers as history |
 
 ### Design Decisions
 
@@ -123,7 +137,7 @@ across nodes the change times in the change query can disagree with
 | Keep the commit on `documents.server_seq` after the changes are written | Readers bound their reads by it, so changes are never visible before they are complete |
 | Delete by node-minted `_id` | It names exactly the rows this call inserted, never another write's row at the same seq |
 | Fence the document row before deleting, delete only collected `_id`s | A write in flight across the reclaim cannot commit, and a write that starts after it keeps its rows, without trusting any clock |
-| Reclaim only past the stored head; age as a liveness guard | Rows at or below the head may be committed; the age keeps two live pushes from fencing each other off |
+| Reclaim only in (head, new head], with no age threshold | Rows at or below the head may be committed. An earlier age threshold (one minute by ObjectID time) refused pushes at a leftover's seq for that long, longer with clock skew, including the client's own retry; the fence makes it unnecessary for safety |
 | Mint `_id` on the node rather than in MongoDB | The delete needs the IDs; a database-assigned time would need a second per-change field. The change query shows the time at second precision only |
 
 ## Alternatives Considered
