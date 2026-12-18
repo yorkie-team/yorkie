@@ -23,10 +23,8 @@ import (
 
 	"github.com/yorkie-team/yorkie/api/types"
 	"github.com/yorkie-team/yorkie/pkg/document"
-	"github.com/yorkie-team/yorkie/pkg/document/change"
 	"github.com/yorkie-team/yorkie/pkg/document/json"
 	"github.com/yorkie-team/yorkie/pkg/document/presence"
-	"github.com/yorkie-team/yorkie/pkg/document/time"
 	"github.com/yorkie-team/yorkie/pkg/document/yson"
 	"github.com/yorkie-team/yorkie/server/backend"
 	"github.com/yorkie-team/yorkie/server/backend/database"
@@ -160,7 +158,8 @@ func findForDoc(
 
 // Restore restores the given document to a specific revision.
 // It loads the revision snapshot and applies it as a new change through the normal CRDT merge process.
-// The restoration is performed using InitialActorID to avoid conflicts with client checkpoints.
+// The restoration is written as the system client, like an admin document
+// update; see packs.WriteAsServer.
 //
 // docRefKey names the document to restore, and the revision must belong to it.
 // The revision ID cannot select the document on its own: callers authorize the
@@ -196,67 +195,35 @@ func Restore(
 		return err
 	}
 
-	// Build document using InitialActorID
-	doc, err := packs.BuildDocForCheckpoint(
-		ctx,
-		be,
-		docInfo,
-		change.Checkpoint{
-			ServerSeq: docInfo.ServerSeq,
-			ClientSeq: 0,
-		},
-		time.InitialActorID,
-	)
-	if err != nil {
-		return err
-	}
-
-	// Update the document with the snapshot content
-	if err := doc.Update(func(r *json.Object, p *presence.Presence) error {
-		// Delete all existing keys
-		var keys []string
-		for key := range r.Object.Members() {
-			keys = append(keys, key)
-		}
-		for _, key := range keys {
-			r.Delete(key)
-		}
-
-		r.SetYSON(obj)
-		return nil
+	// Replace the root with the snapshot content and store it as a change of
+	// the system client.
+	if _, err := packs.WriteAsServer(ctx, be, project, docInfo, func(doc *document.Document) error {
+		return doc.Update(func(r *json.Object, p *presence.Presence) error {
+			RestoreRoot(r, obj)
+			return nil
+		})
 	}); err != nil {
-		return err
-	}
-
-	// The restored root is known in full here, so measure it against the
-	// project quota directly. The snapshot-based push gate only knows the
-	// document is over quota and would refuse the restore, including one that
-	// brings the document back under the limit.
-	if err := packs.CheckLiveSize(
-		docInfo.Key,
-		doc.DocSize(),
-		project.MaxSizePerDocument,
-	); err != nil {
-		return err
-	}
-
-	// Apply the change through the normal push/pull flow using temporary client info
-	if _, err := packs.PushPull(
-		ctx,
-		be,
-		project,
-		database.SystemClientInfo(docKey.ProjectID, docInfo),
-		docKey,
-		doc.CreateChangePack(),
-		packs.PushPullOptions{
-			Mode:            types.SyncModePushOnly,
-			Status:          document.StatusAttached,
-			DisablePresence: docInfo.DisablePresence,
-			SizeChecked:     true,
-		},
-	); err != nil {
 		return fmt.Errorf("push pull: %w", err)
 	}
 
 	return nil
+}
+
+// RestoreRoot makes r hold root. It removes the members root does not have and
+// sets the others. A member root also has is replaced by its Set, so it is not
+// removed first: a removal names the member by its ticket, and a client change
+// to its key during the write would then make packs.WriteAsServer rebuild the
+// restore. See docs/design/server-writes.md.
+func RestoreRoot(r *json.Object, root yson.Object) {
+	var keys []string
+	for key := range r.Object.Members() {
+		if _, ok := root[key]; !ok {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		r.Delete(key)
+	}
+
+	r.SetYSON(root)
 }

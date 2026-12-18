@@ -3649,6 +3649,48 @@ func RunVersionVectorDetachTest(t *testing.T, nodeA, nodeB database.Database, pr
 	})
 }
 
+// RunSystemVersionVectorIgnoredTest verifies that a version vector row stored
+// for the system client does not hold the min version vector back. Servers
+// before the fix stored such a row on every server write (admin document
+// update, revision restore) and nothing ever removed it, so it pinned GC for
+// the document until compaction or purge. The row is written here the way
+// those servers wrote it.
+func RunSystemVersionVectorIgnoredTest(t *testing.T, db database.Database, projectID types.ID) {
+	t.Run("system client version vector is ignored test", func(t *testing.T) {
+		ctx := context.Background()
+		docKey := helper.TestKey(t)
+
+		clientInfo, err := db.ActivateClient(ctx, projectID, t.Name(), nil)
+		assert.NoError(t, err)
+		actor, err := clientInfo.OwnActorID()
+		assert.NoError(t, err)
+		docInfo, err := db.FindOrCreateDocInfo(ctx, clientInfo.RefKey(), docKey, false)
+		assert.NoError(t, err)
+		docRefKey := docInfo.RefKey()
+		assert.NoError(t, clientInfo.AttachDocument(docRefKey.DocID, false, docInfo.Epoch, 0, change.InitialCheckpoint))
+		assert.NoError(t, db.UpdateClientInfoAfterPushPull(ctx, clientInfo, docInfo))
+
+		// 01. A stale row of the system client, left by an old server write.
+		systemVV := time.VersionVector{time.InitialActorID: 1, actor: 1}
+		_, err = db.UpdateMinVersionVector(ctx, database.SystemClientInfo(projectID, docInfo), docRefKey, systemVV)
+		assert.NoError(t, err)
+
+		// 02. The only attached client has seen far more since.
+		clientVV := time.VersionVector{time.InitialActorID: 1, actor: 9}
+		minVV, err := db.UpdateMinVersionVector(ctx, clientInfo, docRefKey, clientVV)
+		assert.NoError(t, err)
+		v, ok := minVV.Get(actor)
+		assert.True(t, ok)
+		assert.Equal(t, int64(9), v, "the system row must not hold the min version vector back")
+
+		minVV, err = db.GetMinVersionVector(ctx, docRefKey, clientVV)
+		assert.NoError(t, err)
+		v, ok = minVV.Get(actor)
+		assert.True(t, ok)
+		assert.Equal(t, int64(9), v, "the system row must not hold the min version vector back")
+	})
+}
+
 // setupCompaction stores three changes, a snapshot at server seq 3 and the
 // client's version vector, and returns the document as stored with the
 // client's actor.
@@ -3845,6 +3887,147 @@ func RunCompactChangeInfosAcrossNodesTest(
 		assert.NoError(t, err)
 		assert.Len(t, infos, 1)
 		assert.Equal(t, types.ID(changes[0].ID().ActorID().String()), infos[0].ActorID)
+	})
+}
+
+// RunCreateChangeInfosAcrossNodesTest runs pushes from a node whose cached
+// document is behind the stored one, as a node that lost ownership of the
+// document or an admin write landing on another node would push. The stale
+// push must be refused without touching what the other node stored, and
+// without leaving its changes in the stale node's caches. newNode returns a
+// node with empty caches, which reads what the database holds.
+func RunCreateChangeInfosAcrossNodesTest(
+	t *testing.T,
+	nodeA database.Database,
+	nodeB database.Database,
+	newNode func(t *testing.T) database.Database,
+	projectID types.ID,
+) {
+	// push stores the changes made by the given updaters as one pack.
+	push := func(
+		t *testing.T,
+		node database.Database,
+		refKey types.DocRefKey,
+		docKey key.Key,
+		actorID time.ActorID,
+		updaters ...func(root *json.Object, p *presence.Presence) error,
+	) (*database.DocInfo, error) {
+		doc := document.New(docKey)
+		doc.SetActor(actorID)
+		for _, updater := range updaters {
+			assert.NoError(t, doc.Update(updater))
+		}
+		pack := doc.CreateChangePack()
+		docInfo, _, err := node.CreateChangeInfos(
+			context.Background(), refKey, pack.Checkpoint, toChangeInfos(t, refKey, pack.Changes), false,
+		)
+		return docInfo, err
+	}
+	setOp := func(k string, v int) func(root *json.Object, p *presence.Presence) error {
+		return func(root *json.Object, p *presence.Presence) error {
+			root.SetInteger(k, v)
+			return nil
+		}
+	}
+	setPresence := func(v string) func(root *json.Object, p *presence.Presence) error {
+		return func(root *json.Object, p *presence.Presence) error {
+			p.Set("k", v)
+			return nil
+		}
+	}
+	// otherActor activates a second client on nodeB to push as.
+	otherActor := func(t *testing.T) time.ActorID {
+		info, err := nodeB.ActivateClient(context.Background(), projectID, t.Name()+"-b", nil)
+		assert.NoError(t, err)
+		bytesID, err := info.ID.Bytes()
+		assert.NoError(t, err)
+		actorID, err := time.ActorIDFromBytes(bytesID)
+		assert.NoError(t, err)
+		return actorID
+	}
+
+	t.Run("stale push does not overwrite a stored change test", func(t *testing.T) {
+		ctx := context.Background()
+
+		// 01. nodeA stores the document and caches it at server seq 3.
+		docInfo, actorA := setupCompaction(t, nodeA, projectID)
+		refKey := docInfo.RefKey()
+		actorB := otherActor(t)
+
+		// 02. nodeB stores a change at server seq 4.
+		stored, err := push(t, nodeB, refKey, docInfo.Key, actorB, setOp("b", 1))
+		assert.NoError(t, err)
+		assert.Equal(t, int64(4), stored.ServerSeq)
+
+		// 03. nodeA pushes two changes on top of the server seq 3 it cached.
+		_, err = push(t, nodeA, refKey, docInfo.Key, actorA, setOp("a", 1), setOp("a", 2))
+		assert.ErrorIs(t, err, database.ErrConflictOnUpdate)
+
+		// 04. The database still holds nodeB's change at 4 and nothing after.
+		loaded, err := newNode(t).FindDocInfoByRefKey(ctx, refKey)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(4), loaded.ServerSeq)
+		infos, err := newNode(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 4, 5)
+		assert.NoError(t, err)
+		if assert.Len(t, infos, 1) {
+			assert.Equal(t, types.ID(actorB.String()), infos[0].ActorID)
+		}
+
+		// 05. nodeA's change cache did not keep the refused changes either.
+		infos, err = nodeA.FindChangeInfosBetweenServerSeqs(ctx, refKey, 4, 5)
+		assert.NoError(t, err)
+		if assert.Len(t, infos, 1) {
+			assert.Equal(t, types.ID(actorB.String()), infos[0].ActorID)
+		}
+
+		// 06. Retried, nodeA reads the stored head and lands after it.
+		retried, err := push(t, nodeA, refKey, docInfo.Key, actorA, setOp("a", 1), setOp("a", 2))
+		assert.NoError(t, err)
+		assert.Equal(t, int64(6), retried.ServerSeq)
+		infos, err = newNode(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 4, 6)
+		assert.NoError(t, err)
+		if assert.Len(t, infos, 3) {
+			assert.Equal(t, types.ID(actorB.String()), infos[0].ActorID)
+			assert.Equal(t, types.ID(actorA.String()), infos[1].ActorID)
+			assert.Equal(t, types.ID(actorA.String()), infos[2].ActorID)
+		}
+	})
+
+	t.Run("stale push on a presence-only seq leaves no change test", func(t *testing.T) {
+		ctx := context.Background()
+
+		// 01. nodeB takes server seq 4 with a presence-only change, which has
+		// no row in the changes collection.
+		docInfo, actorA := setupCompaction(t, nodeA, projectID)
+		refKey := docInfo.RefKey()
+		stored, err := push(t, nodeB, refKey, docInfo.Key, otherActor(t), setPresence("b"))
+		assert.NoError(t, err)
+		assert.Equal(t, int64(4), stored.ServerSeq)
+
+		// 02. nodeA pushes a change at the seq 4 it believes is free.
+		_, err = push(t, nodeA, refKey, docInfo.Key, actorA, setOp("a", 1))
+		assert.ErrorIs(t, err, database.ErrConflictOnUpdate)
+
+		// 03. No change of nodeA's reads back at the committed seq 4.
+		infos, err := newNode(t).FindChangeInfosBetweenServerSeqs(ctx, refKey, 4, 5)
+		assert.NoError(t, err)
+		assert.Empty(t, infos)
+	})
+
+	t.Run("stale presence-only push stays out of the presence cache test", func(t *testing.T) {
+		ctx := context.Background()
+
+		docInfo, actorA := setupCompaction(t, nodeA, projectID)
+		refKey := docInfo.RefKey()
+		_, err := push(t, nodeB, refKey, docInfo.Key, otherActor(t), setPresence("b"))
+		assert.NoError(t, err)
+
+		_, err = push(t, nodeA, refKey, docInfo.Key, actorA, setPresence("a"))
+		assert.ErrorIs(t, err, database.ErrConflictOnUpdate)
+
+		infos, err := nodeA.FindChangeInfosBetweenServerSeqs(ctx, refKey, 4, 5)
+		assert.NoError(t, err)
+		assert.Empty(t, infos)
 	})
 }
 

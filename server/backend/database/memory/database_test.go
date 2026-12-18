@@ -172,6 +172,10 @@ func TestDB(t *testing.T) {
 		testcases.RunVersionVectorDetachTest(t, db, db, projectID)
 	})
 
+	t.Run("SystemVersionVectorIgnored test", func(t *testing.T) {
+		testcases.RunSystemVersionVectorIgnoredTest(t, db, projectID)
+	})
+
 	t.Run("UpdateProjectInfo test", func(t *testing.T) {
 		testcases.RunUpdateProjectInfoTest(t, db)
 	})

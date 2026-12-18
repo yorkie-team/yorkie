@@ -62,6 +62,11 @@ const (
 	// used, since a cancelled or expired context is the likeliest reason for
 	// that failure and would make the work that repairs it a no-op.
 	compactionUndoTimeout = 5 * gotime.Second
+
+	// changeDiscardTimeout bounds the reads and deletes that clear the changes
+	// a refused CreateChangeInfos inserted. Like compactionUndoTimeout, they
+	// run detached from the context of the failed write.
+	changeDiscardTimeout = 5 * gotime.Second
 )
 
 // Client is a client that connects to Mongo DB and reads or saves Yorkie data.
@@ -111,6 +116,14 @@ type Client struct {
 	// clients, and an error it returns counts as a failed read. Tests use it
 	// to make the read fail; production code never sets it.
 	beforeActivatedClientsRead func(refKey types.DocRefKey) error
+
+	// afterChangesInserted and afterAbandonedDeleted are test seams like
+	// afterDocRead. afterChangesInserted runs in CreateChangeInfos between the
+	// insert of the changes and the update of the server seq;
+	// afterAbandonedDeleted runs once reclaimChangeInfos deleted leftover
+	// changes, before the push goes on.
+	afterChangesInserted  func(refKey types.DocRefKey)
+	afterAbandonedDeleted func(refKey types.DocRefKey)
 }
 
 // Dial creates an instance of Client and dials the given MongoDB.
@@ -122,6 +135,14 @@ func Dial(conf *Config) (*Client, error) {
 	clientOptions := options.Client().
 		ApplyURI(conf.ConnectionURI).
 		SetRegistry(registry)
+
+	// The change store reads refusals from write results: a duplicate key on
+	// insert, or a compare-and-set that matched nothing. An unacknowledged
+	// write reports neither, and its zero match count would read as a
+	// refusal, after which the store deletes changes it committed.
+	if wc := clientOptions.WriteConcern; wc != nil && !wc.Acknowledged() {
+		return nil, fmt.Errorf("connect to MongoDB: unacknowledged write concern (w=0) is not supported")
+	}
 
 	if conf.MonitoringEnabled {
 		threshold, err := gotime.ParseDuration(conf.MonitoringSlowQueryThreshold)
@@ -2192,7 +2213,10 @@ func (c *Client) FindProjectInfosForRefresh(
 	return infos, tail, nil
 }
 
-// CreateChangeInfos stores the given changes and doc info.
+// CreateChangeInfos stores the given changes and doc info. The docInfo it
+// starts from comes from the document cache and can be behind the stored one,
+// as another node may have stored changes since; see insertChangeInfos for how
+// such a write is refused without touching what the other node stored.
 func (c *Client) CreateChangeInfos(
 	ctx context.Context,
 	refKey types.DocRefKey,
@@ -2233,57 +2257,44 @@ func (c *Client) CreateChangeInfos(
 		}
 	}
 
-	// 03. Store presence-only changes.
-	if len(prChanges) > 0 {
-		var prStore *ChangeStore
-		if cached, ok := c.presenceCache.Get(refKey); ok {
-			prStore = cached
-		} else {
-			prStore = NewChangeStore()
-			c.presenceCache.Add(refKey, prStore)
+	// 03. Store operation changes. They are inserted, never upserted: a seq
+	// the docInfo above believes is free may already hold a change another
+	// node stored, when that docInfo is behind the stored document. The
+	// unique index on server_seq refuses such an insert where an upsert would
+	// replace the stored change.
+	if len(opChanges) > 0 {
+		if landed, err := c.insertChangeInfos(ctx, refKey, docInfo, initialServerSeq, opChanges); err != nil {
+			// A reclaim may have moved the write fence of the stored row.
+			c.docCache.Remove(refKey)
+			if errors.Is(err, database.ErrConflictOnUpdate) {
+				c.warnRefusedBelowHead(ctx, refKey, landed)
+			}
+			return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 		}
-		prStore.ReplaceOrInsert(prChanges)
+		if c.afterChangesInserted != nil {
+			c.afterChangesInserted(refKey)
+		}
 	}
 
-	// 04. Store operation changes.
-	if len(opChanges) > 0 {
-		var opModels []mongo.WriteModel
-		for _, c := range opChanges {
-			opModels = append(opModels, mongo.NewUpdateOneModel().SetFilter(bson.M{
-				"project_id": refKey.ProjectID,
-				"doc_id":     refKey.DocID,
-				"server_seq": c.ServerSeq,
-			}).SetUpdate(bson.M{"$set": bson.M{
-				"actor_id":        c.ActorID,
-				"client_seq":      c.ClientSeq,
-				"lamport":         c.Lamport,
-				"version_vector":  c.VersionVector,
-				"message":         c.Message,
-				"operations":      c.Operations,
-				"presence_change": c.PresenceChange,
-			}}).SetUpsert(true))
-		}
-
-		if _, err := c.collection(ColChanges).BulkWrite(
-			ctx,
-			opModels,
-			options.BulkWrite().SetOrdered(false),
+	// 04. Clear changes other writes left at the seqs this call takes without
+	// inserting a change there: a presence-only change, or one with neither
+	// operations nor presence. The unique index cannot catch those, and the
+	// update below would commit such a leftover as part of the history. Only
+	// calls with such a seq pay for the check, a range read on the index.
+	if len(opChanges) < len(changes) {
+		if _, err := c.reclaimChangeInfos(
+			ctx, refKey, docInfo, initialServerSeq, docInfo.ServerSeq, opChanges,
 		); err != nil {
+			c.docCache.Remove(refKey)
+			c.refuseChangeInfos(ctx, refKey, opChanges)
 			return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 		}
 	}
 
-	var opStore *ChangeStore
-	if cached, ok := c.changeCache.Get(refKey); ok {
-		opStore = cached
-	} else {
-		opStore = NewChangeStore()
-		c.changeCache.Add(refKey, opStore)
-	}
-	opStore.ReplaceOrInsert(opChanges)
-	opStore.ExpandRange(ChangeRange{From: initialServerSeq + 1, To: docInfo.ServerSeq})
-
-	// 05. Update the document info with the given changes.
+	// 05. Update the document info with the given changes. Moving server_seq
+	// past the inserted changes is what makes them visible to readers, which
+	// never read past it. The write fence must also be the one read before
+	// the insert: a reclaim that ran since may have deleted the changes.
 	updateFields := bson.M{
 		"server_seq": docInfo.ServerSeq,
 	}
@@ -2297,20 +2308,49 @@ func (c *Client) CreateChangeInfos(
 	}
 
 	res, err := c.collection(ColDocuments).UpdateOne(ctx, bson.M{
-		"project_id": refKey.ProjectID,
-		"_id":        refKey.DocID,
-		"server_seq": initialServerSeq,
+		"project_id":  refKey.ProjectID,
+		"_id":         refKey.DocID,
+		"server_seq":  initialServerSeq,
+		"write_fence": writeFenceFilter(docInfo.WriteFence),
 	}, bson.M{
 		"$set": updateFields,
 	})
 	if err != nil {
+		// The update may have applied despite the error, which would make the
+		// inserted changes part of the history, so they stay.
 		c.docCache.Remove(refKey)
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, err)
 	}
 	if res.MatchedCount == 0 {
+		// The stored document moved past the docInfo. The changes inserted
+		// above sit at seqs another write took, either beyond its server_seq
+		// or at a presence-only seq that has no change of its own.
 		c.docCache.Remove(refKey)
+		c.refuseChangeInfos(ctx, refKey, opChanges)
 		return nil, change.InitialCheckpoint, fmt.Errorf("create changes of %s: %w", refKey, database.ErrConflictOnUpdate)
 	}
+
+	// 06. Cache the changes, now that they are part of the history.
+	if len(prChanges) > 0 {
+		var prStore *ChangeStore
+		if cached, ok := c.presenceCache.Get(refKey); ok {
+			prStore = cached
+		} else {
+			prStore = NewChangeStore()
+			c.presenceCache.Add(refKey, prStore)
+		}
+		prStore.ReplaceOrInsert(prChanges)
+	}
+
+	var opStore *ChangeStore
+	if cached, ok := c.changeCache.Get(refKey); ok {
+		opStore = cached
+	} else {
+		opStore = NewChangeStore()
+		c.changeCache.Add(refKey, opStore)
+	}
+	opStore.ReplaceOrInsert(opChanges)
+	opStore.ExpandRange(ChangeRange{From: initialServerSeq + 1, To: docInfo.ServerSeq})
 
 	if isRemoved {
 		docInfo.RemovedAt = now
@@ -2319,6 +2359,291 @@ func (c *Client) CreateChangeInfos(
 	c.docCache.Add(refKey, docInfo)
 
 	return docInfo, checkpoint, nil
+}
+
+// insertChangeInfos inserts the given changes, which take the seqs right after
+// headSeq. It returns ErrConflictOnUpdate, with none of the changes left
+// stored, when a seq is taken: by a change another write stored, when the
+// stored document is past headSeq, or by a change of a write still on its way.
+//
+// A seq past the stored server_seq can also hold a change that a write
+// inserted and never committed, as it failed in a way that left the change
+// behind. Such a change would refuse every insert at its seq for good, so it
+// is reclaimed behind the write fence (reclaimChangeInfos), which docInfo
+// then carries, and the insert retried once.
+//
+// On a refusal it also returns the seqs at which one of its inserts did get
+// in before it was discarded.
+func (c *Client) insertChangeInfos(
+	ctx context.Context,
+	refKey types.DocRefKey,
+	docInfo *database.DocInfo,
+	headSeq int64,
+	changes []*database.ChangeInfo,
+) ([]int64, error) {
+	var landed []int64
+	for attempt := 0; ; attempt++ {
+		models := make([]mongo.WriteModel, 0, len(changes))
+		for _, cn := range changes {
+			// The ID is set here so that the changes can be deleted again by
+			// it, without touching a change of another write at the same seq.
+			cn.ID = types.ID(bson.NewObjectID().Hex())
+			models = append(models, mongo.NewInsertOneModel().SetDocument(bson.M{
+				"_id":             cn.ID,
+				"project_id":      refKey.ProjectID,
+				"doc_id":          refKey.DocID,
+				"server_seq":      cn.ServerSeq,
+				"actor_id":        cn.ActorID,
+				"client_seq":      cn.ClientSeq,
+				"lamport":         cn.Lamport,
+				"version_vector":  cn.VersionVector,
+				"message":         cn.Message,
+				"operations":      cn.Operations,
+				"presence_change": cn.PresenceChange,
+			}))
+		}
+
+		_, err := c.collection(ColChanges).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+		if err == nil {
+			return nil, nil
+		}
+
+		// server_seq has not moved onto the changes, so none of the ones that
+		// did get in is part of the history yet.
+		c.discardChangeInfos(ctx, refKey, changes)
+		if !mongo.IsDuplicateKeyError(err) {
+			return nil, err
+		}
+		landed = append(landed, landedSeqs(err, changes)...)
+		if attempt > 0 {
+			return landed, database.ErrConflictOnUpdate
+		}
+
+		toSeq := changes[len(changes)-1].ServerSeq
+		if _, err := c.reclaimChangeInfos(ctx, refKey, docInfo, headSeq, toSeq, nil); err != nil {
+			if errors.Is(err, database.ErrConflictOnUpdate) {
+				return landed, err
+			}
+			return nil, err
+		}
+	}
+}
+
+// landedSeqs returns the seqs of the changes an unordered bulk insert stored
+// despite the given error: every change but the ones it reports a write error
+// for.
+func landedSeqs(err error, changes []*database.ChangeInfo) []int64 {
+	var bwe mongo.BulkWriteException
+	if !errors.As(err, &bwe) {
+		return nil
+	}
+
+	failed := make(map[int]bool, len(bwe.WriteErrors))
+	for _, we := range bwe.WriteErrors {
+		failed[we.Index] = true
+	}
+	var seqs []int64
+	for i, cn := range changes {
+		if !failed[i] {
+			seqs = append(seqs, cn.ServerSeq)
+		}
+	}
+	return seqs
+}
+
+// refuseChangeInfos discards the given changes, which insertChangeInfos stored
+// in full, after the call was refused before or at its compare-and-set, and
+// logs if one of them may have been readable while it was stored.
+func (c *Client) refuseChangeInfos(ctx context.Context, refKey types.DocRefKey, changes []*database.ChangeInfo) {
+	c.discardChangeInfos(ctx, refKey, changes)
+	seqs := make([]int64, 0, len(changes))
+	for _, cn := range changes {
+		seqs = append(seqs, cn.ServerSeq)
+	}
+	c.warnRefusedBelowHead(ctx, refKey, seqs)
+}
+
+// discardChangeInfos deletes the given changes by the IDs insertChangeInfos
+// gave them. It runs on a context of its own, as the failure it cleans up
+// after may be the cancellation of the caller's. A delete that fails leaves
+// the changes in place: past the stored server_seq, a later push reclaims
+// them; at a presence-only seq at or below it, they stay and read as part of
+// the history.
+//
+// The filter also names the actor, client seq and server seq of each change.
+// A node from before insert-only writes upserts by server seq and keeps the
+// _id of the row it finds, so it can rewrite this call's row with its own
+// change and commit it; matching on content too spares that change, unless
+// it is the very same change of the same client.
+func (c *Client) discardChangeInfos(ctx context.Context, refKey types.DocRefKey, changes []*database.ChangeInfo) {
+	if len(changes) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeDiscardTimeout)
+	defer cancel()
+
+	rows := make(bson.A, 0, len(changes))
+	for _, cn := range changes {
+		rows = append(rows, bson.M{
+			"_id":        cn.ID,
+			"server_seq": cn.ServerSeq,
+			"actor_id":   cn.ActorID,
+			"client_seq": cn.ClientSeq,
+		})
+	}
+	if _, err := c.collection(ColChanges).DeleteMany(ctx, bson.M{
+		"project_id": refKey.ProjectID,
+		"doc_id":     refKey.DocID,
+		"$or":        rows,
+	}); err != nil {
+		logging.From(ctx).Warnf("discard refused changes of %s: %v", refKey, err)
+	}
+}
+
+// reclaimChangeInfos deletes the changes in (headSeq, toSeq] other than the
+// given ones, which this call inserted, and reports whether it deleted any.
+// Such a change belongs to a write that has not moved server_seq onto it:
+// one that failed and left it behind, or one still on its way.
+//
+// A write still on its way would move server_seq onto its change right after
+// the delete and so commit a seq with no change. Hence the order:
+//
+//  1. Collect the changes to delete. Each write that inserted one read the
+//     write fence before its insert, so before this step.
+//  2. Increment the write fence, only if server_seq is still headSeq and the
+//     fence is still the one docInfo holds. Every write from step 1 now fails
+//     its update of server_seq, which filters on the fence it read; a write
+//     that already committed moved server_seq, and the increment matches
+//     nothing, which returns ErrConflictOnUpdate.
+//  3. Delete the collected changes by _id, never a change inserted after
+//     step 1.
+//
+// Nothing here reads a clock, so a live write it fences off is refused and
+// retries; it never loses a change. Two writes racing at the same head end
+// with one of them committed.
+func (c *Client) reclaimChangeInfos(
+	ctx context.Context,
+	refKey types.DocRefKey,
+	docInfo *database.DocInfo,
+	headSeq, toSeq int64,
+	keep []*database.ChangeInfo,
+) (bool, error) {
+	// 01. Collect the changes other writes left in the range.
+	filter := bson.M{
+		"project_id": refKey.ProjectID,
+		"doc_id":     refKey.DocID,
+		"server_seq": bson.M{"$gt": headSeq, "$lte": toSeq},
+	}
+	if len(keep) > 0 {
+		ids := make([]types.ID, 0, len(keep))
+		for _, cn := range keep {
+			ids = append(ids, cn.ID)
+		}
+		filter["_id"] = bson.M{"$nin": ids}
+	}
+	cursor, err := c.collection(ColChanges).Find(ctx, filter, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return false, fmt.Errorf("find leftover changes of %s: %w", refKey, err)
+	}
+	var leftovers []struct {
+		ID types.ID `bson:"_id"`
+	}
+	if err := cursor.All(ctx, &leftovers); err != nil {
+		return false, fmt.Errorf("find leftover changes of %s: %w", refKey, err)
+	}
+	if len(leftovers) == 0 {
+		return false, nil
+	}
+
+	// 02. Fence off the writes that inserted them.
+	res, err := c.collection(ColDocuments).UpdateOne(ctx, bson.M{
+		"project_id":  refKey.ProjectID,
+		"_id":         refKey.DocID,
+		"server_seq":  headSeq,
+		"write_fence": writeFenceFilter(docInfo.WriteFence),
+	}, bson.M{
+		"$inc": bson.M{"write_fence": int64(1)},
+	})
+	if err != nil {
+		return false, fmt.Errorf("fence writes of %s: %w", refKey, err)
+	}
+	if res.MatchedCount == 0 {
+		return false, database.ErrConflictOnUpdate
+	}
+	docInfo.WriteFence++
+
+	// 03. Delete them.
+	ids := make([]types.ID, 0, len(leftovers))
+	for _, row := range leftovers {
+		ids = append(ids, row.ID)
+	}
+	deleted, err := c.collection(ColChanges).DeleteMany(ctx, bson.M{
+		"project_id": refKey.ProjectID,
+		"doc_id":     refKey.DocID,
+		"server_seq": bson.M{"$gt": headSeq},
+		"_id":        bson.M{"$in": ids},
+	})
+	if err != nil {
+		return false, fmt.Errorf("reclaim leftover changes of %s: %w", refKey, err)
+	}
+	logging.From(ctx).Warnf(
+		"reclaimed %d leftover changes of %s past server seq %d", deleted.DeletedCount, refKey, headSeq,
+	)
+	if c.afterAbandonedDeleted != nil {
+		c.afterAbandonedDeleted(refKey)
+	}
+
+	return true, nil
+}
+
+// writeFenceFilter matches the write fence a push read. A document written
+// before the fence existed has no write_fence field, which reads as zero.
+func writeFenceFilter(fence int64) any {
+	if fence == 0 {
+		return bson.M{"$in": bson.A{nil, int64(0)}}
+	}
+	return fence
+}
+
+// warnRefusedBelowHead logs a possible exposure of refused changes inserted
+// at the given seqs: it reads the stored server_seq once, after their
+// discard, and counts the seqs at or below it. Such a seq is one a
+// presence-only change took, which has no row to refuse the insert, and a
+// node that read the range while the refused change was stored serves it
+// from its change cache. The head it reads may have moved only after the
+// discard, so a count is possible exposure, not proof. Only a log: a reader
+// cannot tell such a change from a committed one.
+func (c *Client) warnRefusedBelowHead(ctx context.Context, refKey types.DocRefKey, seqs []int64) {
+	if len(seqs) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeDiscardTimeout)
+	defer cancel()
+
+	var stored struct {
+		ServerSeq int64 `bson:"server_seq"`
+	}
+	if err := c.collection(ColDocuments).FindOne(ctx, bson.M{
+		"project_id": refKey.ProjectID,
+		"_id":        refKey.DocID,
+	}, options.FindOne().SetProjection(bson.M{"server_seq": 1})).Decode(&stored); err != nil {
+		return
+	}
+
+	below := 0
+	for _, seq := range seqs {
+		if seq <= stored.ServerSeq {
+			below++
+		}
+	}
+	if below > 0 {
+		logging.From(ctx).Warnf(
+			"possible exposure: %d refused changes of %s had seqs at or below server seq %d, read after their discard",
+			below, refKey, stored.ServerSeq,
+		)
+	}
 }
 
 func (c *Client) CompactChangeInfos(
@@ -2972,16 +3297,20 @@ func (c *Client) UpdateMinVersionVector(
 	// The entry is set on the map loadVersionVectors returns, which loads it
 	// when the cache has none. A map another request loaded before the write
 	// above may still be added after it and miss the write; setting the entry
-	// here, after the load, keeps the client's own entry right either way.
+	// here, after the load, keeps the client's own entry right either way. The
+	// system client is left out, as loadVersionVectors leaves its stored row
+	// out.
 	vvMap, err := c.loadVersionVectors(ctx, docRefKey)
 	if err != nil {
 		return nil, err
 	}
-	if attached {
+	switch {
+	case clientInfo.ID == database.SystemClientID:
+	case attached:
 		vvMap.Upsert(clientInfo.ID, func(value time.VersionVector, exists bool) time.VersionVector {
 			return vector
 		})
-	} else {
+	default:
 		vvMap.Delete(clientInfo.ID)
 	}
 
@@ -3016,10 +3345,14 @@ func (c *Client) loadVersionVectors(
 		return vvMap, nil
 	}
 
+	// Servers before the fix stored a row for the system client, which never
+	// detaches. Leave it out so it cannot pin GC. See
+	// docs/design/server-writes.md.
 	var infos []database.VersionVectorInfo
 	cursor, err := c.collection(ColVersionVectors).Find(ctx, bson.M{
 		"project_id": docRefKey.ProjectID,
 		"doc_id":     docRefKey.DocID,
+		"client_id":  bson.M{"$ne": database.SystemClientID},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("find min version vector: %w", err)

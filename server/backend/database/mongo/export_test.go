@@ -38,3 +38,17 @@ func (c *Client) SetAfterVersionVectorRead(hook func(refKey types.DocRefKey)) {
 func (c *Client) SetBeforeActivatedClientsRead(hook func(refKey types.DocRefKey) error) {
 	c.beforeActivatedClientsRead = hook
 }
+
+// SetAfterChangesInserted sets the hook CreateChangeInfos runs between the
+// insert of the changes and the update of the server seq. Set it before the
+// client is used concurrently.
+func (c *Client) SetAfterChangesInserted(hook func(refKey types.DocRefKey)) {
+	c.afterChangesInserted = hook
+}
+
+// SetAfterAbandonedDeleted sets the hook a push runs once it deleted
+// leftover changes of other writes, before it goes on. Set it before the client
+// is used concurrently.
+func (c *Client) SetAfterAbandonedDeleted(hook func(refKey types.DocRefKey)) {
+	c.afterAbandonedDeleted = hook
+}
