@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	gotime "time"
 
@@ -654,9 +655,15 @@ func TestClient_VersionVectorLoadRace(t *testing.T) {
 		}
 		return node, refKey, clients, actors
 	}
+	// The hook fires again inside between, on the load between makes; only
+	// the first call runs it. sync.Once would wait for itself there.
 	armOnce := func(node *mongo.Client, between func()) {
-		var once sync.Once
-		node.SetAfterVersionVectorRead(func(types.DocRefKey) { once.Do(between) })
+		var fired atomic.Bool
+		node.SetAfterVersionVectorRead(func(types.DocRefKey) {
+			if fired.CompareAndSwap(false, true) {
+				between()
+			}
+		})
 	}
 
 	t.Run("an attach during a load stays in the cached vectors", func(t *testing.T) {
