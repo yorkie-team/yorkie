@@ -619,14 +619,19 @@ the job is recreated against the new table at the offset where it stopped:
    the cutover keeps the numeric default until it gets some.
 6. Once the long windows are verified, drop the old table, then `DROP
    MATERIALIZED VIEW <mv>_p` and `CREATE MATERIALIZED VIEW <mv>` on `<t>` with
-   the chart's DDL, and wait for that build to reach `FINISHED` as in step 1,
-   away from the day boundary. Do not `RENAME ROLLUP <mv>_p <mv>` instead (see
-   below). Until the new build finishes, queries on `<t>` scan the base table,
-   which holds only the 90-day window by now. The analytics chart's hook runs
-   `CREATE MATERIALIZED VIEW <mv>` on every upgrade and fails only while some
-   table still holds `<mv>`; an upgrade that lands after the old table is
-   dropped builds `<mv>` on `<t>` itself, so the `CREATE` here then fails with
-   "already exists" and only `<mv>_p` is left to drop.
+   the chart's DDL, and wait for that build to reach `FINISHED` as in step 1.
+   As there, a partition created during the build cancels it, and a quiet table
+   may have no partition for today yet, so its first event creates one: check
+   `SHOW PARTITIONS` for today's partition first, or pause the table's routine
+   load until the build finishes. If the build ends `CANCELLED`, the table has
+   no `<mv>` and the `CREATE` can simply run again. Do not `RENAME ROLLUP
+   <mv>_p <mv>` instead (see below). Until the new build finishes, queries on
+   `<t>` scan the base table, which holds only the 90-day window by now. The
+   analytics chart's hook runs `CREATE MATERIALIZED VIEW <mv>` on every upgrade
+   and fails only while some table still holds `<mv>`; an upgrade that lands
+   after the old table is dropped builds `<mv>` on `<t>` itself, so the
+   `CREATE` here then fails with "already exists" and only `<mv>_p` is left to
+   drop.
 
 **A sync MV keeps the SQL it was created with.** `SHOW MATERIALIZED VIEWS`
 shows it as `text`, and `SWAP` and `RENAME ROLLUP` change neither the table

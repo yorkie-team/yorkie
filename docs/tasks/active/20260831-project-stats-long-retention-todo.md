@@ -455,9 +455,7 @@ old table after the swap.
       `<t>_old`. Auto-resume
       of paused jobs held off for the duration; largest tables in a
       low-ingest window, watching `ADMIN SHOW REPLICA STATUS`.
-- [ ] `EXPLAIN` a fresh-day total: confirm it reads `mv_*_hll_daily`, and
-      that each MV's `text` in `SHOW MATERIALIZED VIEWS` reads `FROM <t>`
-      (an `EXPLAIN` before any FE restart passes either way). The
+- [ ] `EXPLAIN` a fresh-day total: confirm it reads `mv_*_hll_daily`. The
       original wording asked for a raw-`timestamp` bound to prune partitions;
       `c2014efb` removed that bound on purpose, so partition count is no
       longer what this check proves.
@@ -467,7 +465,10 @@ old table after the swap.
       Done on the public cluster 2026-12-20: the `_old` tables were dropped
       and renamed first, which kept the four MVs whose text read
       `FROM <t>_p` unable to rewrite after the FE restart; those four were
-      then recreated on `<t>`.
+      then recreated on `<t>`. After recreating, check that each MV's `text`
+      in `SHOW MATERIALIZED VIEWS` reads `FROM <t>`: before that it still
+      reads `FROM <t>_p`, and an `EXPLAIN` before any FE restart passes
+      either way.
 
 ---
 
