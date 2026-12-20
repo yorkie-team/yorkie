@@ -617,13 +617,37 @@ the job is recreated against the new table at the offset where it stopped:
    LOAD ... FROM KAFKA ("property.kafka_default_offsets" =
    "OFFSET_BEGINNING")`, `RESUME` (see below). A table with no traffic since
    the cutover keeps the numeric default until it gets some.
-6. Once the long windows are verified, drop the old table and `ALTER TABLE <t>
-   RENAME ROLLUP <mv>_p <mv>`. Renaming first would leave two MVs of the same
-   name, since `RENAME ROLLUP` skips the uniqueness check `CREATE` enforces.
-   Run the two back to back. The analytics chart's hook runs `CREATE
-   MATERIALIZED VIEW <mv>` on every upgrade, and it fails today only because
-   the old table still holds `<mv>`. An upgrade that lands between the drop and
-   the rename builds a second, identical MV on `<t>`.
+6. Once the long windows are verified, drop the old table, then `DROP
+   MATERIALIZED VIEW <mv>_p` and `CREATE MATERIALIZED VIEW <mv>` on `<t>` with
+   the chart's DDL, and wait for that build to reach `FINISHED` as in step 1.
+   As there, a partition created during the build cancels it, and a quiet table
+   may have no partition for today yet, so its first event creates one: check
+   `SHOW PARTITIONS` for today's partition first, or pause the table's routine
+   load until the build finishes. If the build ends `CANCELLED`, the table has
+   no `<mv>` and the `CREATE` can simply run again. Do not `RENAME ROLLUP
+   <mv>_p <mv>` instead (see below). Until the new build finishes, queries on
+   `<t>` scan the base table, which holds only the 90-day window by now. The
+   analytics chart's hook runs `CREATE MATERIALIZED VIEW <mv>` on every upgrade
+   and fails only while some table still holds `<mv>`; an upgrade that lands
+   after the old table is dropped builds `<mv>` on `<t>` itself, so the
+   `CREATE` here then fails with "already exists" and only `<mv>_p` is left to
+   drop.
+
+**A sync MV keeps the SQL it was created with.** `SHOW MATERIALIZED VIEWS`
+shows it as `text`, and `SWAP` and `RENAME ROLLUP` change neither the table
+nor the MV name in it, so `<mv>_p` still reads `... FROM <t>_p` after step 4.
+The FE builds the rewrite plan for a sync MV from that text. The plan built
+at `CREATE` time lives in memory and survives the `SWAP` and a rename, so
+`EXPLAIN` right after the migration reads the MV. The next FE restart plans
+the text again against `<t>_p`, which by then is the old table or gone, and
+from then on every query on `<t>` scans the base table: `TRACE LOGS MV
+<query>` reports `[REWRITE <mv>] invalid query plan`. Results stay correct,
+so nothing fails. On the public cluster this went unnoticed from the first FE
+restart after the migration until 2026-12-20; there, four of the five MVs
+still read `FROM <t>_p`, and only `mv_document_hll_daily`, whose text named
+`document_events`, kept rewriting. Recreating the four on `<t>` restored the
+rewrite. To check a migrated table, read the MV's `text` for `FROM <t>`
+rather than trusting `EXPLAIN`, or run `EXPLAIN` again after an FE restart.
 
 Rehearsed on 3.3.22 with a producer writing through the cutover: every message
 landed once, none twice. Anything that resumes paused jobs automatically has
