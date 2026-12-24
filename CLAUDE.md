@@ -25,6 +25,10 @@ go test ./...      # Unit-only tests (no build tag, no DB)
 docker compose -f build/docker/docker-compose.yml up --build -d
 ```
 
+## Language
+
+Write code comments, docs, commit messages, and PRs in English.
+
 ## Commit Messages
 
 Per `CONTRIBUTING.md`: subject ≤70 chars (what changed), blank line,
