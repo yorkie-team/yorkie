@@ -100,9 +100,10 @@ gh api --paginate repos/yorkie-team/yorkie/pulls/<N>/reviews \
 The second call matters: CodeRabbit puts some findings only in the review
 body, with no thread to resolve (yorkie-team/yorkie-js-sdk#1611).
 
-An empty result proves nothing if a call failed or a bot is still reviewing.
-CodeRabbit is no check run: its PR comment says "Currently processing" until it
-is done. If a thread's `totalCount` is over 100, page through its comments too.
+Before you judge the results, make sure both calls succeeded and no bot is
+still reviewing. CodeRabbit is no check run: its PR comment says "Currently
+processing" until it is done, so wait for that and query again. If a thread's
+`totalCount` is over 100, page through its comments too.
 
 1. **Check each finding against the PR's head**, not the diff it was written
    on: `git fetch origin pull/<N>/head`, then `git show <headRefOid>:<path>`.
@@ -123,8 +124,9 @@ is done. If a thread's `totalCount` is over 100, page through its comments too.
    mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'
    ```
 4. **A fix is a new head.** Wait for CI and any new review on it, then run the
-   queries again. Skip what already has your answer: a person's thread and a
-   review body stay in the results after you reply.
+   queries again. Recheck the earlier verdicts too, but do not post the same
+   answer twice: a person's thread and a review body stay in the results after
+   you reply.
 
 Never resolve a thread just to empty the list. An open thread at least says
 that nobody looked.
