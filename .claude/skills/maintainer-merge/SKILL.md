@@ -91,14 +91,18 @@ query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){
     reviewThreads(first:100,after:$endCursor){
       pageInfo{hasNextPage endCursor}
       nodes{id isResolved isOutdated path line
-        comments(first:50){nodes{databaseId author{login} body}}}}}}}' \
-  --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not)'
+        comments(first:100){totalCount nodes{databaseId author{login} body}}}}}}}' \
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not)' &&
 gh api --paginate repos/yorkie-team/yorkie/pulls/<N>/reviews \
   --jq '.[] | select(.body != "") | {by:.user.login,state,commit_id,body}'
 ```
 
 The second call matters: CodeRabbit puts some findings only in the review
 body, with no thread to resolve (yorkie-team/yorkie-js-sdk#1611).
+
+An empty result proves nothing if a call failed or a bot is still reviewing.
+CodeRabbit is no check run: its PR comment says "Currently processing" until it
+is done. If a thread's `totalCount` is over 100, page through its comments too.
 
 1. **Check each finding against the PR's head**, not the diff it was written
    on: `git fetch origin pull/<N>/head`, then `git show <headRefOid>:<path>`.
@@ -114,12 +118,13 @@ body, with no thread to resolve (yorkie-team/yorkie-js-sdk#1611).
    post under the maintainer's account, so show them the verdicts first unless
    they already asked you to reply.
    ```bash
-   gh api repos/yorkie-team/yorkie/pulls/<N>/comments/<databaseId>/replies -f body='...'
+   gh api repos/yorkie-team/yorkie/pulls/<N>/comments/<databaseId>/replies -f body='...' &&
    gh api graphql -F id=<threadId> -f query='
    mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'
    ```
 4. **A fix is a new head.** Wait for CI and any new review on it, then run the
-   queries again.
+   queries again. Skip what already has your answer: a person's thread and a
+   review body stay in the results after you reply.
 
 Never resolve a thread just to empty the list. An open thread at least says
 that nobody looked.
@@ -177,6 +182,7 @@ and `.githooks/commit-msg`. Two things neither tells you:
 ```bash
 gh pr view <N> --json mergeable,mergeStateStatus,reviewDecision,headRefOid,isCrossRepository,files
 gh pr checks <N>
+# then settle every open finding: see "Open review findings"
 gh pr merge <N> --squash \
   --subject "<verb-first, ≤70> (#<N>)" --body-file <path> --match-head-commit <headRefOid>
 ```
